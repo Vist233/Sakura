@@ -6,6 +6,7 @@
 [![CI](https://github.com/Vist233/Sakura/actions/workflows/ci.yml/badge.svg)](https://github.com/Vist233/Sakura/actions/workflows/ci.yml)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22.18-3c873a)](package.json)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Terminal-Bench 2.1](https://img.shields.io/badge/Terminal--Bench%202.1-Pass%401%2086.36%25-e9a3b2)](#实测)
 
 **一个完整的 Coding Agent，你可以在它之上构建。**
 
@@ -154,7 +155,7 @@ Kernel 运行 Agent Loop：读取日志、请求模型、执行工具、把发�
 - **真实使用。** 一台机器上 168 个 Sakura Code 会话，2026-11-09 至 11-18，共 7,150 次工具调用。
 - **长时间运行。** 无人值守 20.8 小时：1,822 次模型请求，1,796 次工具调用；整条会话共运行 43.7 小时。
 - **审查。** 自审查记录开始（2026-11-10 18:34）以来共 5,314 次审查决定；75 次拒绝中，逐条复核后有 42 次是真实风险，其余是运行取消、硬规则误拦和人工或缓存决定。
-- **Terminal-Bench 2.1。** Sakura Code 在一次本地运行中得到 75/88（Pass@1 85.23%）。这是 Sakura Code 的成绩，不是框架的成绩，也不是官方榜单成绩。
+- **Terminal-Bench 2.1。** Sakura Code 在一次本地运行中得到 **76/88（Pass@1 86.36%）**，每个任务只尝试一次。这是 Sakura Code 的成绩，不是框架的成绩，也不是官方榜单成绩。
 
 ## Sakura Code
 

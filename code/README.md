@@ -27,6 +27,9 @@ sakuracode "explain this repository"
 | Review | **On.** The default uses hard rules and a reviewer model. Select `manual` to approve or reject each tool call yourself. |
 | Redaction | **Off.** Turn it on with `--redact`, `redaction = true` in the config, or `/redaction on`. It hides secrets from the model provider; the session file on disk keeps the real values. |
 | Output | Markdown. |
+| Thinking | **Medium** when the selected compatibility preset supports reasoning; otherwise no effort setting is sent. Use `--thinking off` to request no reasoning on a supported model. |
+| Idle compaction | **On.** After 5 minutes without activity, compact contexts of at least 20,000 tokens. Activity resets the timer; running work and a nonempty prompt defer it. |
+| Run time limit | None unless `--time-limit` or `time_limit_seconds` is set. |
 
 ### Is it safe to let it run commands?
 
@@ -35,6 +38,16 @@ It is **not sandboxed**: the agent runs with your user's permissions and may rea
 ## Install and run
 
 Requires Node 22.18 or newer (older versions print an npm warning).
+
+For a local checkout, run these commands from the repository root. They build and launch that checkout without replacing a global installation:
+
+```bash
+npm --prefix code run build
+node code/dist/code/bin/sakuracode.mjs --version
+node code/dist/code/bin/sakuracode.mjs --permissions manual
+```
+
+The startup banner uses the original `✿ sakuracode` character mark on its first line.
 
 ```bash
 npm install -g sakuracode
@@ -54,7 +67,7 @@ base_url = "https://api.example.com/v1"   # your endpoint
 model = "your-model-name"
 key_env = "MY_API_KEY"                    # the environment variable that holds the key
 context_window = 128000                   # the model's context window, in tokens
-compat = "deepseek"                       # a compatibility preset: deepseek, deepseek-flash, commandcode-deepseek, moonshot, openai
+compat = "deepseek"                       # a compatibility preset: deepseek, deepseek-flash, commandcode-deepseek, moonshot, openai, qwen
 # headers = { "x-team" = "a" }            # extra request headers, if your endpoint wants them
 # session_header = "x-session-id"         # a header that gets the session id, if it wants one
 EOF
@@ -103,7 +116,7 @@ sakuracode acp                      # serve the Agent Client Protocol on stdin/s
 | `--permissions NAME` | `auto` (default), `read-only`, `strict`, `manual`, `full-access` |
 | `-i, --image FILE[,FILE]` | attach images to the first prompt (png, jpg, gif, webp, bmp); `@pic.png` in a prompt or a dropped file path does the same |
 | `--redact` / `--no-redact` | redaction on / off (default off) |
-| `--thinking LEVEL` | `off`, `low`, `medium`, `high`. DeepSeek also offers `xhigh` and `max`. |
+| `--thinking LEVEL` | `off`, `low`, `medium`, `high`. DeepSeek also offers `xhigh` and `max`. A level the model does not offer becomes the nearest one above it, or its highest. |
 | `--max-tokens N` | output limit per model request |
 | `-C, --cwd DIR` | directory to start in (with `--ssh`/`--docker`: the absolute path on the other side) |
 | `--ssh HOST` | run the tools on another machine over ssh (a name from `~/.ssh/config` or `user@host`); the agent and the session stay here |
@@ -134,6 +147,10 @@ sakuracode acp                      # serve the Agent Client Protocol on stdin/s
 
 Messages typed during a run show above the prompt as "steering" or "queued" until the agent takes them.
 
+Foreground shell commands show a bounded output preview while they run. The final tool result supplies the exit status and final output. ACP supports the same preview; custom execution environments can still return only final output.
+
+Model IDs can contain slashes. Both `/model commandcode deepseek/deepseek-v4.1-flash` and `/model commandcode/deepseek/deepseek-v4.1-flash` preserve the full model ID when `commandcode` is configured.
+
 ### Slash commands
 
 | Command | |
@@ -141,6 +158,7 @@ Messages typed during a run show above the prompt as "steering" or "queued" unti
 | `/help` | list the commands |
 | `/status` | session, directory, model, permissions, context left, input (cached and new), cache hit rate, output |
 | `/model [provider[/model]]` | show or switch provider and model (the agent is closed and recreated on the same session file) |
+| `/thinking [level]` | show the current effort and open an arrow-key picker; a level changes it within the same conversation |
 | `/permissions [auto\|read-only\|strict\|manual\|full-access]` | show or change what is reviewed |
 | `/redaction [on\|off]` | hide secrets from the model |
 | `/rename <name>` | give the session a name |
@@ -203,7 +221,7 @@ Then start a chat with that provider. To check it by hand, run `sakuracode acp` 
 
 The model picker lists every configured and built-in provider. Pick a provider to switch within the same conversation. Models with a reasoning effort have a thinking selector. The review selector offers `auto`, `read-only`, `strict` and `manual`. To expose `full-access`, start ACP with `--permissions full-access`.
 
-Sakura Code 0.5.0 adds manual approval and native ACP session discovery and resume. To approve calls in the terminal, start with `--permissions manual` or enter `/permissions manual`. The terminal shows the tool arguments. Press `y` to allow once, `n` to reject, or Esc to cancel the turn.
+To approve calls in the terminal, start with `--permissions manual` or enter `/permissions manual`. The terminal shows the tool arguments. Use Up/Down or Tab to select Allow once or Reject, then Enter to confirm. Esc or Ctrl-C cancels the turn. Typed letters and pasted text cannot approve a call. ACP also supports native session discovery and resume.
 
 In T3, set **Review mode** in the model menu to **Manual** to make Sakura send approval requests. Set **Permissions** below the prompt to **Supervised** to make T3 display them.
 
@@ -211,9 +229,15 @@ ACP clients can find saved chats with `session/list`, replay them with `session/
 
 What works now: chat with streamed replies and reasoning, cancelling a running turn, several chats at once (one prompt at a time in each). New chats use the review mode `auto` (every call is reviewed); `--permissions strict` or `read-only` after `acp` changes it, and `full-access` only runs when you ask for it on that command line. Tool calls show as cards (reads, edits with diffs, commands with output), the context meter follows each reply, and an idle chat is compacted in the background after the cache lifetime (the same `auto_compact_*` and `cache_ttl_minutes` settings as the terminal), and `/compact`, `/status` and `/goal` work in the chat, and so do `/loop` and `/in` (scheduled prompts, experimental here: a fired job streams its turn to the client without a prompt request, and a client may not show it; it is in the conversation either way and appears when the chat is opened again) (`/goal <objective>` sets a goal and works on it until a check says it is reached; `/goal` shows it, `/goal clear` ends it). You can attach images and files, open an earlier chat again (it is replayed), and the MCP servers your client lists (stdio) are started with the chat. See `docs/acp-design.md`.
 
+Published 0.5.5 has known ACP defects: the configured run limit is not applied, saved thinking overrides explicit startup thinking on resume, and idle compaction can use a stale measurement after a rebuild. Version 0.5.6 fixes these issues and the generic wrapped-tool title. T3 icon and timeline-fold policies belong to T3 and are not changed by installing Sakura.
+
 ## Config
 
+ACP sends provider retry notices and tool-image previews. Reopened sessions use the saved image bytes. A result can show up to four previews, at most 2 MB each and 3 MB combined; unavailable or larger images get an omission notice. Clients choose how to display these protocol values.
+
 `~/.sakura/config.toml` (set `SAKURA_HOME` to use another directory; sessions are stored in `sessions/` beside it). Precedence: defaults < file < profile < environment (`SAKURA_PROVIDER`, `SAKURA_MODEL`) < flags.
+
+Settings are read at startup. Restart to apply file changes. `/status` shows the effective model, thinking, review, redaction, compaction, run time limit and output limit. `/thinking`, `/model`, `/permissions` and `/redaction` apply within the open conversation. They do not edit the config file. Thinking defaults to medium on a supported preset. On resume, an explicit startup thinking value (file, profile or flag) overrides the saved session value; otherwise the saved value is restored for the same provider/model. A different model uses its supported default if the previous effort is unavailable. A level the model does not offer becomes the nearest one above it, or the model's highest (Max on a model up to High is High); the status line shows the level in use. With `compat = "qwen"` (Qwen through Model Studio's OpenAI-compatible mode) Off sends `enable_thinking: false`, Low and Medium send a thinking budget of 4,096 and 16,384 tokens, and High leaves the budget to the model.
 
 ```toml
 provider = "deepseek"
@@ -246,7 +270,7 @@ base_url = "https://example.com/v1"
 model = "some-model"
 key_env = "LAB_API_KEY"
 context_window = 128000
-compat = "deepseek"                # a framework compat preset: deepseek, deepseek-flash, commandcode-deepseek, moonshot, openai
+compat = "deepseek"                # a framework compat preset: deepseek, deepseek-flash, commandcode-deepseek, moonshot, openai, qwen
 headers = { "x-team" = "a" }
 session_header = "x-session-id"    # header that gets the session id, if the endpoint wants one
 

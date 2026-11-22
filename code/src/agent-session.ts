@@ -4,7 +4,9 @@ import { buildGuards } from "./permissions.ts";
 import type { PermissionName } from "./permissions.ts";
 import type { RequestApproval } from "./manual-approval.ts";
 import type { Settings } from "./config.ts";
-import { buildModelConfig, ProviderSetupError } from "./providers.ts";
+import { allProviders, buildModelConfig, providerThinkingLevels } from "./providers.ts";
+import { resolveThinkingLevel } from "./thinking.ts";
+import { createToolOutputObserver } from "./tool-output.ts";
 import { corePlugins, createAgent, createChatClient, limitsPlugin } from "./framework.ts";
 import type { Agent, AgentConfig, Environment, LlmClient, ModelConfig, Plugin, ThinkingLevel } from "./framework.ts";
 
@@ -50,23 +52,25 @@ const MARKDOWN_RULE = "Write your replies in Markdown: short paragraphs, lists w
 
 export async function openAgentSession(request: AgentSessionRequest): Promise<AgentSession> {
   const modelConfig: ModelConfig | undefined = request.clients ? undefined : modelForSession(request);
-  if ((request.thinking === "xhigh" || request.thinking === "max") && modelConfig && !modelConfig.compat?.thinkingLevels?.includes(request.thinking)) {
-    throw new ProviderSetupError(`"${modelConfig.model}" does not support the "${request.thinking}" thinking level`);
-  }
+  // a level this model does not offer (from the config, or saved with a session on another model) becomes the nearest one it has
+  const levels = providerThinkingLevels(allProviders(request.settings)[request.provider]);
+  const thinking = modelConfig ? resolveThinkingLevel(levels, request.thinking) : request.thinking;
   const agentClient = request.clients?.agent ?? createChatClient(modelConfig!);
   const reviewClient = request.clients?.reviewer ?? agentClient;
   const guards = buildGuards({ permissions: request.permissions, redaction: request.redaction, reviewLlm: reviewClient, requestApproval: request.requestApproval });
 
   const environment = await request.makeEnvironment?.();
+  const output = createToolOutputObserver();
   const config: AgentConfig = {
     model: modelConfig ?? agentClient,
     ...(environment ? { environment } : {}),
     cwd: request.cwd,
     sessionFile: request.sessionFile,
-    plugins: [...withTimeLimit(corePlugins(), request.timeLimitSeconds), ...guards.plugins, ...(request.extraPlugins ?? [])],
+    plugins: [...withTimeLimit(corePlugins(), request.timeLimitSeconds), ...guards.plugins, output.plugin, ...(request.extraPlugins ?? [])],
+    onToolOutput: output.observe,
     rules: [MARKDOWN_RULE],
     ...(guards.tools ? { tools: guards.tools } : {}),
-    ...(request.thinking ? { thinking: request.thinking } : {}),
+    ...(thinking ? { thinking } : {}),
     ...(request.maxTokens ? { maxTokens: request.maxTokens } : {}),
     ...(Object.keys(request.settings.mcpServers).length > 0 ? { mcp: { servers: request.settings.mcpServers } } : {}),
   };
@@ -82,7 +86,7 @@ export async function openAgentSession(request: AgentSessionRequest): Promise<Ag
     provider: request.provider,
     model: modelConfig?.model ?? agentClient.model.id,
     contextWindow: modelConfig?.contextWindow ?? agentClient.model.contextWindow,
-    thinking: request.thinking ?? (modelConfig?.compat?.thinkingFormat && modelConfig.compat.thinkingFormat !== "none" ? "medium" : undefined),
+    thinking,
     permissions: request.permissions,
     redaction: request.redaction,
     sessionId: request.sessionId,

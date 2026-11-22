@@ -99,6 +99,35 @@ describe("config options over the SDK client (L2)", () => {
     assert.equal(harness!.updates.filter((item) => item.update.sessionUpdate === "config_option_update").length, 0);
   });
 
+  it("overlapping idle changes finish on the requested model and effort without needing a prompt", async () => {
+    let entered!: () => void;
+    const switching = new Promise<void>((resolve) => (entered = resolve));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    harness = startHarness(sandbox, [{ text: "ok" }], {
+      settings,
+      onOpen: async (request) => {
+        opened.push(request);
+        if (request.provider === "commandcode") {
+          entered();
+          await gate;
+        }
+      },
+    });
+    const { sessionId } = await harness.start();
+    const model = set(harness, sessionId, "model", "commandcode");
+    await switching;
+    const effort = set(harness, sessionId, "reasoning_effort", "low");
+    // Let the second JSON-RPC handler enter while the first rebuild owns the session.
+    await sleep(20);
+    release();
+    await Promise.all([model, effort]);
+    assert.equal(opened.at(-1)!.provider, "commandcode");
+    assert.equal(opened.at(-1)!.thinking, "low");
+    const current = await set(harness, sessionId, "reasoning_effort", "low");
+    assert.equal(select(current.configOptions, "model").currentValue, "commandcode");
+  });
+
   it("a change during a turn waits and is made before the prompt response", async () => {
     start([{ toolCalls: [{ name: "bash", args: { command: "sleep 0.4" } }] }, { text: "done" }]);
     const { sessionId } = await harness!.start();

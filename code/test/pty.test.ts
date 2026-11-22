@@ -129,6 +129,51 @@ describe("real terminal", { skip: !hasPython && "python3 is needed for the pseud
     assert.match(run.screen, /• back again/);
   });
 
+  it("manual approval uses arrow keys and Enter in a real terminal", async () => {
+    const run = await session(
+      [{ toolCalls: [{ name: "bash", args: { command: "echo approved > approval.txt" } }] }, { text: "approval complete" }],
+      [
+        { expect: "sakuracode" },
+        { send: "create the test marker\r" },
+        { expect: "Approve bash\\?", timeout: 8 },
+        { send: "\u001b[B" },
+        { expect: "› Reject" },
+        { send: "\u001b[A\r" },
+        { expect: "approval complete", timeout: 8 },
+        { send: "\u0004" },
+        { expect: "Resume it with", timeout: 8 },
+      ],
+      [],
+      ["--permissions", "manual"],
+    );
+    assert.equal(run.status, 0, `${run.stderr}\n${run.screen}`);
+    assert.equal(await readFile(join(sandbox.directory, "work", "approval.txt"), "utf8"), "approved\n");
+    assert.ok(!run.screen.includes("[y]"));
+  });
+
+  for (const decision of ["reject", "cancel"] as const) {
+    it(`manual ${decision} does not execute the tool and leaves the terminal usable`, async () => {
+      const run = await session(
+        [{ toolCalls: [{ name: "bash", args: { command: "echo unexpected > approval.txt" } }] }, { text: "review settled" }, { text: "still usable" }],
+        [
+          { expect: "sakuracode" },
+          { send: "request the marker\r" },
+          { expect: "Approve bash\\?", timeout: 8 },
+          { send: decision === "reject" ? "\u001b[B\r" : "\u001b[A\r" },
+          { expect: decision === "reject" ? "review settled" : "Run cancelled", timeout: 8 },
+          { send: "continue\r" },
+          { expect: decision === "reject" ? "still usable" : "review settled", timeout: 8 },
+          { send: "/exit\r" },
+          { expect: "Resume it with", timeout: 8 },
+        ],
+        [],
+        ["--permissions", "manual"],
+      );
+      assert.equal(run.status, 0, `${run.stderr}\n${run.screen}`);
+      await assert.rejects(readFile(join(sandbox.directory, "work", "approval.txt")), { code: "ENOENT" });
+    });
+  }
+
   it("starts with a prompt given on the command line and shows the user's message", async () => {
     const run = await session([{ text: "answered" }], [{ expect: "• answered", timeout: 10 }, { send: "\u0004" }, { expect: "Resume it with", timeout: 8 }], ["tell me something"]);
     assert.equal(run.status, 0, `${run.stderr}\n${run.screen}`);

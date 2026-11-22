@@ -215,6 +215,7 @@ export function createLocalEnvironment(cwd: string, options: LocalOptions = {}):
           ...(options.cwd ? { cwd: resolvePath(options.cwd) } : {}),
           ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
           ...(options.signal ? { signal: options.signal } : {}),
+          ...(options.onOutput ? { onOutput: options.onOutput } : {}),
         });
       }
       const handle = start(command, options.signal ? { ...(options.cwd ? { cwd: options.cwd } : {}), signal: options.signal } : options.cwd ? { cwd: options.cwd } : {});

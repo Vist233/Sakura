@@ -1,6 +1,7 @@
 // The view-model of a conversation. A reducer turns the framework's events (and, on resume, the session log) into blocks
 // that a view can print. It knows nothing about terminals.
 import type { Content, Event, LogEntry, Message, ToolCall, ToolResult } from "./framework.ts";
+import { TOOL_OUTPUT, MAX_TOOL_PREVIEW } from "./output-preview.ts";
 
 export type ToolStatus = "running" | "ok" | "error" | "denied";
 
@@ -258,6 +259,15 @@ export function createTranscript(): Transcript {
   };
 
   function applyPluginEvent(name: string, data: unknown) {
+    if (name === TOOL_OUTPUT && isRecord(data) && typeof data.callId === "string" && typeof data.output === "string") {
+      const block = running.get(data.callId);
+      if (!block) return;
+      const lines = data.output.slice(-MAX_TOOL_PREVIEW).trimEnd().split("\n");
+      block.output = lines.slice(-OUTPUT_LINES);
+      block.hidden = Math.max(0, lines.length - OUTPUT_LINES);
+      notify({ type: "state" });
+      return;
+    }
     if (name === "review" && isRecord(data) && data.kind === "review") {
       reviews.set(String(data.callId), { outcome: data.outcome === "deny" ? "deny" : "allow", decidedBy: String(data.decidedBy ?? ""), reason: String(data.reason ?? "") });
     } else if (isRecord(data) && typeof data.error === "string" && typeof data.hook === "string") {

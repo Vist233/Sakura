@@ -30,6 +30,8 @@ export interface ShellRunOptions {
   cwd?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** Best-effort bounded cumulative output, excluding shell protocol markers. */
+  onOutput?: (output: string) => void;
 }
 
 export interface ShellSession {
@@ -128,7 +130,13 @@ export function createShellSession(transport: ShellTransport, options: ShellSess
   }
 
   /** Waits until `pattern` shows in what the shell sent (match returned), the shell is gone ("exited") or the time is up ("timeout"). */
-  function waitFor(state: Live, pattern: RegExp, ms: number | undefined, abort?: AbortSignal): Promise<RegExpExecArray | "exited" | "timeout" | "aborted"> {
+  function waitFor(
+    state: Live,
+    pattern: RegExp,
+    ms: number | undefined,
+    abort?: AbortSignal,
+    preview?: { prefix: string; write(output: string): void },
+  ): Promise<RegExpExecArray | "exited" | "timeout" | "aborted"> {
     return new Promise((resolve) => {
       let timer: NodeJS.Timeout | undefined;
       const finish = (value: RegExpExecArray | "exited" | "timeout" | "aborted") => {
@@ -142,6 +150,24 @@ export function createShellSession(transport: ShellTransport, options: ShellSess
       const check = () => {
         search.lastIndex = Math.max(0, state.scanFrom - MARKER_ROOM);
         const match = search.exec(state.received);
+        if (preview && !abort?.aborted) {
+          let text = lastChars(match ? state.received.slice(0, match.index) : state.received, 20_000 + MARKER_ROOM);
+          const marker = text.indexOf(preview.prefix);
+          if (marker >= 0) text = text.slice(0, marker);
+          else if (!match) {
+            for (let size = preview.prefix.length - 1; size > 0; size--) {
+              if (text.endsWith(preview.prefix.slice(0, size))) {
+                text = text.slice(0, -size);
+                break;
+              }
+            }
+          }
+          try {
+            preview.write(lastChars(text, 20_000));
+          } catch {
+            /* A display observer must not change execution. */
+          }
+        }
         if (match) return finish(match);
         state.scanFrom = state.received.length;
       };
@@ -181,7 +207,7 @@ export function createShellSession(transport: ShellTransport, options: ShellSess
     const forward = () => stop.abort();
     timeout.signal.addEventListener("abort", forward, { once: true });
     runOptions.signal?.addEventListener("abort", forward, { once: true });
-    const first = await waitFor(shell, end, undefined, stop.signal);
+    const first = await waitFor(shell, end, undefined, stop.signal, runOptions.onOutput ? { prefix: `__SAKURA_END_${id}_`, write: runOptions.onOutput } : undefined);
     clearTimeout(timer);
     timeout.signal.removeEventListener("abort", forward);
     runOptions.signal?.removeEventListener("abort", forward);

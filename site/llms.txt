@@ -28,6 +28,6 @@ Sakura ships no sandbox. SSH and Docker are places to run, not sandboxes. `confi
 Evidence (real runs, each with its conditions; not one experiment):
 - Real usage: 168 Sakura Code sessions on one machine, 2026-11-09 to 11-18, 9 active days; 7,150 tool calls; 101 compactions after which the work went on; 98.6 % prompt cache hit (the cache is the provider's).
 - Execution review (records from 2026-11-10 18:34): 5,314 decisions, 75 denials; 42 of them real risks after checking each one (deletions, credentials, privilege, download-and-run); 18 cancelled runs, 13 rule false positives, 2 human or cache.
-- Sakura Code on Terminal-Bench 2.1: 75/88, one local run, Pass@1 85.23 %. Not a leaderboard score.
+- Sakura Code on Terminal-Bench 2.1: 76/88, Pass@1 86.36 % (one attempt per task), one local run. Not a leaderboard score.
 - Unattended: 20.8 hours, 1,822 model requests, 1,796 tool calls; the session ran 43.7 hours in all.
 - Infinity, 16 vCPU, 16 agents sharing 8 heavy-work slots: time to the first scored result 29.3 to 16.5 minutes.

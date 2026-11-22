@@ -1,6 +1,7 @@
 // Blocks of the transcript to terminal lines: user messages, rendered Markdown replies, tool cards, notices.
 import { createPalette, displayWidth, truncate, wrapAnsi } from "../ansi.ts";
 import { renderMarkdown } from "../markdown.ts";
+import { shortenPath } from "../status-line.ts";
 import type { Block, ToolBlock } from "../transcript.ts";
 
 export interface ViewOptions {
@@ -105,15 +106,16 @@ export interface BannerInfo {
 /** The box shown when the session starts. */
 export function renderBanner(info: BannerInfo, options: ViewOptions): string[] {
   const pal = createPalette(options.color);
+  const available = Math.max(20, Math.min(72, options.width - 4));
+  const directory = shortenPath(info.cwd, undefined, Math.max(8, available - 12));
   const rows = [
-    `${pal.bold(pal.magenta("✿ sakuracode"))} ${pal.dim(`(v${info.version})`)}`,
-    "",
+    `${pal.rose("✿")} ${pal.bold("sakuracode")} ${pal.dim(`(v${info.version})`)}`,
     `${pal.dim("model:      ")}${info.model} ${pal.dim(`via ${info.provider}`)}`,
-    `${pal.dim("directory:  ")}${info.cwd}`,
-    `${pal.dim("review:     ")}${info.permissions === "full-access" ? "off" : `on (${info.permissions})`}`,
+    `${pal.dim("directory:  ")}${directory}`,
+    `${pal.dim("review:     ")}${info.permissions === "full-access" ? pal.red("off (full-access)") : `on (${info.permissions})`}`,
     ...(info.resumed ? [`${pal.dim("session:    ")}resumed ${info.resumed}`] : []),
   ];
-  const inner = Math.min(Math.max(...rows.map(visibleLength)), Math.max(20, options.width - 4));
+  const inner = Math.min(Math.max(...rows.map(visibleLength)), available);
   rows.forEach((row, index) => {
     if (visibleLength(row) > inner) rows[index] = truncate(row, inner);
   });
@@ -122,7 +124,7 @@ export function renderBanner(info: BannerInfo, options: ViewOptions): string[] {
     border("╭", "╮"),
     ...rows.map((row) => `${pal.dim("│")} ${row}${" ".repeat(Math.max(0, inner - visibleLength(row)))} ${pal.dim("│")}`),
     border("╰", "╯"),
-    pal.dim("  /help lists commands · Enter sends · Esc cancels · Ctrl-C twice leaves"),
+    ...wrapAnsi("  /help for commands · Esc cancels · Ctrl-C twice exits", Math.max(20, options.width)).map(pal.dim),
   ];
 }
 

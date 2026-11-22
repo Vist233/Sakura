@@ -1,19 +1,19 @@
 // What the live area looks like for a given state: progress above, the prompt box, the status line and a popup under it.
 // Pure: state in, lines and cursor position out.
-import { createPalette, truncate, wrapAnsi } from "../ansi.ts";
-import { sessionLabel } from "../session-store.ts";
-import type { SessionMeta } from "../session-store.ts";
+import { createPalette, plainTerminalLine, truncate, wrapAnsi } from "../ansi.ts";
 import type { SlashCommand } from "../slash-commands.ts";
 import type { PendingMessage } from "../run-driver.ts";
 import type { ToolBlock } from "../transcript.ts";
 import type { Layout } from "./line-editor.ts";
+import { APPROVAL_CHOICES } from "./approval.ts";
+import type { ApprovalPrompt } from "./approval.ts";
 
 export const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const PROMPT = "› ";
 
 export interface PickerState {
   title: string;
-  items: SessionMeta[];
+  items: readonly string[];
   index: number;
 }
 
@@ -33,6 +33,7 @@ export interface ScreenState {
   popup: { commands: SlashCommand[]; index: number } | undefined;
   picker: PickerState | undefined;
   hint: string | undefined;
+  approval?: ApprovalPrompt | undefined;
   /** The most rows the composer may take; longer text shows the part around the cursor between "… +N lines" markers. */
   maxComposerRows?: number;
 }
@@ -64,20 +65,37 @@ export function composeLive(state: ScreenState): LiveView {
       ),
     );
   const spinner = SPINNER[state.frame % SPINNER.length]!;
-  for (const tool of state.runningTools.slice(-3)) lines.push(truncate(`${pal.cyan(spinner)} ${pal.bold(tool.name)} ${tool.summary}`, width));
-  if (state.working) lines.push(truncate(pal.dim(`${spinner} Working (${state.elapsedSeconds}s) · Esc to cancel · Enter to steer · Tab to queue`), width));
+  for (const tool of state.runningTools.slice(-3)) {
+    lines.push(truncate(`${pal.cyan(spinner)} ${pal.bold(tool.name)} ${tool.summary}`, width));
+    for (const line of tool.output.slice(-2)) lines.push(truncate(pal.dim(`  ${plainTerminalLine(line)}`), width));
+  }
+  if (state.working)
+    lines.push(truncate(pal.dim(state.approval ? "Waiting for approval · Esc to cancel" : `${spinner} Working (${state.elapsedSeconds}s) · Esc to cancel · Enter to steer · Tab to queue`), width));
   for (const message of state.pending.slice(-3)) lines.push(truncate(pal.dim(`  ↳ ${message.kind === "steer" ? "steering" : "queued"}: ${message.text.replace(/\s+/g, " ")}`), width));
   if (state.hint) lines.push(truncate(pal.yellow(state.hint), width));
+
+  if (state.approval) {
+    lines.push(pal.dim("─".repeat(width)));
+    lines.push(truncate(pal.bold(`Approve ${state.approval.name}?`), width));
+    const first = lines.length;
+    for (const [index, choice] of APPROVAL_CHOICES.entries()) {
+      const selected = index === state.approval.index;
+      const row = `${selected ? "›" : " "} ${choice.label}`;
+      lines.push(selected ? pal.rose(row) : row);
+    }
+    lines.push(truncate(pal.dim("↑/↓ choose · Enter confirm · Esc cancel turn"), width));
+    lines.push(pal.dim(truncate(` ${state.statusLine}`, width)));
+    return { lines, cursor: { row: first + state.approval.index, col: 0 } };
+  }
 
   if (state.picker) {
     const { picker } = state;
     lines.push(pal.dim("─".repeat(width)));
-    lines.push(pal.bold(picker.title) + pal.dim("  ↑/↓ choose · Enter open · Esc cancel"));
+    lines.push(pal.bold(picker.title) + pal.dim("  ↑/↓ choose · Enter select · Esc cancel"));
     const first = Math.max(0, Math.min(picker.index - 3, picker.items.length - 8));
     for (let index = first; index < Math.min(picker.items.length, first + 8); index += 1) {
       const item = picker.items[index]!;
-      const when = new Date(item.updatedAt).toISOString().slice(0, 16).replace("T", " ");
-      const row = `${index === picker.index ? "›" : " "} ${when}  ${item.id.slice(0, 8)}  ${sessionLabel(item)}`;
+      const row = `${index === picker.index ? "›" : " "} ${item}`;
       lines.push(truncate(index === picker.index ? pal.cyan(row) : row, width));
     }
     return { lines, cursor: { row: lines.length - 1, col: 0 } };

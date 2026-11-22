@@ -213,6 +213,7 @@ export function createRemoteEnvironment(options: {
             ...(execOptions.cwd ? { cwd: resolvePath(execOptions.cwd) } : {}),
             ...(execOptions.timeoutMs !== undefined ? { timeoutMs: execOptions.timeoutMs } : {}),
             ...(execOptions.signal ? { signal: execOptions.signal } : {}),
+            ...(execOptions.onOutput ? { onOutput: execOptions.onOutput } : {}),
           })
         : options.stream
           ? execStreamed(command, execOptions)

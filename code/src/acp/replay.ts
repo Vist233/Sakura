@@ -3,14 +3,46 @@
 // become `user_message_chunk`. Pure. Message ids are the log entry ids, so loading twice gives the same ids.
 import type { LogEntry, ToolCall } from "../framework.ts";
 import { createUpdateMapper } from "./events-to-updates.ts";
-import type { AcpUpdate } from "./types.ts";
+import { SNAPSHOT_ENTRY } from "./tool-mapping.ts";
+import type { ToolSnapshot } from "./tool-mapping.ts";
+import { IMAGE_FILE_ENTRY, IMAGE_SNAPSHOT_ENTRY, imageFileRefs, imageSnapshots } from "./image-snapshot.ts";
+import type { ImageFileRef } from "./image-snapshot.ts";
+import type { AcpUpdate, ImageBlock } from "./types.ts";
 
-export function replayUpdates(entries: readonly LogEntry[], options: { cwd: string }): AcpUpdate[] {
+/** The image files the log's tool previews name, for the caller to read before `replayUpdates` (which stays pure). */
+export function imageFilesOf(entries: readonly LogEntry[]): ImageFileRef[] {
+  return entries.flatMap((entry) => (entry.type === "custom" && entry.customType === IMAGE_FILE_ENTRY ? (imageFileRefs((entry.data as { images?: unknown } | null)?.images) ?? []) : []));
+}
+
+/** `images` holds the bytes of the preview files that could be read, by path; a missing one counts as omitted. */
+export function replayUpdates(entries: readonly LogEntry[], options: { cwd: string; images?: ReadonlyMap<string, ImageBlock> }): AcpUpdate[] {
   const out: AcpUpdate[] = [];
   let current = "";
-  const mapper = createUpdateMapper({ cwd: options.cwd, contextWindow: 0, newId: () => current });
+  const snapshots = new Map<string, ToolSnapshot>();
+  const mapper = createUpdateMapper({ cwd: options.cwd, contextWindow: 0, newId: () => current, snapshot: (id) => snapshots.get(id) });
   const calls = new Map<string, ToolCall>();
   for (const entry of entries) {
+    if (entry.type === "custom" && entry.customType === SNAPSHOT_ENTRY) {
+      const data = entry.data as { callId?: unknown; before?: unknown; after?: unknown } | null;
+      if (data && typeof data.callId === "string" && (data.before === null || typeof data.before === "string") && typeof data.after === "string") {
+        snapshots.set(data.callId, { ...snapshots.get(data.callId), file: { before: data.before, after: data.after } });
+      }
+    }
+    if (entry.type === "custom" && entry.customType === IMAGE_SNAPSHOT_ENTRY) {
+      const data = entry.data as { callId?: unknown; images?: unknown; omittedImages?: unknown } | null;
+      const images = imageSnapshots(data?.images);
+      if (data && typeof data.callId === "string" && images && typeof data.omittedImages === "number" && Number.isSafeInteger(data.omittedImages) && data.omittedImages >= 0) {
+        snapshots.set(data.callId, { ...snapshots.get(data.callId), images, omittedImages: data.omittedImages });
+      }
+    }
+    if (entry.type === "custom" && entry.customType === IMAGE_FILE_ENTRY) {
+      const data = entry.data as { callId?: unknown; images?: unknown; omittedImages?: unknown } | null;
+      const refs = imageFileRefs(data?.images);
+      if (data && typeof data.callId === "string" && refs && typeof data.omittedImages === "number" && Number.isSafeInteger(data.omittedImages) && data.omittedImages >= 0) {
+        const images = refs.flatMap((ref) => options.images?.get(ref.path) ?? []);
+        snapshots.set(data.callId, { ...snapshots.get(data.callId), images, omittedImages: data.omittedImages + refs.length - images.length });
+      }
+    }
     if (entry.type !== "message") continue;
     const message = entry.message;
     current = entry.id;

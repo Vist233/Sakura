@@ -21,7 +21,7 @@ describe("tool cards: calls (L1)", () => {
     assert.equal(describeCall(call("read", { path: "a", offset: 3 }), ctx).title, "Read a:3");
   });
 
-  it("edit: kind edit, one diff per replacement, the count in the title", () => {
+  it("edit: kind edit, the count in the title, no fragment masquerading as a file diff", () => {
     const card = describeCall(
       call("edit", {
         path: "a.ts",
@@ -34,19 +34,10 @@ describe("tool cards: calls (L1)", () => {
     );
     assert.equal(card.kind, "edit");
     assert.equal(card.title, "Edit a.ts (2 changes)");
-    assert.deepEqual(card.content, [
-      { type: "diff", path: "/work/project/a.ts", oldText: "x", newText: "y" },
-      { type: "diff", path: "/work/project/a.ts", oldText: "p", newText: "q" },
-    ]);
+    assert.deepEqual(card.content, []);
   });
 
-  it("write: a diff against what the file held, against nothing for a new file, and no diff while that is not known", () => {
-    assert.deepEqual(describeCall(call("write", { path: "n.txt", content: "new" }), { ...ctx, previous: "old" }).content, [
-      { type: "diff", path: "/work/project/n.txt", oldText: "old", newText: "new" },
-    ]);
-    assert.deepEqual(describeCall(call("write", { path: "n.txt", content: "new" }), { ...ctx, previous: null }).content, [
-      { type: "diff", path: "/work/project/n.txt", oldText: null, newText: "new" },
-    ]);
+  it("write: the in-progress card waits for the actual file versions", () => {
     assert.deepEqual(describeCall(call("write", { path: "n.txt", content: "new" }), ctx).content, []);
   });
 
@@ -62,6 +53,13 @@ describe("tool cards: calls (L1)", () => {
     assert.equal(describeCall(call("web_fetch", { url: "u" }), ctx).kind, "fetch");
     assert.equal(describeCall(call("grep_files", {}), ctx).kind, "search");
     assert.deepEqual([describeCall(call("agents_spawn", {}), ctx).kind, describeCall(call("agents_spawn", {}), ctx).title], ["other", "agents_spawn"]);
+  });
+
+  it("wrapped tools show their actual name and retain the original input", () => {
+    const wrapped = call("tool_call", { name: "mcp__test__read", args: { id: "synthetic" } });
+    assert.equal(describeCall(wrapped, ctx).title, "mcp__test__read");
+    assert.deepEqual(describeCall(wrapped, ctx).rawInput, wrapped.args);
+    assert.equal(describeCall(call("tool_call", {}), ctx).title, "tool_call");
   });
 
   it("never throws on malformed arguments", () => {
@@ -93,7 +91,7 @@ describe("tool cards: results (L1)", () => {
   it("a command shows its command, then its output", () => {
     const card = describeResult(call("bash", { command: "ls" }), ok("file.txt"), ctx);
     assert.deepEqual(
-      card.content.map((part) => (part.type === "content" ? part.content.text : part.type)),
+      card.content.map((part) => (part.type === "content" && part.content.type === "text" ? part.content.text : part.type)),
       ["$ ls", "file.txt"],
     );
   });
@@ -101,7 +99,7 @@ describe("tool cards: results (L1)", () => {
   it("a finished edit keeps its diff; a failed one shows the error only", () => {
     const edit = call("edit", { path: "a", edits: [{ oldText: "x", newText: "y" }] });
     assert.deepEqual(
-      describeResult(edit, ok("Successfully replaced"), ctx).content.map((part) => part.type),
+      describeResult(edit, ok("Successfully replaced"), { ...ctx, snapshot: { file: { before: "x", after: "y" } } }).content.map((part) => part.type),
       ["diff", "content"],
     );
     assert.deepEqual(
@@ -141,9 +139,9 @@ describe("mapper: cards and the context meter (L1)", () => {
     assert.deepEqual(createUpdateMapper({ cwd: "/w", contextWindow: 0 }).push(message(usage)), []);
   });
 
-  it("the previous content of a write comes through the callback", () => {
-    const mapper = createUpdateMapper({ cwd: "/w", contextWindow: 0, previous: (id) => (id === "w1" ? "OLD" : undefined) });
-    const [update] = mapper.push({ type: "tool_start", call: call("write", { path: "f", content: "NEW" }, "w1") });
+  it("the complete versions of a write come through the snapshot callback", () => {
+    const mapper = createUpdateMapper({ cwd: "/w", contextWindow: 0, snapshot: (id) => (id === "w1" ? { file: { before: "OLD", after: "NEW" } } : undefined) });
+    const [update] = mapper.push({ type: "tool_end", call: call("write", { path: "f", content: "NEW" }, "w1"), result: { content: [] } });
     assert.deepEqual((update as { content: unknown }).content, [{ type: "diff", path: "/w/f", oldText: "OLD", newText: "NEW" }]);
   });
 

@@ -9,6 +9,7 @@ import { DEFAULT_SETTINGS } from "../../src/config.ts";
 import { createSessionStore } from "../../src/session-store.ts";
 import { makeSandbox, openScripted } from "../support/harness.ts";
 import type { Sandbox } from "../support/harness.ts";
+import { createAcpAgent } from "../../src/acp/agent.ts";
 
 describe("providerFor (L1)", () => {
   it("returns the chosen provider when its key is set, and never reads the value", () => {
@@ -70,6 +71,7 @@ describe("sessions (L1, with a scripted agent)", () => {
     assert.equal((await store.get(id))?.title, undefined);
     await sessions.run(id, "fix the build please", async () => undefined);
     assert.equal((await store.get(id))?.title, "fix the build please");
+    assert.match(await sessions.status(id), /Idle compaction\*\* \| after 5 min idle, from 20,000 tokens/);
     await sessions.closeAll();
   });
 
@@ -128,6 +130,105 @@ describe("sessions (L1, with a scripted agent)", () => {
     const level = second.configOptions(id).find((option) => option.id === "reasoning_effort");
     assert.equal(level?.currentValue, "high");
     await second.closeAll();
+  });
+
+  it("explicit startup thinking wins over saved thinking on load, including off", async () => {
+    const store = createSessionStore(join(sandbox.directory, "sessions"));
+    const meta = await store.create({ cwd: sandbox.directory, provider: "deepseek", model: "saved-model" });
+    await store.update(meta.id, { thinking: "high" });
+    for (const thinking of ["low", "off"] as const) {
+      let opened: string | undefined;
+      const sessions = createSessions({
+        settings: { ...DEFAULT_SETTINGS, provider: "deepseek", thinking },
+        store,
+        env: {},
+        permissions: "auto",
+        allowFullAccess: false,
+        clients: { agent: undefined as never },
+        log: createLogger(() => undefined, "off"),
+        open: async (request) => {
+          opened = request.thinking;
+          return Object.assign((await openScripted(sandbox, [])).session, { thinking: request.thinking });
+        },
+      });
+      try {
+        await sessions.load(meta.id, sandbox.directory);
+        assert.equal(opened, thinking);
+      } finally {
+        await sessions.closeAll();
+      }
+    }
+  });
+
+  it("passes the configured run time limit on creation and configuration rebuild", async () => {
+    const limits: Array<number | undefined> = [];
+    const sessions = createSessions({
+      settings: { ...DEFAULT_SETTINGS, provider: "deepseek", timeLimitSeconds: 17 },
+      store: createSessionStore(join(sandbox.directory, "sessions")),
+      env: {},
+      permissions: "auto",
+      allowFullAccess: false,
+      clients: { agent: undefined as never },
+      log: createLogger(() => undefined, "off"),
+      open: async (request) => {
+        limits.push(request.timeLimitSeconds);
+        return Object.assign((await openScripted(sandbox, [])).session, { thinking: request.thinking });
+      },
+    });
+    try {
+      const id = await sessions.create(sandbox.directory);
+      await sessions.setConfig(id, "reasoning_effort", "low");
+      assert.deepEqual(limits, [17, 17]);
+    } finally {
+      await sessions.closeAll();
+    }
+  });
+
+  it("does not compact a replacement agent using a stale context measurement", async () => {
+    let measured!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>((resolve) => (measured = resolve));
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let opened = 0;
+    let compactions = 0;
+    const sessions = createSessions({
+      settings: { ...DEFAULT_SETTINGS, provider: "deepseek" },
+      store: createSessionStore(join(sandbox.directory, "sessions")),
+      env: {},
+      permissions: "auto",
+      allowFullAccess: false,
+      clients: { agent: undefined as never },
+      log: createLogger(() => undefined, "off"),
+      open: async (request) => {
+        const { session } = await openScripted(sandbox, []);
+        const first = ++opened === 1;
+        const context = session.agent.context.bind(session.agent);
+        session.agent.context = async () => {
+          if (!first) return context();
+          measured();
+          await gate;
+          return { tokens: 5000, window: 100_000, free: 95_000, compactAt: 83_000 };
+        };
+        const run = session.agent.run.bind(session.agent);
+        session.agent.run = (input, options) => {
+          if (options?.compact) compactions++;
+          return run(input, options);
+        };
+        return { ...session, thinking: request.thinking };
+      },
+    });
+    try {
+      const id = await sessions.create(sandbox.directory);
+      const pending = sessions.compactIdle(id, 1000);
+      await started;
+      await sessions.setConfig(id, "reasoning_effort", "low");
+      release();
+      await pending;
+      assert.equal(compactions, 0);
+    } finally {
+      release();
+      await sessions.closeAll();
+    }
   });
 
   it("a failing event sink cancels the run and the session can be used again", async () => {
@@ -223,6 +324,7 @@ describe("sessions (L1, with a scripted agent)", () => {
 
   it("a prompt that arrives during an idle compaction waits for it and then runs; it is not refused as busy", async () => {
     const order: string[] = [];
+    const openedThinking: Array<string | undefined> = [];
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     const fakeAgent = {
@@ -247,37 +349,191 @@ describe("sessions (L1, with a scripted agent)", () => {
     };
     const store = createSessionStore(join(sandbox.directory, "sessions"));
     const sessions = createSessions({
-      settings: DEFAULT_SETTINGS,
+      settings: { ...DEFAULT_SETTINGS, provider: "deepseek" },
       store,
       env: {},
       permissions: "auto",
       allowFullAccess: false,
       log: createLogger(() => undefined, "off"),
       clients: { agent: undefined as never },
-      open: async () =>
-        ({
+      open: async (request) => {
+        openedThinking.push(request.thinking);
+        return {
           agent: fakeAgent,
           provider: "scripted",
           model: "m",
           contextWindow: 100_000,
-          thinking: undefined,
+          thinking: request.thinking,
           permissions: "auto",
           redaction: false,
           sessionId: "x",
           close: async () => undefined,
-        }) as never,
+        } as never;
+      },
     });
     const id = await sessions.create(sandbox.directory);
     const compacting = sessions.compactIdle(id, 1000);
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(sessions.busy(id), true);
+    await sessions.setConfig(id, "reasoning_effort", "low");
+    const controller = new AbortController();
+    const cancelledPrompt = sessions.run(id, "do not run this", async () => undefined, { signal: controller.signal });
+    controller.abort();
+    assert.equal((await cancelledPrompt).cancelled, true, "cancellation returns before compaction finishes");
     const prompt = sessions.run(id, "hello", async () => undefined);
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.deepEqual(order, ["compaction starts"], "the prompt has not started yet");
     release();
     await compacting;
+    assert.equal(openedThinking.at(-1), "low", "background compaction applies pending settings before the next prompt can run");
     assert.equal((await prompt).result.reason, "done");
     assert.deepEqual(order, ["compaction starts", "compaction ends", "prompt starts"]);
     await sessions.closeAll();
+  });
+
+  it("a session opened after shutdown closes itself instead of registering", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let entered!: () => void;
+    const opening = new Promise<void>((resolve) => (entered = resolve));
+    let closes = 0;
+    let sessionId = "";
+    const sessions = createSessions({
+      settings: DEFAULT_SETTINGS,
+      store: createSessionStore(join(sandbox.directory, "late-open")),
+      env: {},
+      permissions: "auto",
+      allowFullAccess: false,
+      clients: { agent: undefined as never },
+      log: createLogger(() => undefined, "off"),
+      open: async (request) => {
+        const { session } = await openScripted(sandbox, [{ text: "ok" }]);
+        sessionId = request.sessionId;
+        entered();
+        await gate;
+        return {
+          ...session,
+          close: async () => {
+            closes++;
+            await session.close();
+          },
+        };
+      },
+    });
+    const creating = sessions.create(sandbox.directory);
+    try {
+      await opening;
+      await sessions.closeAll();
+      release();
+      await assert.rejects(creating, /closed while the session was opening/);
+      assert.equal(closes, 1);
+      assert.equal(sessions.has(sessionId), false);
+    } finally {
+      release();
+      await creating.catch(() => undefined);
+      await sessions.closeAll();
+    }
+  });
+
+  it("shutdown waits for a rebuilding agent and closes the replacement", async () => {
+    const store = createSessionStore(join(sandbox.directory, "shutdown-sessions"));
+    const made: Array<Awaited<ReturnType<typeof openScripted>>["session"]> = [];
+    const closed: number[] = [];
+    let entered!: () => void;
+    const opening = new Promise<void>((resolve) => (entered = resolve));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const sessions = createSessions({
+      settings: { ...DEFAULT_SETTINGS, provider: "deepseek" },
+      store,
+      env: {},
+      permissions: "auto",
+      allowFullAccess: false,
+      clients: { agent: undefined as never },
+      log: createLogger(() => undefined, "off"),
+      open: async (request) => {
+        const { session } = await openScripted(sandbox, [{ text: "ok" }]);
+        const index = made.push(session);
+        if (index === 2) {
+          entered();
+          await gate;
+        }
+        return {
+          ...session,
+          thinking: request.thinking,
+          close: async () => {
+            closed.push(index);
+            await session.close();
+          },
+        };
+      },
+    });
+    try {
+      const id = await sessions.create(sandbox.directory);
+      const switching = sessions.setConfig(id, "reasoning_effort", "low");
+      await opening;
+      const stopping = sessions.closeAll();
+      release();
+      await switching.catch(() => undefined);
+      await stopping;
+      assert.ok(closed.includes(2), "the replacement agent must not outlive closeAll");
+    } finally {
+      release();
+      await sessions.closeAll();
+      await Promise.allSettled(made.map((session) => session.close()));
+    }
+  });
+
+  it("an already aborted prompt never starts a new model run", async () => {
+    const sessions = make([{ text: "should not run" }]);
+    const id = await sessions.create(sandbox.directory);
+    const controller = new AbortController();
+    controller.abort();
+    const result = await sessions.run(id, "cancelled before start", async () => undefined, { signal: controller.signal });
+    try {
+      assert.equal(result.cancelled, true);
+      assert.equal(
+        (await sessions.history(id)).some((entry) => entry.type === "message"),
+        false,
+      );
+    } finally {
+      await sessions.closeAll();
+    }
+  });
+
+  it("session/cancel during prompt preparation prevents execution and releases the prompt", async () => {
+    const sessions = make([{ text: "should not run" }]);
+    const id = await sessions.create(sandbox.directory);
+    let entered!: () => void;
+    const preparing = new Promise<void>((resolve) => (entered = resolve));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const agent = createAcpAgent({
+      sessions: {
+        ...sessions,
+        saveImages: async () => {
+          entered();
+          await gate;
+          return [];
+        },
+      },
+      identity: { name: "test", title: "test", version: "test" },
+      log: createLogger(() => undefined, "off"),
+    });
+    const channel = { update: async () => undefined };
+    const run = agent.prompt({ sessionId: id, prompt: [{ type: "text", text: "never send" }] }, channel);
+    await preparing;
+    await agent.cancel({ sessionId: id });
+    release();
+    try {
+      assert.equal((await run).stopReason, "cancelled");
+      assert.equal(
+        (await sessions.history(id)).some((entry) => entry.type === "message"),
+        false,
+      );
+      assert.equal((await agent.prompt({ sessionId: id, prompt: [{ type: "text", text: "now run" }] }, channel)).stopReason, "end_turn");
+    } finally {
+      await sessions.closeAll();
+    }
   });
 });

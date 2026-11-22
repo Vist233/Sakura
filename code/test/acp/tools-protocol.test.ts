@@ -1,6 +1,7 @@
 // Tool cards, the context meter and slash commands over the SDK client (L2).
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, readdir, writeFile } from "node:fs/promises";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { methods } from "@agentclientprotocol/sdk";
@@ -9,6 +10,15 @@ import { makeSandbox } from "../support/harness.ts";
 import type { Sandbox } from "../support/harness.ts";
 import { startHarness } from "./support/harness.ts";
 import type { Harness } from "./support/harness.ts";
+import { createSessions } from "../../src/acp/sessions.ts";
+import { createAcpAgent } from "../../src/acp/agent.ts";
+import { createLogger } from "../../src/acp/log.ts";
+import { DEFAULT_SETTINGS } from "../../src/config.ts";
+import { createSessionStore } from "../../src/session-store.ts";
+import { openAgentSession } from "../../src/agent-session.ts";
+import { scriptedClient } from "../support/scripted-client.ts";
+import type { AcpUpdate } from "../../src/acp/types.ts";
+import { MAX_TOOL_IMAGE_BYTES } from "../../src/acp/image-snapshot.ts";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 type Update = SessionNotification["update"] & Record<string, unknown>;
@@ -29,6 +39,99 @@ describe("tool cards over the SDK client (L2)", () => {
   });
   // no review: the scripted model would otherwise answer the reviewer's questions too
   const start = (script: Parameters<typeof startHarness>[1]) => (harness = startHarness(sandbox, script, { permissions: "full-access" }));
+
+  it("streams real command output under the same card before completion", async () => {
+    let preview = false;
+    harness = startHarness(
+      sandbox,
+      [{ toolCalls: [{ name: "bash", id: "stream", args: { command: "printf STREAM_EARLY; while [ ! -f release ]; do sleep 0.01; done; printf STREAM_LATE", timeout: 1 } }] }, { text: "done" }],
+      {
+        permissions: "full-access",
+        onUpdate({ update }) {
+          if (update.sessionUpdate === "tool_call_update" && update.toolCallId === "stream" && update.status === "in_progress" && JSON.stringify(update.content).includes("STREAM_EARLY")) {
+            preview = true;
+            writeFileSync(join(sandbox.directory, "release"), "ok");
+          }
+        },
+      },
+    );
+    const { sessionId } = await harness.start();
+    await prompt(harness, sessionId, "run it");
+    assert.equal(preview, true);
+    const cards = updates(harness, "tool_call_update");
+    assert.equal(cards.at(-1)?.status, "completed");
+    assert.match(JSON.stringify(cards.at(-1)?.content), /STREAM_EARLYSTREAM_LATE/);
+    assert.doesNotMatch(JSON.stringify(cards), /__SAKURA_/);
+  });
+
+  it("applies the configured run budget to a real command and reports the pause", async () => {
+    harness = startHarness(sandbox, [{ toolCalls: [{ name: "bash", id: "budget", args: { command: "sleep 5; touch exceeded-budget", timeout: 10 } }] }, { text: "must not continue" }], {
+      settings: { timeLimitSeconds: 1 },
+      permissions: "full-access",
+    });
+    const { sessionId } = await harness.start();
+    assert.equal((await prompt(harness, sessionId, "run it")).stopReason, "refusal");
+    await assert.rejects(readFile(join(sandbox.directory, "exceeded-budget")), { code: "ENOENT" });
+    const text = JSON.stringify(harness.updates);
+    assert.match(text, /budget is used up/);
+    assert.doesNotMatch(text, /must not continue/);
+  });
+
+  it("cancels a streaming command without a late write or later progress", async () => {
+    let cancellation: Promise<void> | undefined;
+    harness = startHarness(
+      sandbox,
+      [{ toolCalls: [{ name: "bash", id: "cancel-stream", args: { command: "printf EARLY_CANCEL; sleep 10; touch should-not-exist", timeout: 3 } }] }, { text: "RESUMED" }],
+      {
+        permissions: "full-access",
+        onUpdate({ sessionId, update }) {
+          if (!cancellation && update.sessionUpdate === "tool_call_update" && update.status === "in_progress" && JSON.stringify(update.content).includes("EARLY_CANCEL"))
+            cancellation = harness!.connection.agent.notify(methods.agent.session.cancel, { sessionId });
+        },
+      },
+    );
+    const { sessionId } = await harness.start();
+    assert.equal((await prompt(harness, sessionId, "run it")).stopReason, "cancelled");
+    assert.ok(cancellation);
+    await cancellation;
+    await assert.rejects(readFile(join(sandbox.directory, "should-not-exist")), { code: "ENOENT" });
+    const end = harness.updates.length;
+    await prompt(harness, sessionId, "continue");
+    assert.ok(!harness.updates.slice(end).some(({ update }) => update.sessionUpdate === "tool_call_update"));
+  });
+
+  it("delivers image bytes and replays the same image after the source changes", async () => {
+    const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGN4uXjTfwAH9QM+2MSGHgAAAABJRU5ErkJggg==";
+    await writeFile(join(sandbox.directory, "pixel.png"), Buffer.from(data, "base64"));
+    start([{ toolCalls: [{ name: "read", id: "image", args: { path: "pixel.png" } }] }, { text: "seen" }]);
+    const { sessionId } = await harness!.start();
+    await prompt(harness!, sessionId, "read the image");
+    const image = () => {
+      const card = updates(harness!, "tool_call_update")[0];
+      assert.ok(card);
+      return (card.content as Array<{ type: string; content?: { type: string; data?: string; mimeType?: string } }>).find((part) => part.content?.type === "image")?.content;
+    };
+    assert.deepEqual(image(), { type: "image", mimeType: "image/png", data });
+    assert.deepEqual((updates(harness!, "tool_call_update")[0]!.rawOutput as { content: unknown[] }).content, [{ type: "image", mimeType: "image/png", data }]);
+    await harness!.stop();
+    await writeFile(join(sandbox.directory, "pixel.png"), "source replaced");
+    start([]);
+    await harness!.initialize();
+    await harness!.connection.agent.request(methods.agent.session.load, { sessionId, cwd: sandbox.directory, mcpServers: [] });
+    assert.deepEqual(image(), { type: "image", mimeType: "image/png", data });
+  });
+
+  it("omits an oversized image preview explicitly without failing or repeating the read", async () => {
+    await writeFile(join(sandbox.directory, "large.png"), Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.alloc(MAX_TOOL_IMAGE_BYTES)]));
+    start([{ toolCalls: [{ name: "read", id: "large-image", args: { path: "large.png" } }] }, { text: "continued" }]);
+    const { sessionId } = await harness!.start();
+    await prompt(harness!, sessionId, "read the image");
+    const cards = updates(harness!, "tool_call_update");
+    assert.equal(cards.length, 1);
+    assert.equal(cards[0]?.status, "completed");
+    assert.match(JSON.stringify(cards[0]?.content), /preview.*omitted/);
+    assert.doesNotMatch(JSON.stringify(cards[0]?.content), /"type":"image"/);
+  });
 
   it("a new file: the completed update carries a diff against nothing; the file exists", async () => {
     start([{ toolCalls: [{ name: "write", id: "w1", args: { path: "notes.txt", content: "hello" } }] }, { text: "done", usage }]);
@@ -53,6 +156,169 @@ describe("tool cards over the SDK client (L2)", () => {
     assert.deepEqual((updates(harness!, "tool_call_update")[0]!.content as Array<{ type: string }>)[0], { type: "diff", path: join(sandbox.directory, "a.txt"), oldText: "before", newText: "after" });
   });
 
+  it("an edit sends one complete file diff and replays that same diff after the file changes again", async () => {
+    const before = "header\none two three\nfooter\n";
+    const after = "header\none 2 THREE\nfooter\n";
+    await writeFile(join(sandbox.directory, "e.txt"), before);
+    start([
+      {
+        toolCalls: [
+          {
+            name: "edit",
+            id: "whole-file",
+            args: {
+              path: "e.txt",
+              edits: [
+                { oldText: "two", newText: "2" },
+                { oldText: "three", newText: "THREE" },
+              ],
+            },
+          },
+        ],
+      },
+      { text: "done" },
+    ]);
+    const { sessionId } = await harness!.start();
+    await prompt(harness!, sessionId, "edit it");
+    const expected = { type: "diff", path: join(sandbox.directory, "e.txt"), oldText: before, newText: after };
+    const live = updates(harness!, "tool_call_update").find((update) => update.toolCallId === "whole-file")!;
+    assert.deepEqual(
+      (live.content as Array<{ type: string }>).filter((part) => part.type === "diff"),
+      [expected],
+    );
+    await writeFile(join(sandbox.directory, "e.txt"), "an unrelated later version");
+    harness!.updates.length = 0;
+    await harness!.connection.agent.request(methods.agent.session.load, { sessionId, cwd: sandbox.directory, mcpServers: [] });
+    const replayed = updates(harness!, "tool_call_update").find((update) => update.toolCallId === "whole-file")!;
+    assert.deepEqual(replayed.content, live.content);
+  });
+
+  it("overwriting a large file shows no diff card, only what the call wrote, rather than a new file or truncated file text", async () => {
+    await writeFile(join(sandbox.directory, "large.txt"), "x".repeat(210_000));
+    start([{ toolCalls: [{ name: "write", id: "large", args: { path: "large.txt", content: "small replacement" } }] }, { text: "done" }]);
+    const { sessionId } = await harness!.start();
+    await prompt(harness!, sessionId, "overwrite it");
+    const content = updates(harness!, "tool_call_update")[0]!.content as Array<{ type: string }>;
+    assert.equal(
+      content.some((part) => part.type === "diff"),
+      false,
+    );
+    assert.match(JSON.stringify(content), /No full diff/);
+    assert.match(JSON.stringify(content), /Wrote 1 lines/);
+  });
+
+  it("editing a large file lists each replaced piece from the call as text, not as a diff card", async () => {
+    await writeFile(join(sandbox.directory, "big.ts"), `${"// filler\n".repeat(3_000)}const answer = 41;\nconst name = "old";\n`);
+    const edits = [
+      { oldText: "const answer = 41;", newText: "const answer = 42;" },
+      { oldText: 'const name = "old";', newText: 'const name = "new";\nconst extra = true;' },
+    ];
+    start([{ toolCalls: [{ name: "edit", id: "big-edit", args: { path: "big.ts", edits } }] }, { text: "done" }]);
+    const { sessionId } = await harness!.start();
+    await prompt(harness!, sessionId, "edit it");
+    const content = updates(harness!, "tool_call_update").find((update) => update.toolCallId === "big-edit")!.content as Array<{ type: string; content?: { text?: string } }>;
+    assert.equal(
+      content.some((part) => part.type === "diff"),
+      false,
+    );
+    const shown = content.map((part) => part.content?.text ?? "").join("\n");
+    assert.match(shown, /No full diff/);
+    assert.match(shown, /Change 1 of 2:\n- const answer = 41;\n\+ const answer = 42;/);
+    assert.match(shown, /Change 2 of 2:\n- const name = "old";\n\+ const name = "new";\n\+ const extra = true;/);
+  });
+
+  it("binary old content is unknown, not an absent file", async () => {
+    await writeFile(join(sandbox.directory, "binary.txt"), Buffer.from([0, 255, 1]));
+    start([{ toolCalls: [{ name: "write", id: "binary", args: { path: "binary.txt", content: "text" } }] }, { text: "done" }]);
+    const { sessionId } = await harness!.start();
+    await prompt(harness!, sessionId, "overwrite");
+    assert.equal(
+      (updates(harness!, "tool_call_update")[0]!.content as Array<{ type: string }>).some((part) => part.type === "diff"),
+      false,
+    );
+  });
+
+  it("a snapshot storage failure never repeats a successful edit", async () => {
+    await writeFile(join(sandbox.directory, "once.txt"), "x");
+    harness = startHarness(sandbox, [{ toolCalls: [{ name: "edit", id: "once", args: { path: "once.txt", edits: [{ oldText: "x", newText: "xx" }] } }] }, { text: "done" }], {
+      permissions: "full-access",
+      onOpen: (request) => {
+        request.extraPlugins!.push({
+          name: "fail-snapshot-storage",
+          setup() {},
+          async prepare({ log }) {
+            const append = log.append.bind(log);
+            log.append = (entry) => {
+              if (entry.type === "custom" && entry.customType === "acp_file_snapshot") return Promise.reject(new Error("snapshot storage unavailable"));
+              return append(entry);
+            };
+          },
+        });
+      },
+    });
+    const { sessionId } = await harness.start();
+    await prompt(harness, sessionId, "edit once");
+    assert.equal(updates(harness, "tool_call_update")[0]!.status, "completed");
+    assert.equal(await readFile(join(sandbox.directory, "once.txt"), "utf8"), "xx");
+  });
+
+  it("sessions with the same provider tool-call id keep independent file snapshots", async () => {
+    await writeFile(join(sandbox.directory, "a.txt"), "old A");
+    await writeFile(join(sandbox.directory, "b.txt"), "old B");
+    const sessions = createSessions({
+      settings: DEFAULT_SETTINGS,
+      store: createSessionStore(join(sandbox.directory, "isolated-sessions")),
+      env: {},
+      permissions: "full-access",
+      allowFullAccess: true,
+      log: createLogger(() => undefined, "off"),
+      open: openAgentSession,
+      clients: {
+        agent: scriptedClient((request) => {
+          if (request.messages.some((message) => message.role === "tool")) return { text: "done" };
+          const a = JSON.stringify(request.messages).includes("write A");
+          return { toolCalls: [{ id: "same-provider-id", name: "write", args: { path: a ? "a.txt" : "b.txt", content: a ? "new A" : "new B" } }] };
+        }),
+      },
+    });
+    const agent = createAcpAgent({ sessions, identity: { name: "test", title: "test", version: "test" }, log: createLogger(() => undefined, "off") });
+    const a = await sessions.create(sandbox.directory);
+    const b = await sessions.create(sandbox.directory);
+    let entered!: () => void;
+    const blocked = new Promise<void>((resolve) => (entered = resolve));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const updatesA: AcpUpdate[] = [];
+    const channel = {
+      update: async (id: string, update: AcpUpdate) => {
+        if (id === a) updatesA.push(update);
+        if (id === a && update.sessionUpdate === "tool_call") {
+          entered();
+          await gate;
+        }
+      },
+    };
+    const first = agent.prompt({ sessionId: a, prompt: [{ type: "text", text: "write A" }] }, channel);
+    try {
+      await blocked;
+      for (let attempt = 0; attempt < 100; attempt++) {
+        if ((await sessions.history(a)).some((entry) => entry.type === "custom" && entry.customType === "acp_file_snapshot")) break;
+        await sleep(2);
+      }
+      assert.equal(await readFile(join(sandbox.directory, "a.txt"), "utf8"), "new A");
+      await agent.prompt({ sessionId: b, prompt: [{ type: "text", text: "write B" }] }, channel);
+      release();
+      await first;
+      const done = updatesA.find((update) => update.sessionUpdate === "tool_call_update");
+      assert.ok(done?.sessionUpdate === "tool_call_update");
+      assert.deepEqual(done.content[0], { type: "diff", path: join(sandbox.directory, "a.txt"), oldText: "old A", newText: "new A" });
+    } finally {
+      release();
+      await first.catch(() => undefined);
+      await sessions.closeAll();
+    }
+  });
+
   it("an edit shows old and new text; a failing edit shows its error with status failed", async () => {
     await writeFile(join(sandbox.directory, "e.txt"), "one two three");
     start([
@@ -63,8 +329,9 @@ describe("tool cards over the SDK client (L2)", () => {
     const { sessionId } = await harness!.start();
     await prompt(harness!, sessionId, "edit twice");
     const cards = updates(harness!, "tool_call");
-    assert.deepEqual(cards[0]!.content, [{ type: "diff", path: join(sandbox.directory, "e.txt"), oldText: "two", newText: "2" }]);
+    assert.deepEqual(cards[0]!.content, []);
     const results = updates(harness!, "tool_call_update");
+    assert.deepEqual((results[0]!.content as Array<{ type: string }>)[0], { type: "diff", path: join(sandbox.directory, "e.txt"), oldText: "one two three", newText: "one 2 three" });
     assert.deepEqual(
       results.map((result) => result.status),
       ["completed", "failed"],
@@ -277,6 +544,24 @@ describe("tool cards over the SDK client (L2)", () => {
       assert.doesNotMatch(all, /second question/);
     });
 
+    it("repeated /undo follows the active branch over ACP and excludes discarded prompts", async () => {
+      let sent = "";
+      start((request) => {
+        sent = JSON.stringify(request.messages);
+        return { text: "reply" };
+      });
+      const { sessionId } = await harness!.start();
+      await prompt(harness!, sessionId, "discarded first");
+      await prompt(harness!, sessionId, "discarded second");
+      await prompt(harness!, sessionId, "/undo");
+      await prompt(harness!, sessionId, "/undo");
+      await prompt(harness!, sessionId, "/undo");
+      assert.match(said(), /no message to undo/);
+      await prompt(harness!, sessionId, "replacement branch");
+      assert.match(sent, /replacement branch/);
+      assert.doesNotMatch(sent, /discarded first|discarded second/);
+    });
+
     it("/undo with nothing to undo says so", async () => {
       start([]);
       const { sessionId } = await harness!.start();
@@ -297,6 +582,23 @@ describe("tool cards over the SDK client (L2)", () => {
       assert.equal(child.title, "fork: talk to me");
       assert.ok((await readFile(join(sandbox.directory, "sessions", `${match![1]}.jsonl`), "utf8")).includes("talk to me"));
       assert.equal((await prompt(harness!, sessionId, "still here?")).stopReason, "end_turn");
+    });
+
+    it("a forked session replays the tool screenshots of the original from the original's image folder", async () => {
+      const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGN4uXjTfwAH9QM+2MSGHgAAAABJRU5ErkJggg==";
+      await writeFile(join(sandbox.directory, "shot.png"), Buffer.from(data, "base64"));
+      start([{ toolCalls: [{ name: "read", id: "shot", args: { path: "shot.png" } }] }, { text: "seen" }]);
+      const { sessionId } = await harness!.start();
+      await prompt(harness!, sessionId, "look at the screenshot");
+      await prompt(harness!, sessionId, "/fork");
+      const child = /Forked into session ([0-9a-f-]{36})/.exec(said())![1]!;
+      const sessions = join(sandbox.directory, "sessions");
+      assert.deepEqual(await readdir(join(sessions, `${sessionId}.images`)).then((files) => files.length), 1);
+      await assert.rejects(readdir(join(sessions, `${child}.images`)), { code: "ENOENT" }, "a fork copies no image files");
+      harness!.updates.length = 0;
+      await harness!.connection.agent.request(methods.agent.session.load, { sessionId: child, cwd: sandbox.directory, mcpServers: [] });
+      const card = updates(harness!, "tool_call_update").find((update) => update.toolCallId === "shot")!;
+      assert.ok((card.content as Array<{ content?: { type: string; data?: string } }>).some((part) => part.content?.type === "image" && part.content.data === data));
     });
 
     it("/fork before anything was said has nothing to copy", async () => {

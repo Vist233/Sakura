@@ -5,6 +5,7 @@ import { createController } from "../src/session-controller.ts";
 import type { Controller, ControllerDeps, Surface } from "../src/session-controller.ts";
 import { openAgentSession } from "../src/agent-session.ts";
 import { DEFAULT_SETTINGS } from "../src/config.ts";
+import type { Settings } from "../src/config.ts";
 import { createSessionStore } from "../src/session-store.ts";
 import type { SessionMeta, SessionStore } from "../src/session-store.ts";
 import { createTranscript } from "../src/transcript.ts";
@@ -29,6 +30,7 @@ async function rig(
   sandbox: Sandbox,
   script: Script,
   options: {
+    settings?: Partial<Settings>;
     openSession?: ControllerDeps["openSession"];
     onChanged?: () => void;
     images?: string[];
@@ -56,7 +58,7 @@ async function rig(
   };
   const client = options.client ?? scriptedClient(script);
   const controller = createController({
-    settings: { ...DEFAULT_SETTINGS, permissions: "full-access" },
+    settings: { ...DEFAULT_SETTINGS, permissions: "full-access", ...options.settings },
     cwd: sandbox.directory,
     home: undefined,
     env: {},
@@ -231,6 +233,76 @@ describe("session controller", () => {
     await r.controller.close();
   });
 
+  it("cancels idle compaction and accepts the next prompt", async () => {
+    let entered!: () => void;
+    const summarizing = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const r = await rig(sandbox, (_request, index) => {
+      if (index === 2) {
+        entered();
+        return { hang: true };
+      }
+      return { text: "continued" };
+    });
+    try {
+      await r.controller.submit(`first ${"word ".repeat(3000)}`);
+      await r.controller.submit(`second ${"word ".repeat(3000)}`);
+      const compacting = r.controller.compactIdle(1000, 5);
+      await summarizing;
+      r.controller.cancel();
+      assert.equal(await compacting, false);
+      await r.controller.submit("continue after cancellation");
+      assert.equal(r.controller.driver.working, false);
+      assert.ok(r.texts().includes("A:continued"));
+      assert.ok(!r.texts().some((text) => text.startsWith("N:compacted after")));
+    } finally {
+      await r.controller.close();
+    }
+  });
+
+  it("abandons an idle compaction if a prompt starts while context is being measured", async (context) => {
+    let entered!: () => void;
+    const requested = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const r = await rig(sandbox, () => {
+      entered();
+      return { hang: true };
+    });
+    const agent = r.controller.current()!.agent;
+    const original = agent.context.bind(agent);
+    let measured!: () => void;
+    const measuring = new Promise<void>((resolve) => {
+      measured = resolve;
+    });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let first = true;
+    context.mock.method(agent, "context", async () => {
+      if (!first) return original();
+      first = false;
+      measured();
+      await held;
+      return { ...(await original()), tokens: 5000 };
+    });
+    const compacting = r.controller.compactIdle(1000, 5);
+    await measuring;
+    const prompt = r.controller.submit("a new prompt");
+    await requested;
+    release();
+    try {
+      assert.equal(await compacting, false);
+      assert.equal(r.controller.driver.working, true);
+    } finally {
+      r.controller.cancel();
+      await prompt;
+      await r.controller.close();
+    }
+  });
+
   it("/new starts another session and discards an empty one", async () => {
     const r = await rig(sandbox, [{ text: "a" }]);
     const first = r.controller.currentMeta()!;
@@ -296,6 +368,27 @@ describe("session controller", () => {
     await r.controller.close();
   });
 
+  it("repeated /undo follows the active branch and keeps discarded messages out of the next request", async () => {
+    const seen: string[] = [];
+    const r = await rig(sandbox, (request) => {
+      seen.push(JSON.stringify(request.messages));
+      return { text: "reply" };
+    });
+    try {
+      await r.controller.submit("discarded first");
+      await r.controller.submit("discarded second");
+      await r.controller.submit("/undo");
+      await r.controller.submit("/undo");
+      await r.controller.submit("/undo");
+      assert.deepEqual(r.prefilled, ["discarded second", "discarded first"]);
+      await r.controller.submit("replacement branch");
+      assert.match(seen.at(-1)!, /replacement branch/);
+      assert.doesNotMatch(seen.at(-1)!, /discarded first|discarded second/);
+    } finally {
+      await r.controller.close();
+    }
+  });
+
   /** A model that works on the goal once and then reports the goal check as done. */
   const goalScript =
     (seen: string[] = []) =>
@@ -344,6 +437,104 @@ describe("session controller", () => {
     const messages = JSON.stringify(await r.controller.current()!.agent.log.project());
     assert.ok(messages.includes("hello") && messages.includes("again"));
     await r.controller.close();
+  });
+
+  it("changes thinking in the same conversation and restores it on resume unless startup overrides it", async () => {
+    const providers = { scripted: { baseUrl: "https://example.test", model: "initial-model", keyEnv: "TEST_KEY", contextWindow: 100_000, compat: "commandcode-deepseek" } };
+    const client = scriptedClient([{ text: "first" }, { text: "second" }]);
+    const r = await rig(sandbox, [], {
+      client,
+      settings: { providers },
+      openSession: (request) => (request.thinking === "high" ? Promise.reject(new Error("test reconfiguration failure")) : openAgentSession(request)),
+    });
+    try {
+      await r.controller.submit("keep this history");
+      await r.controller.submit("/thinking max");
+      assert.equal(r.controller.current()?.thinking, "max");
+      await r.controller.submit("/thinking high");
+      assert.match(r.texts().at(-1)!, /Could not switch: test reconfiguration failure/);
+      assert.equal(r.controller.current()?.thinking, "max");
+      assert.equal(r.controller.currentMeta()?.thinking, "max");
+      await r.controller.submit("continue");
+      assert.equal(client.requests.at(-1)?.thinking, "max");
+      assert.match(JSON.stringify(client.requests.at(-1)?.messages), /keep this history/);
+      await r.controller.submit("/thinking nonsense");
+      assert.match(r.texts().at(-1)!, /Supported/);
+      assert.equal(r.controller.current()?.thinking, "max");
+    } finally {
+      await r.controller.close();
+    }
+    const saved = await r.store.find("last");
+    assert.ok(saved);
+    for (const [override, expected] of [
+      [undefined, "max"],
+      ["off", "off"],
+      [undefined, "off"],
+    ] as const) {
+      const resumed = await rig(sandbox, [], { autostart: false, settings: { provider: "scripted", providers, thinking: override } });
+      try {
+        await resumed.controller.start({ resume: saved.id });
+        assert.equal(resumed.controller.current()?.thinking, expected);
+      } finally {
+        await resumed.controller.close();
+      }
+    }
+  });
+
+  it("sends a slash-containing model id unchanged after switching through the command", async (context) => {
+    const bodies: Array<{ model: string; messages: unknown[]; reasoning_effort: string; thinking: { type: string } }> = [];
+    context.mock.method(globalThis, "fetch", async (_url: string | URL | Request, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      const chunk = { choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] };
+      return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`);
+    });
+    const controller = createController({
+      settings: {
+        ...DEFAULT_SETTINGS,
+        provider: "commandcode",
+        permissions: "full-access",
+        providers: { commandcode: { baseUrl: "https://example.test/v1", model: "deepseek/deepseek-v4.1-flash", keyEnv: "TEST_KEY", contextWindow: 100_000, compat: "commandcode-deepseek" } },
+      },
+      cwd: sandbox.directory,
+      home: undefined,
+      env: { TEST_KEY: "test-only", ANTHROPIC_API_KEY: "test-only" },
+      store: createSessionStore(join(sandbox.directory, "sessions")),
+      transcript: createTranscript(),
+      surface: {
+        changed() {},
+        async pickSession() {
+          return undefined;
+        },
+        clearScreen() {},
+        prefill() {},
+        exit() {},
+      },
+    });
+    try {
+      await controller.start();
+      await controller.submit("remember this conversation");
+      assert.equal(bodies.at(-1)?.reasoning_effort, "medium");
+      for (const argument of ["commandcode deepseek/deepseek-v4.1-flash", "commandcode/deepseek/deepseek-v4.1-flash"]) {
+        await controller.submit(`/model ${argument}`);
+        await controller.submit("continue");
+        assert.equal(bodies.at(-1)?.model, "deepseek/deepseek-v4.1-flash");
+        assert.match(JSON.stringify(bodies.at(-1)?.messages), /remember this conversation/);
+      }
+      for (const level of ["off", "low", "medium", "high", "xhigh", "max"]) {
+        await controller.submit(`/thinking ${level}`);
+        await controller.submit("continue");
+        assert.equal(bodies.at(-1)?.reasoning_effort, level);
+        assert.equal(bodies.at(-1)?.thinking.type, level === "off" ? "disabled" : "enabled");
+      }
+      await controller.submit("/model anthropic");
+      await controller.submit("continue without a thinking preset");
+      assert.equal(controller.current()?.thinking, undefined);
+      assert.equal(bodies.at(-1)?.reasoning_effort, undefined);
+      await controller.submit("/thinking low");
+      assert.equal(controller.current()?.thinking, undefined);
+    } finally {
+      await controller.close();
+    }
   });
 
   it("!command runs a shell command for the user and shows the real exit code", async () => {

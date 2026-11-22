@@ -27,12 +27,16 @@ import { excerpt, replayLog } from "./transcript.ts";
 import type { Transcript } from "./transcript.ts";
 import type { Content, ContextStatus, Environment, RunResult, UserInput } from "./framework.ts";
 import { imageMediaType } from "./images.ts";
+import { MIN_COMPACT_TOKENS } from "./idle-compaction.ts";
+import { isThinkingLevel } from "./framework.ts";
+import type { ThinkingLevel } from "./framework.ts";
 
 /** What only a screen can do. The TUI implements it with painting, tests with arrays. */
 export interface Surface {
   /** Something that the status line or the live area shows has changed. */
   changed(): void;
   pickSession(sessions: SessionMeta[]): Promise<SessionMeta | undefined>;
+  pickThinking?(levels: readonly ThinkingLevel[], current: ThinkingLevel | undefined): Promise<ThinkingLevel | undefined>;
   clearScreen(): void;
   /** Puts text into the prompt (for /undo). */
   prefill(text: string): void;
@@ -86,8 +90,6 @@ export interface Controller {
   close(): Promise<void>;
 }
 
-/** Below this a context is never compacted on its own, whatever the setting says. */
-const MIN_COMPACT_TOKENS = 1000;
 const thousands = (tokens: number) => (tokens < 1000 ? String(tokens) : `${Math.round(tokens / 1000)}k`);
 
 export function createController(deps: ControllerDeps): Controller {
@@ -160,8 +162,8 @@ export function createController(deps: ControllerDeps): Controller {
       scheduleLoadedFor = target.id;
       scheduler.load(readScheduleState(await opened.agent.log.branch()));
     }
-    choice = { ...next, model: opened.model };
-    meta = await store.update(target.id, { provider: next.provider, model: opened.model, manualApproval: next.permissions === "manual" });
+    choice = { ...next, model: opened.model, thinking: opened.thinking };
+    meta = await store.update(target.id, { provider: next.provider, model: opened.model, thinking: opened.thinking, manualApproval: next.permissions === "manual" });
     await refreshContext();
     surface.changed();
   }
@@ -199,9 +201,13 @@ export function createController(deps: ControllerDeps): Controller {
     await closeCurrent({ discardIfEmpty: true });
     const known = target.provider in allProviders(deps.settings) || deps.clients !== undefined;
     const keyed = deps.clients !== undefined || Boolean(deps.env[allProviders(deps.settings)[target.provider]?.keyEnv ?? ""]);
-    const next: Choice = known && keyed && deps.settings.provider === undefined ? { ...choice, provider: target.provider, model: target.model } : choice;
+    const provider = known && keyed && deps.settings.provider === undefined ? target.provider : choice.provider;
+    const next: Choice = { ...choice, provider, model: deps.settings.model ?? (provider === target.provider ? target.model : undefined) };
+    const definition = allProviders(deps.settings)[next.provider];
+    const sameModel = next.provider === target.provider && (next.model ?? definition?.model) === target.model;
+    const thinking = deps.settings.thinking ?? (sameModel && isThinkingLevel(target.thinking) ? target.thinking : undefined);
     transcript.reset();
-    await open(target, target.manualApproval ? { ...next, permissions: "manual" } : next);
+    await open(target, { ...next, thinking, ...(target.manualApproval ? { permissions: "manual" as const } : {}) });
     const entries = await requireSession().agent.log.branch();
     replayLog(transcript, entries);
     notice("info", `Resumed ${sessionLabel(meta ?? target)} (${target.id.slice(0, 8)}).`);
@@ -387,8 +393,10 @@ export function createController(deps: ControllerDeps): Controller {
     runPrompt: (text) => startPrompt(text),
     cancel: () => driver.cancel(),
     async compactIdle(minTokens, idleMinutes) {
-      if (!session || driver.working) return false;
-      const before = (await session.agent.context()).tokens;
+      if (!session || driver.working || launching) return false;
+      const active = session;
+      const before = (await active.agent.context()).tokens;
+      if (session !== active || driver.working || launching) return false;
       if (before < Math.max(MIN_COMPACT_TOKENS, minTokens)) return false;
       let compacted = false;
       const stop = driver.onEvent((event) => {

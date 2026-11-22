@@ -42,6 +42,55 @@ describe("ACP agent over the SDK client (L2)", () => {
     await sandbox.cleanup();
   });
 
+  it("shows a real transport retry without adding it to model history", async (context) => {
+    let calls = 0;
+    context.mock.method(globalThis, "fetch", async () => {
+      if (++calls === 1) throw new TypeError("fetch failed", { cause: Object.assign(new Error("socket closed"), { code: "ECONNRESET" }) });
+      const chunk = { choices: [{ delta: { content: "RECOVERED" }, finish_reason: "stop" }] };
+      return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`);
+    });
+    harness = startHarness(sandbox, [], { noClients: true, settings: { provider: "deepseek" }, permissions: "full-access", allowFullAccess: true, env: { DEEPSEEK_API_KEY: "test-only" } });
+    const { sessionId } = await harness.start();
+    assert.equal((await prompt(harness, sessionId, "continue")).stopReason, "end_turn");
+    const text = textOf(harness.updates, "agent_message_chunk");
+    assert.match(text, /Trying again/);
+    assert.match(text, /RECOVERED/);
+    assert.equal(calls, 2);
+    const history = await readFile(join(sandbox.directory, "sessions", `${sessionId}.jsonl`), "utf8");
+    assert.doesNotMatch(history, /Trying again/);
+  });
+
+  it("cancels during retry backoff and accepts a later prompt without late retry notices", async (context) => {
+    let recovered = false;
+    let calls = 0;
+    let cancellation: Promise<void> | undefined;
+    context.mock.method(globalThis, "fetch", async () => {
+      calls++;
+      if (!recovered) throw new TypeError("fetch failed", { cause: Object.assign(new Error("closed"), { code: "ECONNRESET" }) });
+      return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: "RECOVERED" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
+    });
+    harness = startHarness(sandbox, [], {
+      noClients: true,
+      settings: { provider: "deepseek" },
+      permissions: "full-access",
+      allowFullAccess: true,
+      env: { DEEPSEEK_API_KEY: "test-only" },
+      onUpdate({ sessionId, update }) {
+        if (!cancellation && update.sessionUpdate === "agent_message_chunk" && update.content.type === "text" && update.content.text.includes("Trying again"))
+          cancellation = harness!.connection.agent.notify(methods.agent.session.cancel, { sessionId });
+      },
+    });
+    const { sessionId } = await harness.start();
+    assert.equal((await prompt(harness, sessionId, "start")).stopReason, "cancelled");
+    assert.ok(cancellation);
+    await cancellation;
+    assert.equal(calls, 1);
+    recovered = true;
+    const end = harness.updates.length;
+    assert.equal((await prompt(harness, sessionId, "continue")).stopReason, "end_turn");
+    assert.doesNotMatch(textOf(harness.updates.slice(end), "agent_message_chunk"), /Trying again/);
+  });
+
   it("initialize answers with a valid response: protocol version 1, capabilities, no auth methods, agent info", async () => {
     harness = startHarness(sandbox, []);
     const response = (await harness.initialize()) as { protocolVersion: number; agentInfo: { name: string; version: string }; authMethods: unknown[]; agentCapabilities: { loadSession: boolean } };
@@ -87,12 +136,14 @@ describe("ACP agent over the SDK client (L2)", () => {
     assert.notEqual((messages[0]!.update as { messageId: string }).messageId, (messages.at(-1)!.update as { messageId: string }).messageId);
   });
 
-  it("no update arrives after the prompt response", async () => {
+  it("no update arrives after the prompt response", async (context) => {
+    context.mock.timers.enable({ apis: ["setTimeout"] });
     harness = startHarness(sandbox, [{ text: "short" }]);
     const { sessionId } = await harness.start();
     await prompt(harness, sessionId, "go");
     const count = harness.updates.length;
-    await sleep(80);
+    context.mock.timers.tick(1);
+    await new Promise<void>((resolve) => setImmediate(resolve));
     assert.equal(harness.updates.length, count);
   });
 

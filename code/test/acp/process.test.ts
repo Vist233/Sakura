@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Readable, Writable } from "node:stream";
@@ -114,7 +114,97 @@ describe("sakuracode acp as a real process (L3)", () => {
     assertProtocolOnly(r.stdout);
   });
 
-  it("sends the selected CommandCode Flash effort over Chat Completions and restores it in a new ACP process", async () => {
+  it("preserves complete edit and overwrite diffs through a cold process restart", async () => {
+    const before = "header\none two three\nfooter\n";
+    const after = "header\none 2 THREE\nfooter\n";
+    await writeFile(join(directory, "sample.txt"), before);
+    await writeFile(join(directory, "overwrite.txt"), "original");
+    const script = [
+      {
+        toolCalls: [
+          {
+            id: "edit",
+            name: "edit",
+            args: {
+              path: "sample.txt",
+              edits: [
+                { oldText: "two", newText: "2" },
+                { oldText: "three", newText: "THREE" },
+              ],
+            },
+          },
+          { id: "write", name: "write", args: { path: "overwrite.txt", content: "replacement" } },
+        ],
+      },
+      { text: "done" },
+    ];
+    const first = await launch(script, {}, ["--permissions", "full-access"]);
+    const { sessionId } = await handshake(first);
+    await first.connection.agent.request(methods.agent.session.prompt, { sessionId, prompt: [{ type: "text", text: "apply the edits" }] });
+    const diffs = (process: Running) => process.updates.flatMap(({ update }) => (update.sessionUpdate === "tool_call_update" ? (update.content?.filter((part) => part.type === "diff") ?? []) : []));
+    const expected = [
+      { type: "diff", path: join(directory, "sample.txt"), oldText: before, newText: after },
+      { type: "diff", path: join(directory, "overwrite.txt"), oldText: "original", newText: "replacement" },
+    ];
+    assert.deepEqual(diffs(first), expected);
+    assert.equal(await readFile(join(directory, "sample.txt"), "utf8"), after);
+    first.child.stdin.end();
+    assert.equal((await first.exit).code, 0);
+    // Replay must use the old log, even after another program changes today's files.
+    await writeFile(join(directory, "sample.txt"), "unrelated later version");
+    await writeFile(join(directory, "overwrite.txt"), "another later version");
+    const reopened = await launch(script, {}, ["--permissions", "full-access"]);
+    await reopened.connection.agent.request(methods.agent.initialize, { protocolVersion: 1, clientCapabilities: {} });
+    await reopened.connection.agent.request(methods.agent.session.load, { sessionId, cwd: directory, mcpServers: [] });
+    assert.deepEqual(diffs(reopened), expected);
+    assertProtocolOnly(first.stdout);
+    assertProtocolOnly(reopened.stdout);
+  });
+
+  it("replays image bytes after a cold process restart and source deletion; the log names the image file instead of holding its bytes", async () => {
+    const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGN4uXjTfwAH9QM+2MSGHgAAAABJRU5ErkJggg==";
+    await writeFile(join(directory, "pixel.png"), Buffer.from(data, "base64"));
+    const first = await launch([{ toolCalls: [{ name: "read", id: "image", args: { path: "pixel.png" } }] }, { text: "seen" }], {}, ["--permissions", "full-access"]);
+    const { sessionId } = await handshake(first);
+    await first.connection.agent.request(methods.agent.session.prompt, { sessionId, prompt: [{ type: "text", text: "read it" }] });
+    first.child.stdin.end();
+    assert.equal((await first.exit).code, 0);
+    await rm(join(directory, "pixel.png"));
+    const second = await launch([], {}, ["--permissions", "full-access"]);
+    await second.connection.agent.request(methods.agent.initialize, { protocolVersion: 1, clientCapabilities: {} });
+    await second.connection.agent.request(methods.agent.session.load, { sessionId, cwd: directory, mcpServers: [] });
+    for (const process of [first, second]) {
+      const card = process.updates.find(({ update }) => update.sessionUpdate === "tool_call_update" && update.toolCallId === "image")?.update;
+      assert.ok(card?.sessionUpdate === "tool_call_update");
+      assert.ok(card.content?.some((part) => part.type === "content" && part.content.type === "image" && part.content.data === data));
+      assertProtocolOnly(process.stdout);
+    }
+    second.child.stdin.end();
+    assert.equal((await second.exit).code, 0);
+
+    const sessions = join(directory, "home", "sessions");
+    const log = await readFile(join(sessions, `${sessionId}.jsonl`), "utf8");
+    assert.ok(!log.includes(data), "the session log must not hold the image bytes");
+    assert.match(log, /"customType":"acp_image_file"/);
+    const files = await readdir(join(sessions, `${sessionId}.images`));
+    assert.equal(files.length, 1);
+    assert.match(files[0]!, /^[0-9a-f]{16}\.png$/);
+
+    // without the file, the replayed card says the preview is omitted instead of failing
+    await rm(join(sessions, `${sessionId}.images`), { recursive: true });
+    const third = await launch([], {}, ["--permissions", "full-access"]);
+    await third.connection.agent.request(methods.agent.initialize, { protocolVersion: 1, clientCapabilities: {} });
+    await third.connection.agent.request(methods.agent.session.load, { sessionId, cwd: directory, mcpServers: [] });
+    const card = third.updates.find(({ update }) => update.sessionUpdate === "tool_call_update" && update.toolCallId === "image")?.update;
+    assert.ok(card?.sessionUpdate === "tool_call_update");
+    assert.ok(!card.content?.some((part) => part.type === "content" && part.content.type === "image"));
+    assert.match(JSON.stringify(card.content), /1 image preview\(s\) omitted/);
+    assertProtocolOnly(third.stdout);
+    third.child.stdin.end();
+    assert.equal((await third.exit).code, 0);
+  });
+
+  it("sends CommandCode effort on the wire, restores it, and honors explicit startup off in a new process", async () => {
     const home = join(directory, "home");
     const wire = join(directory, "wire.jsonl");
     const stub = join(directory, "fetch.mjs");
@@ -171,18 +261,108 @@ describe("sakuracode acp as a real process (L3)", () => {
     assert.equal(thinking(loaded?.configOptions)?.currentValue, "max");
     assert.ok(!resumed.updates.some(({ update }) => update.sessionUpdate === "user_message_chunk" || update.sessionUpdate === "agent_message_chunk"));
     assert.equal((await prompt(resumed)).stopReason, "end_turn");
+    resumed.child.stdin.end();
+    assert.equal((await resumed.exit).code, 0);
+    const overridden = await launch(undefined, env, ["--yolo", "--thinking", "off"]);
+    await overridden.connection.agent.request(methods.agent.initialize, { protocolVersion: 1, clientCapabilities: {} });
+    const restored = await overridden.connection.agent.request(methods.agent.session.resume, { sessionId, cwd: directory });
+    assert.equal(thinking(restored?.configOptions)?.currentValue, "off");
+    assert.equal((await prompt(overridden)).stopReason, "end_turn");
+    overridden.child.stdin.end();
+    assert.equal((await overridden.exit).code, 0);
     const requests = (await readFile(wire, "utf8"))
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line));
     assert.deepEqual(
       requests,
-      ["off", "xhigh", "max", "max"].map((effort) => ({
+      ["off", "xhigh", "max", "max", "off"].map((effort) => ({
         model: "deepseek/deepseek-v4.1-flash",
         thinking: effort === "off" ? "disabled" : "enabled",
         effort,
       })),
     );
+  });
+
+  it("a level the model lacks becomes the nearest one above it, or its highest, on the wire and in the selector", async () => {
+    const home = join(directory, "home");
+    const wire = join(directory, "wire.jsonl");
+    const stub = join(directory, "fetch.mjs");
+    await mkdir(home);
+    await writeFile(
+      join(home, "config.toml"),
+      [
+        'provider = "commandcode"',
+        "[providers.commandcode]",
+        'base_url = "https://api.commandcode.ai/provider/v1"',
+        'model = "deepseek/deepseek-v4.1-flash"',
+        'key_env = "COMMANDCODE_API_KEY"',
+        'compat = "commandcode-deepseek"',
+        "[providers.lab]",
+        'base_url = "https://lab.example/v1"',
+        'model = "lab-model"',
+        'key_env = "LAB_API_KEY"',
+        'compat = "openai"',
+      ].join("\n"),
+    );
+    await writeFile(
+      stub,
+      `
+      import { appendFileSync } from "node:fs";
+      globalThis.fetch = async (url, init) => {
+        const { model, reasoning_effort } = JSON.parse(init.body);
+        appendFileSync(${JSON.stringify(wire)}, JSON.stringify({ model, effort: reasoning_effort }) + "\\n");
+        return new Response('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\\n\\ndata: [DONE]\\n\\n');
+      };
+    `,
+    );
+    const env = { COMMANDCODE_API_KEY: "test-only", LAB_API_KEY: "test-only", NODE_OPTIONS: `--import=${pathToFileURL(stub).href}` };
+    const effort = (options: Array<{ id: string; currentValue?: unknown }> | null | undefined) => options?.find((option) => option.id === "reasoning_effort")?.currentValue;
+    const prompt = (run: Running, sessionId: string) => run.connection.agent.request(methods.agent.session.prompt, { sessionId, prompt: [{ type: "text", text: "Reply OK." }] });
+
+    // explicit max at startup on a model up to high: high, no error
+    const lab = await launch(undefined, env, ["--yolo", "--provider", "lab", "--thinking", "max"]);
+    const fresh = await handshake(lab);
+    assert.equal(effort(fresh.configOptions), "high");
+    assert.equal((await prompt(lab, fresh.sessionId)).stopReason, "end_turn");
+    lab.child.stdin.end();
+    assert.equal((await lab.exit).code, 0);
+
+    // xhigh on a model that has it stays xhigh; switching to the model up to high makes it high
+    const cc = await launch(undefined, env, ["--yolo", "--thinking", "xhigh"]);
+    const session = await handshake(cc);
+    assert.equal(effort(session.configOptions), "xhigh");
+    assert.equal((await prompt(cc, session.sessionId)).stopReason, "end_turn");
+    const switched = await cc.connection.agent.request(methods.agent.session.setConfigOption, { sessionId: session.sessionId, configId: "model", value: "lab" });
+    assert.equal(effort(switched.configOptions), "high");
+    assert.equal((await prompt(cc, session.sessionId)).stopReason, "end_turn");
+    cc.child.stdin.end();
+    assert.equal((await cc.exit).code, 0);
+
+    const requests = (await readFile(wire, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert.deepEqual(requests, [
+      { model: "lab-model", effort: "high" },
+      { model: "deepseek/deepseek-v4.1-flash", effort: "xhigh" },
+      { model: "lab-model", effort: "high" },
+    ]);
+  });
+
+  it("enforces a run time limit through the real ACP binary", async () => {
+    const r = await launch([{ toolCalls: [{ name: "bash", args: { command: "sleep 5; touch exceeded-budget", timeout: 10 } }] }, { text: "must not continue" }], {}, [
+      "--permissions",
+      "full-access",
+      "--time-limit",
+      "1",
+    ]);
+    const { sessionId } = await handshake(r);
+    const answer = await r.connection.agent.request(methods.agent.session.prompt, { sessionId, prompt: [{ type: "text", text: "run" }] });
+    assert.equal(answer.stopReason, "refusal");
+    await assert.rejects(readFile(join(directory, "exceeded-budget")), { code: "ENOENT" });
+    assert.match(JSON.stringify(r.updates), /budget is used up/);
+    assertProtocolOnly(r.stdout);
   });
 
   it("tool cards, the context meter and the command menu travel over real pipes, and stdout stays protocol-only", async () => {

@@ -77,11 +77,24 @@ describe("idle compaction", () => {
   });
 
   it("survives a failing compaction", async () => {
-    const idle = createIdleCompaction({ enabled: true, idleMs: MINUTE, retryMs: 1000, busy: () => false, typing: () => false, compact: () => Promise.reject(new Error("boom")) });
+    let attempts = 0;
+    const idle = createIdleCompaction({
+      enabled: true,
+      idleMs: MINUTE,
+      retryMs: 1000,
+      busy: () => false,
+      typing: () => false,
+      compact: async () => {
+        attempts++;
+        throw new Error("boom");
+      },
+    });
     idle.touch();
     mock.timers.tick(MINUTE);
     await Promise.resolve();
+    assert.equal(attempts, 1);
     idle.touch();
     mock.timers.tick(MINUTE);
+    assert.equal(attempts, 2);
   });
 });

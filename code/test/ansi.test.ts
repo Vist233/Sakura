@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createPalette, displayWidth, padEnd, stripAnsi, truncate, wrapAnsi } from "../src/ansi.ts";
+import { createPalette, displayWidth, padEnd, plainTerminalLine, stripAnsi, truncate, wrapAnsi } from "../src/ansi.ts";
 
 describe("ansi", () => {
   const color = createPalette(true);
@@ -10,6 +10,7 @@ describe("ansi", () => {
     assert.equal(plain.bold("x"), "x");
     assert.equal(stripAnsi(color.bold("x")), "x");
     assert.notEqual(color.red("x"), "x");
+    assert.equal(plainTerminalLine("\u001b]52;c;hidden\u0007\u001b[2Jvisible\r\u0000"), "visible");
   });
 
   it("measures display width: escapes are free, CJK and emoji take two columns", () => {

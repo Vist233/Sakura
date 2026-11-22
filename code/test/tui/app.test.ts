@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { PassThrough } from "node:stream";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { runTui } from "../../src/tui/app.ts";
 import { DEFAULT_SETTINGS } from "../../src/config.ts";
+import type { Settings } from "../../src/config.ts";
 import { createSessionStore } from "../../src/session-store.ts";
 import { makeSandbox } from "../support/harness.ts";
 import type { Sandbox } from "../support/harness.ts";
@@ -15,13 +16,13 @@ import { VirtualTerminal } from "../support/vt.ts";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function launch(sandbox: Sandbox, script: Script, start: { resume?: string } = {}, columns = 80, permissions: PermissionName = "full-access") {
+function launch(sandbox: Sandbox, script: Script, start: { resume?: string } = {}, columns = 80, permissions: PermissionName = "full-access", settings: Partial<Settings> = {}) {
   const terminal = new VirtualTerminal(columns);
   const stdin = new PassThrough();
   const stdout = Object.assign({ columns, write: (data: string) => terminal.write(data) });
   const store = createSessionStore(join(sandbox.directory, "sessions"));
   const running = runTui({
-    controller: { settings: { ...DEFAULT_SETTINGS, permissions }, cwd: sandbox.directory, home: undefined, env: {}, store, clients: { agent: scriptedClient(script) } },
+    controller: { settings: { ...DEFAULT_SETTINGS, permissions, ...settings }, cwd: sandbox.directory, home: undefined, env: {}, store, clients: { agent: scriptedClient(script) } },
     start,
     stdin,
     stdout,
@@ -96,17 +97,62 @@ describe("tui", () => {
     await app.running;
   });
 
-  it("shows the full manual approval and only runs the command after an explicit key", async () => {
+  it("selects thinking with arrows and Enter, and Escape leaves the selection unchanged", async () => {
+    const app = launch(sandbox, [], {}, 80, "full-access", {
+      thinking: "medium",
+      providers: { scripted: { baseUrl: "https://example.test", model: "faux", keyEnv: "TEST_KEY", contextWindow: 100_000, compat: "commandcode-deepseek" } },
+    });
+    try {
+      await app.waitFor(() => app.terminal.text().includes("sakuracode"));
+      await app.send("/thinking\r");
+      await app.waitFor(() => app.terminal.text().includes("Enter select"));
+      await app.send("\u001b[B\r");
+      await app.waitFor(() => app.terminal.text().includes("Thinking: high. The conversation continues."));
+      assert.equal((await app.store.find("last"))?.thinking, "high");
+      await app.send("/thinking\r");
+      await app.waitFor(() => app.terminal.text().includes("Enter select"));
+      await app.send("\u001b[B\u001b");
+      assert.equal((await app.store.find("last"))?.thinking, "high");
+    } finally {
+      await app.send("\u0003\u0003");
+      await app.running;
+    }
+  });
+
+  it("shows live command output before the command can finish", async () => {
+    const app = launch(sandbox, [
+      { toolCalls: [{ name: "bash", id: "stream", args: { command: "printf EARLY_STREAM; while [ ! -f release ]; do sleep 0.01; done; printf LATE_STREAM", timeout: 2 } }] },
+      { text: "STREAM_FINISHED" },
+    ]);
+    try {
+      await app.waitFor(() => app.terminal.text().includes("sakuracode"));
+      await app.send("run it\r");
+      await app.waitFor(() => app.terminal.screen().some((line) => line.trim() === "EARLY_STREAM"));
+      await writeFile(join(sandbox.directory, "release"), "ok");
+      await app.waitFor(() => app.terminal.text().includes("• STREAM_FINISHED"));
+      assert.match(app.terminal.text(), /EARLY_STREAMLATE_STREAM/);
+    } finally {
+      await app.send("\u0003");
+      await app.send("\u0003\u0003");
+      await app.running;
+    }
+  });
+
+  it("shows an arrow-key approval picker and executes only after Enter, ignoring typed or pasted y/n", async () => {
     const marker = join(sandbox.directory, "marker.txt");
     const app = launch(sandbox, [{ toolCalls: [{ name: "bash", id: "b1", args: { command: "echo approved > marker.txt" } }] }, { text: "done" }], {}, 80, "manual");
     try {
       await app.waitFor(() => app.terminal.text().includes("sakuracode"));
       await app.send("write a marker\r");
-      await app.waitFor(() => app.terminal.text().includes("[y] Allow once"));
+      await app.waitFor(() => app.terminal.text().includes("↑/↓ choose"));
       assert.match(app.terminal.text(), /echo approved > marker.txt/);
       await app.send("\u001b[200~y\u001b[201~");
       await assert.rejects(readFile(marker), { code: "ENOENT" });
       await app.send("y");
+      await assert.rejects(readFile(marker), { code: "ENOENT" });
+      await app.send("\u001b[B");
+      assert.match(app.terminal.screen().join("\n"), /› Reject/);
+      await app.send("\u001b[A\r");
       await app.waitFor(() => app.terminal.text().includes("• done"));
       assert.equal(await readFile(marker, "utf8"), "approved\n");
     } finally {

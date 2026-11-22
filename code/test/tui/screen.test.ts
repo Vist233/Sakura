@@ -79,7 +79,7 @@ describe("screen", () => {
         picker: {
           title: "Resume",
           index: 0,
-          items: [{ id: "abcdef1234", cwd: "/", provider: "p", model: "m", title: "fix bug", createdAt: 0, updatedAt: 0 }],
+          items: ["1970-01-01 00:00  abcdef12  fix bug"],
         },
       }),
     );

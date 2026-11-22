@@ -85,7 +85,8 @@ describe("config options (L1)", () => {
     assert.deepEqual(applyChange(providers, choice("deepseek", "low", "strict"), "model", "commandcode", MODES), choice("commandcode", "low", "strict"));
     assert.deepEqual(applyChange(providers, choice("deepseek", "low"), "model", "plain", MODES), choice("plain", undefined));
     assert.deepEqual(applyChange(providers, choice("plain", undefined), "model", "deepseek", MODES), choice("deepseek", "medium"));
-    assert.deepEqual(applyChange(providers, choice("commandcode", "max"), "model", "deepseek", MODES), choice("deepseek", "medium"));
+    // a level the new model lacks becomes the nearest one above it, or its highest
+    assert.deepEqual(applyChange(providers, choice("commandcode", "max"), "model", "deepseek", MODES), choice("deepseek", "high"));
   });
 
   it("sets the thinking level and the review mode", () => {

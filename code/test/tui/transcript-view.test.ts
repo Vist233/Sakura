@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { displayWidth, stripAnsi } from "../../src/ansi.ts";
-import { relativize, renderBlock, spacingBetween } from "../../src/tui/transcript-view.ts";
+import { relativize, renderBanner, renderBlock, spacingBetween } from "../../src/tui/transcript-view.ts";
 import type { ToolBlock } from "../../src/transcript.ts";
 
 const plain = (block: Parameters<typeof renderBlock>[0], width = 60) => renderBlock(block, { width, color: false });
@@ -60,6 +60,25 @@ describe("transcript view", () => {
       { kind: "notice", level: "info", text: long },
     ] as const)
       for (const line of renderBlock(block, { width: 30, color: true })) assert.ok(displayWidth(stripAnsi(line)) <= 30);
+  });
+
+  it("keeps the branded startup compact, bounded and readable without color", () => {
+    for (const width of [30, 50, 80, 150]) {
+      for (const color of [true, false]) {
+        const rows = renderBanner(
+          { version: "0.5.4", model: "deepseek/deepseek-v4.1-flash", provider: "commandcode", cwd: "/a/very/long/path/to/the/current/project", permissions: "manual", resumed: undefined },
+          { width, color },
+        );
+        assert.ok(
+          rows.every((row) => displayWidth(row) <= width),
+          `${width}: ${rows.join("\n")}`,
+        );
+        assert.ok(rows.length <= 8, "the logo must not push the composer out of a short terminal");
+        assert.match(rows.map(stripAnsi).join("\n"), /sakuracode/);
+        assert.match(rows.map(stripAnsi).join("\n"), /project/);
+        if (!color) assert.ok(rows.every((row) => !row.includes("\u001b")));
+      }
+    }
   });
 
   it("spaces blocks with a blank line except tool after tool", () => {

@@ -2,17 +2,29 @@
 // Pure. Paths are made absolute against the session's directory; line numbers are 1-based.
 import { resolve } from "node:path";
 import type { ToolCall, ToolResult } from "../framework.ts";
-import type { ToolContent, ToolKind, ToolLocation, ToolStatus } from "./types.ts";
+import type { ImageBlock, ToolContent, ToolKind, ToolLocation, ToolStatus } from "./types.ts";
 
 /** Longest text kept in a card; the rest is replaced by a note that says how much was cut. */
 export const MAX_CARD_TEXT = 20_000;
+export const SNAPSHOT_ENTRY = "acp_file_snapshot";
 const MAX_TITLE = 120;
+
+export interface FileSnapshot {
+  /** Null means known absent; undefined means unavailable. These are complete file versions. */
+  before: string | null | undefined;
+  after: string | undefined;
+}
+
+export interface ToolSnapshot {
+  file?: FileSnapshot;
+  images?: ImageBlock[];
+  omittedImages?: number;
+}
 
 export interface CallContext {
   /** The session's directory; relative paths in the arguments are resolved against it. */
   cwd: string;
-  /** What the file held before a `write`: the text, `null` when it did not exist, `undefined` when that is not known (yet). */
-  previous?: string | null | undefined;
+  snapshot?: ToolSnapshot | undefined;
 }
 
 export interface CallCard {
@@ -86,29 +98,18 @@ export function describeCall(call: ToolCall, context: CallContext): CallCard {
       return { kind, title: `Read ${rawPath ?? "a file"}${range}`, locations: path ? [{ path, ...(offset ? { line: offset } : {}) }] : [], content: [], rawInput };
     }
     case "write": {
-      const body = text(args.content);
-      // without knowing what the file held the diff would claim "a new file" for any file, so it waits for the snapshot
-      const content: ToolContent[] =
-        path && body !== undefined && context.previous !== undefined ? [{ type: "diff", path, oldText: context.previous === null ? null : cut(context.previous), newText: cut(body) }] : [];
-      return { kind, title: `Write ${rawPath ?? "a file"}`, locations: path ? [{ path }] : [], content, rawInput };
+      return { kind, title: `Write ${rawPath ?? "a file"}`, locations: path ? [{ path }] : [], content: [], rawInput };
     }
     case "edit": {
       const edits = Array.isArray(args.edits) ? args.edits.map(record) : [];
-      const content: ToolContent[] = path
-        ? edits.flatMap((edit) => {
-            const oldText = text(edit.oldText);
-            const newText = text(edit.newText);
-            return oldText === undefined || newText === undefined ? [] : [{ type: "diff" as const, path, oldText: cut(oldText), newText: cut(newText) }];
-          })
-        : [];
-      return { kind, title: `Edit ${rawPath ?? "a file"}${edits.length > 1 ? ` (${edits.length} changes)` : ""}`, locations: path ? [{ path }] : [], content, rawInput };
+      return { kind, title: `Edit ${rawPath ?? "a file"}${edits.length > 1 ? ` (${edits.length} changes)` : ""}`, locations: path ? [{ path }] : [], content: [], rawInput };
     }
     case "bash": {
       const command = text(args.command) ?? "";
       return { kind, title: command === "" ? "Run a command" : oneLine(command), locations: [], content: command === "" ? [] : [textBlock(`$ ${cut(command)}`)], rawInput };
     }
     default:
-      return { kind, title: call.name, locations: path ? [{ path }] : [], content: [], rawInput };
+      return { kind, title: call.name === "tool_call" ? oneLine(text(args.name)?.trim() || call.name) : call.name, locations: path ? [{ path }] : [], content: [], rawInput };
   }
 }
 
@@ -116,12 +117,52 @@ export function describeCall(call: ToolCall, context: CallContext): CallCard {
  * The card after the tool ended. A failed call carries its error text; a finished edit or write keeps its diff (the update replaces
  * the content, so it is sent again); a command shows its command and its output.
  */
+/**
+ * What a write or edit changed when no complete file versions are known (a large, binary or unreadable file, or a session
+ * from before snapshots). Not a diff card: a client would take a replaced piece for the whole file. The pieces are the
+ * call's own arguments, so nothing is guessed.
+ */
+function changesWithoutDiff(call: ToolCall): string {
+  const args = record(call.args);
+  const lead = "No full diff: the complete file before and after is not known or is over the card limit.";
+  if (call.name === "write") {
+    const body = text(args.content);
+    return body === undefined ? lead : `${lead} Wrote ${body === "" ? 0 : body.split("\n").length} lines.`;
+  }
+  const edits = Array.isArray(args.edits) ? args.edits.map(record) : [];
+  const pieces = edits.flatMap((edit, index) => {
+    const oldText = text(edit.oldText);
+    const newText = text(edit.newText);
+    if (oldText === undefined || newText === undefined) return [];
+    const lines = (prefix: string, value: string) => value.split("\n").map((line) => `${prefix}${line}`);
+    return [[`Change ${index + 1} of ${edits.length}:`, ...lines("- ", oldText), ...lines("+ ", newText)].join("\n")];
+  });
+  return pieces.length === 0 ? lead : cut([`${lead} The replaced text:`, ...pieces].join("\n\n"));
+}
+
 export function describeResult(call: ToolCall, result: ToolResult, context: CallContext): ResultCard {
-  const output = result.content.flatMap((part) => (part.type === "text" ? [part.text] : part.type === "image" ? ["[image]"] : [])).join("\n");
+  const output = result.content.flatMap((part) => (part.type === "text" ? [part.text] : part.type === "image" && !context.snapshot?.images ? ["[image]"] : [])).join("\n");
   const status: ToolStatus = result.isError ? "failed" : "completed";
   const shown = output === "" ? [] : [textBlock(cut(output))];
   const start = describeCall(call, context);
-  const keep = status === "completed" && (call.name === "edit" || call.name === "write") ? start.content : [];
+  const keep: ToolContent[] = [];
+  if (status === "completed" && (call.name === "edit" || call.name === "write")) {
+    const { before, after } = context.snapshot?.file ?? {};
+    const path = start.locations[0]?.path;
+    if (path && before !== undefined && after !== undefined && (before === null || before.length <= MAX_CARD_TEXT) && after.length <= MAX_CARD_TEXT) {
+      keep.push({ type: "diff", path, oldText: before, newText: after });
+    } else {
+      keep.push(textBlock(changesWithoutDiff(call)));
+    }
+  }
   const lead = call.name === "bash" ? start.content : [];
-  return { status, content: [...lead, ...keep, ...shown], rawOutput: { text: cut(output), ...(result.isError ? { isError: true } : {}) } };
+  const imageBlocks = context.snapshot?.images ?? [];
+  const images: ToolContent[] = imageBlocks.map((content) => ({ type: "content", content }));
+  const omitted = context.snapshot?.omittedImages ?? 0;
+  if (omitted > 0) shown.push(textBlock(`${omitted} image preview(s) omitted: unavailable, unsupported or over the preview limit.`));
+  return {
+    status,
+    content: [...lead, ...keep, ...shown, ...images],
+    rawOutput: { text: cut(output), ...(images.length > 0 ? { content: imageBlocks } : {}), ...(result.isError ? { isError: true } : {}) },
+  };
 }

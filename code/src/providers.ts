@@ -75,7 +75,8 @@ function providerCompat(definition: ProviderDefinition): ModelConfig["compat"] {
   return definition.compat === undefined ? undefined : (compatPresets as Record<string, NonNullable<ModelConfig["compat"]>>)[definition.compat];
 }
 
-export function providerThinkingLevels(definition: ProviderDefinition): readonly ThinkingLevel[] {
+export function providerThinkingLevels(definition: ProviderDefinition | undefined): readonly ThinkingLevel[] {
+  if (!definition) return [];
   const compat = providerCompat(definition);
   if (!compat?.thinkingFormat || compat.thinkingFormat === "none") return [];
   return compat.thinkingLevels ?? STANDARD_THINKING_LEVELS;
@@ -91,7 +92,7 @@ export function buildModelConfig(request: ModelRequest): ModelConfig {
   if (definition.compat !== undefined && !compat)
     throw new ProviderSetupError(`provider "${request.provider}": unknown compat preset "${definition.compat}" (known: ${Object.keys(compatPresets).join(", ")})`);
   const headers = { ...definition.headers, ...(definition.sessionHeader ? { [definition.sessionHeader]: request.sessionId } : {}) };
-  const withImages = compat || definition.images ? { ...compat, ...(definition.images ? { images: true } : {}) } : undefined;
+  const withImages = compat || definition.images !== undefined ? { ...compat, ...(definition.images !== undefined ? { images: definition.images } : {}) } : undefined;
   return {
     baseUrl: definition.baseUrl,
     apiKey,

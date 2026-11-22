@@ -9,6 +9,7 @@ export interface CommandHost {
   status(): Promise<string>;
   models(): string;
   switchModel(provider: string | undefined, model: string | undefined): Promise<void>;
+  thinking(level: string | undefined): Promise<void>;
   permissions(name: string | undefined): Promise<void> | void;
   redaction(value: "on" | "off" | undefined): Promise<void>;
   compact(): Promise<void>;
@@ -69,10 +70,12 @@ export const COMMANDS: SlashCommand[] = [
     run(args, host) {
       const text = args.trim();
       if (text === "") return host.print(host.models());
-      const [first, second] = text.split(/[\s/]+/, 2);
-      return host.switchModel(first, second);
+      const separator = text.search(/[\s/]/);
+      if (separator < 0) return host.switchModel(text, undefined);
+      return host.switchModel(text.slice(0, separator), text.slice(separator + 1).trim() || undefined);
     },
   },
+  { name: "thinking", usage: "/thinking [level]", summary: "show or choose the model's reasoning effort", run: (args, host) => host.thinking(args.trim() || undefined) },
   {
     name: "permissions",
     aliases: ["approvals"],

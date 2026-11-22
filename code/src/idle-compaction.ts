@@ -1,6 +1,8 @@
 // Compacts the conversation once the session has been idle for as long as the provider keeps its prompt cache:
 // the cached prefix is gone anyway then, so a smaller context costs the least. Only the timing lives here.
 
+export const MIN_COMPACT_TOKENS = 1000;
+
 export interface IdleCompactionOptions {
   enabled: boolean;
   /** How long the session must be idle (the cache lifetime). */

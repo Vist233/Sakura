@@ -88,6 +88,8 @@ export const compatPresets = {
   /** DeepSeek Flash and Pro: Extra high and Max are offered; Extra high is sent as High, which is what the provider does with it. */
   "deepseek-flash": { ...deepseekCompat, thinkingLevels: THINKING_LEVELS, extraHighEffort: "high" },
   moonshot: { vendor: "moonshot", maxTokensField: "max_tokens", images: true },
+  /** Qwen through Model Studio's OpenAI-compatible mode: thinking is `enable_thinking` with a token budget; text models read no images (`images = true` for a VL model). */
+  qwen: { vendor: "qwen", maxTokensField: "max_tokens", thinkingFormat: "qwen", images: false },
   openai: { vendor: "openai", maxTokensField: "max_completion_tokens", thinkingFormat: "openai" },
   /** Anthropic's OpenAI-compatible endpoint: no thinking parameter is sent (it is ignored there), the output limit is `max_tokens`. */
   anthropic: { vendor: "anthropic", maxTokensField: "max_tokens", thinkingFormat: "none" },

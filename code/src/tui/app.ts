@@ -8,7 +8,7 @@ import type { ControllerDeps, StartOptions, Surface } from "../session-controlle
 import { formatStatusLine } from "../status-line.ts";
 import { createTranscript } from "../transcript.ts";
 import type { Block } from "../transcript.ts";
-import type { SessionMeta } from "../session-store.ts";
+import { sessionLabel } from "../session-store.ts";
 import { createKeyDecoder } from "./keys.ts";
 import { terminalApproval } from "./approval.ts";
 import type { KeyEvent } from "./keys.ts";
@@ -52,7 +52,7 @@ export async function runTui(options: TuiOptions): Promise<number> {
   const decoder = createKeyDecoder();
   const width = () => Math.max(30, stdout.columns ?? 80);
 
-  let picker: (PickerState & { resolve(meta: SessionMeta | undefined): void }) | undefined;
+  let picker: (PickerState & { resolve(index: number | undefined): void }) | undefined;
   let popupIndex = 0;
   let popupDismissedFor: string | undefined;
   let hint: string | undefined;
@@ -70,11 +70,10 @@ export async function runTui(options: TuiOptions): Promise<number> {
   const surface: Surface = {
     changed: () => schedulePaint(),
     pickSession(sessions) {
-      return new Promise((resolve) => {
-        picker = { title: "Resume a session", items: sessions, index: 0, resolve };
-        schedulePaint();
-      });
+      const rows = sessions.map((item) => `${new Date(item.updatedAt).toISOString().slice(0, 16).replace("T", " ")}  ${item.id.slice(0, 8)}  ${sessionLabel(item)}`);
+      return pick("Resume a session", rows, 0).then((index) => (index === undefined ? undefined : sessions[index]));
     },
+    pickThinking: (levels, current) => pick("Thinking", levels, Math.max(0, levels.indexOf(current!))).then((index) => (index === undefined ? undefined : levels[index])),
     clearScreen() {
       stdout.write("\u001b[2J\u001b[3J\u001b[H");
       live.cleared();
@@ -84,11 +83,15 @@ export async function runTui(options: TuiOptions): Promise<number> {
     typing: () => editor.value() !== "" || picker !== undefined,
     exit: () => finish(0),
   };
-  const approval = terminalApproval(
-    (lines) => live.print(lines),
-    () => controller.cancel(),
-  );
+  const approval = terminalApproval({ print: (lines) => live.print(lines), changed: schedulePaint, cancelRun: () => controller.cancel() });
   const controller = createController({ ...options.controller, transcript, surface, requestApproval: approval.request });
+
+  function pick(title: string, items: readonly string[], index: number): Promise<number | undefined> {
+    return new Promise((resolve) => {
+      picker = { title, items, index, resolve };
+      schedulePaint();
+    });
+  }
 
   // ----- painting -----
 
@@ -118,6 +121,7 @@ export async function runTui(options: TuiOptions): Promise<number> {
       popup: commands.length > 0 ? { commands, index: popupIndex } : undefined,
       picker,
       hint,
+      approval: approval.state(),
       maxComposerRows: Math.max(3, Math.min(8, Math.floor((stdout.rows ?? 24) / 3))),
     });
     live.setLive(view.lines, view.cursor);
@@ -187,7 +191,7 @@ export async function runTui(options: TuiOptions): Promise<number> {
     else if (key.name === "down") current.index = Math.min(current.items.length - 1, current.index + 1);
     else if (key.name === "enter") {
       picker = undefined;
-      current.resolve(current.items[current.index]);
+      current.resolve(current.index);
     } else if (key.name === "escape" || (key.name === "c" && key.ctrl)) {
       picker = undefined;
       current.resolve(undefined);

@@ -23,9 +23,17 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            code/package-lock.json
       - run: npm ci
+      - run: npm ci --prefix code
       - run: npm run check
+      - run: npm --prefix code run typecheck
+      - run: npm --prefix code test
       - run: npm run example
       - run: npm run example:tools
       - run: npm run build
       - run: node dist/sdk/cli.js --help
+      - run: npm --prefix code run build
+      - run: node code/dist/code/bin/sakuracode.mjs --version

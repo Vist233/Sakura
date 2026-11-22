@@ -1,6 +1,10 @@
 # sakuracode as an ACP agent: design and decisions
 
-Status: A0, A1, B1, B2 and B3 are built. Client file and terminal access and the registry are not planned yet. The original plan, with sources and test levels, is `docs/46-acp-plan.md` in the framework repository (local record). This file keeps what is decided or built.
+Status: stable ACP v1. CLI 0.5.7 (SDK 0.2.6) adds tool image files, large-file edit text, the live-output throttle and nearest-higher thinking levels; see the 2026-11-22 notes below. The released fixes and current verification are recorded in `../../docs/57-0.5.6-release-closeout.md` (local). The current release/design review is [release/design review](../../docs/56-release-and-design-review.md) (local). Historical phase checks below are dated evidence.
+
+Current ownership: `connection.ts` owns SDK framing, `agent.ts` routes requests, `sessions.ts` owns session lifetime and configuration, and pure mappers generate cards and replay. CLI and ACP share the product's undo operation, reports, thinking resolver and output observer. The protocol adapter does not own T3 rendering.
+
+Known ACP defects in 0.5.5, fixed in 0.5.6: run-time limits were not forwarded, saved thinking could override explicit startup thinking, and idle compaction could use a replaced session's measurement. A wrapped tool title also hid its actual operation. These repairs are published in 0.5.6.
 
 ## Record of the build
 
@@ -38,13 +42,13 @@ Coverage of `src/acp/` at the end of B3: 99.71 % of lines, 96.02 % of branches, 
 | `content.ts` | prompt blocks to text: text blocks, `file:` links as `@path` mentions, other links as Markdown, a one-line note for blocks not read yet (images, audio, embedded resources) | yes |
 | `stop-reasons.ts` | run result to stop reason: done is `end_turn`; a requested cancel is always `cancelled` (also when the abort surfaces as an error); a pause is `refusal` plus a note; a failed run is a -32603 error whose text has credentials removed | yes |
 | `config-options.ts` | the selectors: `model` (category `model`; one entry per configured provider, value = the provider name, label = its model, so `deepseek/deepseek-v4-flash` or a 1M-window model is just a label) and `reasoning_effort` (category `thought_level`, so clients that match on the category or on the id both find it; off/low/medium/high, only for providers whose compat preset has a thinking format); a client change to the next choice, with the right error (-32602 unknown option or value, -32000 provider without key) | yes |
-| `tool-mapping.ts` | a tool call as a card: kind (`read`, `edit` for write and edit, `execute` for bash, `fetch`/`search` by name, else `other`), title, absolute locations with 1-based lines, a diff per edit and for a write, the command and its output for bash, status `completed` or `failed`; long text is cut with a note that says how much; arguments are copied with long strings cut | yes |
+| `tool-mapping.ts` | tool calls as cards: kind, title, absolute locations, one complete before/after diff for a completed write or edit, command output and status. Unknown or oversized file versions omit the diff with a note; only display prose and raw arguments may be cut | yes |
 | `commands.ts` | the slash commands offered in the client's menu and handled inside a prompt: `/compact`, `/status`, `/goal`, `/undo`, `/fork`, `/mcp`, and `/review [focus]` and `/init`, which become the terminal's own prompts (`reviewPrompt`, `INIT_PROMPT` from `src/slash-commands.ts`); any other slash text is an ordinary prompt | yes (imports the two prompt texts) |
 | `goal-notes.ts` | the goal checks the framework leaves in the session log, as short notes for the person | yes |
-| `snapshot-plugin.ts` | a framework plugin (`tool.before`) that notes what a file holds before `write` replaces it, so the diff starts from the old text; the events reach the client asynchronously and could be too late | no |
+| `snapshot-plugin.ts` | a `tool.run` wrapper that captures bounded complete versions around write/edit execution, keeps the live snapshot and appends presentation-only custom log entries for replay. Unknown content is distinct from an absent file; snapshot storage failure never repeats execution | no |
 | `replay.ts` | a session log as updates for `session/load`: user text as `user_message_chunk`, assistant text and tool cards through the same mapper as a live run, so a loaded conversation looks like the streamed one; message ids are the log entry ids | yes |
 | `mcp.ts` | the MCP servers a client lists, as the framework's definitions (stdio only; names made safe for tool names and unique; `env` as a record); the others are counted and left out | yes |
-| `attachments.ts` | writes the images of a prompt to files next to the session (`<store>/<session id>.images/<hash>.<ext>`), because the framework reads images by path | no |
+| `attachments.ts` | the session's image folder (`<store>/<session id>.images/<hash>.<ext>`): writes the images of a prompt (the framework reads images by path) and the image previews of tool results, and reads previews back for a replay, only files it named itself | no |
 | `capabilities.ts` | our `initialize` answer: version 1, `loadSession`, images and embedded context, no audio, no HTTP or SSE MCP | yes |
 | `auth.ts` | chooses the provider and turns a missing key into `auth_required` (reads whether a variable is set, never its value) | no |
 | `log.ts` | JSON-line logger | yes |
@@ -54,23 +58,32 @@ Rules enforced by `test/acp/boundaries.test.ts`: only `connection.ts` imports th
 
 ## Model and thinking selectors (B1)
 
+* Since 2026-11-20, overlapping idle configuration requests wait for the current rebuild and then validate against its resulting model. Only changes during a running turn are deferred to its end. A rebuild cannot leave another idle request waiting for an unrelated future prompt.
 * `session/new` returns `configOptions`; `session/set_config_option` changes one. A change rebuilds the framework agent on the same session file (the history stays), like `/model` in the terminal; the answer carries the full option list and `config_option_update` follows. Setting the value it already has does nothing.
 * During a running turn the agent is not rebuilt: the change is remembered (the last one wins), the answer already shows the wanted value, and the switch happens when the turn ends, before the prompt response (so no update follows the response). If it fails, the old setup stays and the options are sent again.
 * A provider whose key is not set is listed with the variable to set; choosing it answers `auth_required`. A thinking level is kept across a model change where the new model has one.
 * The review mode is a third selector, see "Review mode" below.
-* The thinking selector has the id `reasoning_effort` and the category `thought_level`: a client that matches on the category (Zed) and one that matches on the id (T3 Code, not confirmed from its source) both find it. Levels are the kernel's `ThinkingLevel` (off, low, medium, high), the same as `--thinking`; each has a description.
-* The chosen level is saved in the session metadata (`thinking`), so `session/load` and `/fork` keep it (before, they fell back to the configured default). The review mode is not saved: a loaded session gets the mode the agent was started with, so `full-access` is never restored.
+* The thinking selector has the id `reasoning_effort` and the category `thought_level`: clients can match the declared category or id. Levels come from the selected provider preset; CommandCode Flash declares off, low, medium, high, xhigh and max. Each has a description.
+* The effective level is saved in session metadata (`thinking`). Version 0.5.6 gives explicit startup thinking priority on load; otherwise it restores the saved level. Public 0.5.5 incorrectly gives the saved level priority. Saved manual approval is restored; other review modes use startup policy, and full-access is never restored from metadata.
 * Model option labels are `model (provider)` because two providers may serve the same model; the description says which key to set when one is missing. Mode names are capitalised (`Auto`, `Read-only`, `Strict`); the ids stay.
 
 ## Tool cards, meter and commands (B2)
 
-* `tool_start` becomes a `tool_call` (status `in_progress`), `tool_end` a `tool_call_update` (`completed` or `failed`, with the output and the raw output). A review refusal is a failed call whose text is the refusal. An edit shows one diff per replacement. A write shows its diff when the call ends, because only then is the old text known for certain; an in-progress write card has no diff yet.
+* `tool_start` becomes a `tool_call` (status `in_progress`), `tool_end` a `tool_call_update` (`completed` or `failed`, with the output and the raw output). A review refusal is a failed call whose text is the refusal. A completed write or edit shows one complete file diff captured around execution. In-progress calls have no diff. File versions are never truncated; binary, unreadable or oversized versions get no diff card; instead a text block says why and, for an edit, lists each replaced piece from the call's own arguments (`- old` / `+ new` lines), for a write the number of lines written. A diff card is never built from pieces, because a client would take the piece for the whole file. Replay uses the recorded versions, never the current filesystem; old sessions without snapshots get the same text block.
 * `usage_update` (used and window tokens) follows every reply that reports usage, every compaction (an estimate until the next reply) and every model change (the window may differ).
 * `available_commands_update` is sent right after the `session/new` answer. `/compact` runs a compaction (a short note says how large the context was); `/status` answers with the same table as the terminal and starts no run.
 * The compaction is shown as a short text note. The client capability `session.compaction` (ID-addressed compaction updates) is not used yet.
 * `src/agent-session.ts` got one optional field, `extraPlugins`, which the ACP sessions use for the snapshot plugin; the terminal does not pass it.
 
+## Cancellation across prompt preparation (2026-11-20)
+
+The ACP prompt owns an abort controller before mention and attachment I/O. `session/cancel` and request cancellation reach it even before a framework run exists. A second foreground prompt cannot enter this preparation window. The session checks the signal before starting and after waiting for background work; cancelling that wait returns without starting a new model request. The framework still owns cancellation and cleanup once execution starts. See `docs/53-acp-integration-audit.md` for evidence and client-side limitations.
+
 ## Loading, images and MCP (B3)
+
+* **Tool image previews (2026-11-22).** An image in a tool result (a `read` of a picture, a screenshot from an MCP tool) is shown live from its bytes and copied into the session's image folder, named by its hash; the log entry `acp_image_file` holds only `{callId, images: [{mimeType, path}], omittedImages}`. Before, 0.5.5 and 0.5.6 wrote the bytes into the log (`acp_image_snapshot`, up to 3 MB per call); those entries are still replayed, never written. On `session/load` the agent reads the named files first (`replay.ts` stays pure); a file that is gone or was not named by `attachments.ts` counts as an omitted preview. Text reads record nothing. A forked session's log names the original session's files, as prompt attachments already do.
+* **Image folders are never deleted (decision 2026-11-22).** Not deleting them causes no functional problem today; the only cost is disk space (at most 3 MB per tool call, identical pictures stored once). Reasons: nothing deletes a session (`SessionStore.remove` only discards an empty, untitled session; there is no delete command and ACP session deletion is not advertised); the model never reads the preview copies (its history keeps the original workspace path); a missing image file is not an error (the model request gets an "[an image could not be read: …]" note, a replayed card says the preview was omitted); a fork references the original's folder and copies nothing (tested). Deleting files by hand: a removed `.jsonl` leaves its folder behind; a removed folder turns prompt images in that session and its forks into notes for the model. A future session cleanup must not delete a folder while another session's log (a fork) still names its files.
+* **Live command output.** At most one preview per running command every 200 ms, carrying only the latest output (it replaced a cap of 128 previews, after which a chatty command froze). A preview still waiting when the command ends is dropped: the result follows at once and is authoritative.
 
 * **`session/load`** (advertised as `loadSession: true`) opens a session from the store on its session file, with the provider it used if that can be used now, and replays the log before it answers: the user's messages, the replies, the tool cards (without in-progress states). The reasoning is not in the log, so it is not replayed. A `usage_update` and the command menu follow. An unknown id is -32002; a relative cwd is -32602. Loading a session that is already open replays it again and changes nothing else. Sessions made by the terminal can be loaded too, since both use the same store.
 * **Images and resources in prompts:** `promptCapabilities` is now `image: true`, `embeddedContext: true`, `audio: false`. An image is written to a file next to the session (the same picture twice is one file) and sent to the model as an image part; at most 10 images of about 10 MB each. An embedded text resource is quoted with its address (cut at 100,000 characters); binary resources, audio and unknown blocks leave a one-line note. A prompt with only an image runs. Whether the chosen model reads images is the provider's business (the built-in providers do).
@@ -152,10 +165,12 @@ The owner's direction: separate the **core** from its **components** so each par
 
 **Where responsibilities are mixed**
 
+2026-11-20 update: the table below describes the original review. Pending configuration now belongs to the session run lifetime, including background compaction. `serve.ts` publishes committed changes; the prompt handler no longer applies or announces them.
+
 | Place | What is mixed | Size now |
 |---|---|---|
-| `sessions.ts` | Four jobs in one file: the registry and turn control (create, load, run, cancel, close), reconfiguration (provider choices, the view with a pending change, review modes, rebuild), thin wrappers over the framework agent for commands (goal, undo, fork, mcp, status, measure, history), and image saving. | 386 lines, the largest |
-| `agent.ts`, the `prompt` handler | Command dispatch (`/status`, `/goal`, `/undo`, `/fork`, `/mcp`), building the input (mentions, images), wiring the event pipeline (goal notes, compaction note, meter) and applying a pending change, all in one function. | about 100 lines |
+| `sessions.ts` | Four jobs in one file: the registry and turn control (create, load, run, cancel, close), reconfiguration (provider choices, the view with a pending change, review modes, rebuild), thin wrappers over the framework agent for commands (goal, undo, fork, mcp, status, measure, history), and image saving. | Largest lifecycle module; line counts in the original review are historical |
+| `agent.ts`, the `prompt` handler | Command dispatch (`/status`, `/goal`, `/undo`, `/fork`, `/mcp`), building the input (mentions, images), wiring the event pipeline (goal notes, compaction note, meter) and routing turn setup, all in one function. Pending configuration belongs to session lifetime. | about 100 lines |
 
 **What only passes things through**
 * `capabilities.ts` once held `readClientFeatures` and `features()` (what the client advertised) which nobody read; **removed on 2026-11-11** (see the decisions below). Phase A4, client file and terminal access, adds it back when it has a user.
@@ -167,10 +182,10 @@ The owner's direction: separate the **core** from its **components** so each par
 | Terminal | ACP | Verdict |
 |---|---|---|
 | `statusReport`, `mcpReport`, `measureContext`, `expandMentions`, `reviewPrompt`, `INIT_PROMPT`, `PERMISSION_PRESETS`, `createIdleCompaction` | called, not copied | none |
-| `session-controller.ts`: undo, fork, goal calls, reopening with another model or mode | `sessions.ts`: the same few steps (about 15 lines each for undo and fork, 2 lines for each goal call; the rebuild-and-restore-on-failure about 20 lines) | small duplication |
+| `command-host.ts`: undo, fork, goal calls, reopening | `sessions.ts`: the corresponding protocol operations | undo now shares `session-history.ts`; fork and reopen retain different caller behavior |
 | `/permissions` and the Shift+Tab cycle (`nextPermission`) | the mode selector over `PERMISSION_NAMES` | none: different questions |
 
-**A shared function for undo, fork and reopen: not recommended.** The owner asked to judge this carefully because the terminal works well. The duplicated code is about 50 lines; moving it into a shared module means editing `session-controller.ts` and its 30-odd tests, adding a module both front ends depend on, and gaining no behaviour. If one side's rules change later (for instance `/fork` learns to take a title), the other is a few lines to follow. Leave as it is; record the duplication here so it is a known thing and not a surprise.
+**Current decision:** share only the identical undo invariant through `session-history.ts`. Each adapter retains its busy checks, input handling and notices. Keep fork and reopen separate because the CLI switches its active session and ACP must return a session reference. The earlier recommendation to leave all three duplicated is superseded only for undo.
 
 **Ranked list of possible changes** (size, risk, advice)
 

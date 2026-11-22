@@ -2,6 +2,7 @@
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { writeFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { localShellTransport } from "../src/shell-child.ts";
 import { createShellSession, SHELL_LOST_NOTE, SHELL_STUCK_NOTE, signalChildrenCommand } from "../src/shell-session.ts";
@@ -18,6 +19,30 @@ beforeEach(async () => {
 afterEach(async () => {
   await session.close();
   await rm(dir, { recursive: true, force: true });
+});
+
+it("reports output before completion without protocol markers and isolates observer failures", async () => {
+  const previews: string[] = [];
+  const result = await session.run("printf early; while [ ! -f release ]; do sleep 0.01; done; printf late", {
+    timeoutMs: 1000,
+    onOutput(output) {
+      previews.push(output);
+      if (output.includes("early")) writeFileSync(join(dir, "release"), "ok");
+    },
+  });
+  expect(result.timedOut).toBe(false);
+  expect(result.output).toBe("earlylate");
+  expect(previews.some((output) => output === "early")).toBe(true);
+  expect(previews.join("")).not.toContain("__SAKURA_");
+  expect(
+    (
+      await session.run("printf intact", {
+        onOutput() {
+          throw new Error("display failed");
+        },
+      })
+    ).output,
+  ).toBe("intact");
 });
 
 describe("an interrupt ends the whole command, as Ctrl-C would", () => {

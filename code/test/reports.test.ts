@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { mcpReport, medianReplyHitRate, modelsReport, permissionsReport, statusReport, tokens } from "../src/reports.ts";
+import { idleCompactionReport, mcpReport, medianReplyHitRate, modelsReport, permissionsReport, statusReport, tokens } from "../src/reports.ts";
 import type { LogEntry } from "../src/framework.ts";
 
 describe("reports", () => {
@@ -20,6 +20,8 @@ describe("reports", () => {
       goal: undefined,
       working: false,
       idleCompaction: "after 5 min idle, from 20,000 tokens",
+      timeLimitSeconds: 1800,
+      maxTokens: 4096,
     });
     for (const expected of [
       "`abc`",
@@ -33,9 +35,13 @@ describe("reports", () => {
       "90.0% of input tokens from the cache; median reply 90.0% (3 replies",
       "| **Output** | 200 tokens |",
       "idle",
+      "1800 seconds",
+      "4,096 tokens per request",
     ])
       assert.ok(text.includes(expected), expected);
     assert.ok(!text.includes(" in, "), 'no ambiguous "in" figure left');
+    assert.equal(idleCompactionReport({ autoCompactIdle: true, cacheTtlMinutes: 1, autoCompactMinTokens: 100 }), "after 1 min idle, from 1,000 tokens");
+    assert.equal(idleCompactionReport({ autoCompactIdle: false, cacheTtlMinutes: 1, autoCompactMinTokens: 100 }), "off");
   });
 
   it("models marks the current provider and missing keys without showing keys", () => {

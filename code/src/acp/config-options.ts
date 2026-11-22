@@ -5,6 +5,7 @@ import { PERMISSION_PRESETS } from "../permissions.ts";
 import type { PermissionName } from "../permissions.ts";
 import { isThinkingLevel } from "../framework.ts";
 import type { ThinkingLevel } from "../framework.ts";
+import { resolveThinkingLevel } from "../thinking.ts";
 import { AcpError, ErrorCode } from "./types.ts";
 import type { ConfigOption } from "./types.ts";
 
@@ -38,9 +39,7 @@ const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1
 
 /** The thinking level that shows for a provider: none when the model has no effort to set. */
 export function thinkingFor(provider: Pick<ProviderChoice, "thinkingLevels"> | undefined, wanted: ThinkingLevel | undefined): ThinkingLevel | undefined {
-  const levels = provider?.thinkingLevels ?? [];
-  if (wanted && levels.includes(wanted)) return wanted;
-  return levels.includes("medium") ? "medium" : levels[0];
+  return resolveThinkingLevel(provider?.thinkingLevels ?? [], wanted);
 }
 
 /** `modes` are the review modes the client may pick (full-access is only there when the person started the agent with it). */

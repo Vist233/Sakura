@@ -6,7 +6,7 @@ export interface ChatCompat {
   vendor: string;
   maxTokensField: "max_tokens" | "max_completion_tokens";
   /** How the thinking level is sent. */
-  thinkingFormat: "none" | "openai" | "deepseek";
+  thinkingFormat: "none" | "openai" | "deepseek" | "qwen";
   /** The gateway may require a separate effort value even when the thinking toggle is disabled. */
   offEffort?: "off";
   /** The provider treats Extra high as High. */
@@ -38,9 +38,20 @@ export const defaultCompat: ChatCompat = {
   imageFormats: ["image/png", "image/jpeg", "image/gif", "image/webp"],
 };
 
+/**
+ * Qwen (Alibaba Cloud Model Studio, OpenAI-compatible mode) turns thinking on with `enable_thinking` and bounds it with `thinking_budget`
+ * in tokens. Qwen has no effort levels, so Low and Medium are budgets; High leaves the budget out (the model's own maximum).
+ */
+const QWEN_THINKING_BUDGET: Partial<Record<ThinkingLevel, number>> = { low: 4_096, medium: 16_384 };
+
 export function thinkingParameters(compat: ChatCompat, level: ThinkingLevel | undefined): Record<string, unknown> {
   if (level === undefined || compat.thinkingFormat === "none") return {};
   if (compat.thinkingFormat === "openai") return level === "off" ? {} : { reasoning_effort: level };
+  if (compat.thinkingFormat === "qwen") {
+    if (level === "off") return { enable_thinking: false };
+    const budget = QWEN_THINKING_BUDGET[level];
+    return { enable_thinking: true, ...(budget !== undefined ? { thinking_budget: budget } : {}) };
+  }
   const effort = level === "xhigh" ? (compat.extraHighEffort ?? level) : level;
   return level === "off" ? { thinking: { type: "disabled" }, ...(compat.offEffort ? { reasoning_effort: compat.offEffort } : {}) } : { thinking: { type: "enabled" }, reasoning_effort: effort };
 }

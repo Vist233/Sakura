@@ -14,7 +14,8 @@ import { describeCheck, goalChecks } from "./goal-notes.ts";
 import { outcomeOfRun, promptFor, scheduleCommand } from "../schedule.ts";
 import type { FireOutcome, Job } from "../schedule.ts";
 import { clientMcpServers } from "./mcp.ts";
-import { replayUpdates } from "./replay.ts";
+import { imageFilesOf, replayUpdates } from "./replay.ts";
+import { loadImageFiles } from "./attachments.ts";
 import { createUpdateMapper } from "./events-to-updates.ts";
 import type { Logger } from "./log.ts";
 import type { Sessions, TurnResult } from "./sessions.ts";
@@ -22,7 +23,6 @@ import { outcomeOf, safeErrorText } from "./stop-reasons.ts";
 import { AcpError, ErrorCode } from "./types.ts";
 import type {
   ClientChannel,
-  ConfigOption,
   InitializeParams,
   InitializeResult,
   ListSessionsParams,
@@ -70,6 +70,8 @@ export interface AcpAgentDeps {
 
 export function createAcpAgent(deps: AcpAgentDeps): AgentHandlers {
   const { sessions, log } = deps;
+  // A foreground prompt owns cancellation while preparing attachments and waiting for a background turn too.
+  const prompts = new Map<string, AbortController>();
 
   // every handler is wrapped once: a failure becomes an error answer with a code, never a crash, and never reaches another session
   const guard = <A extends unknown[], R>(method: string, handler: (...args: A) => Promise<R>) => {
@@ -84,17 +86,25 @@ export function createAcpAgent(deps: AcpAgentDeps): AgentHandlers {
     };
   };
 
-  /** After the agent was rebuilt: the new selectors, the mode if it changed (for clients that only know modes), and the meter (another model has another window). */
-  const announceChange = async (sessionId: string, channel: ClientChannel, modeBefore: string, configOptions: ConfigOption[]) => {
-    await channel.update(sessionId, { sessionUpdate: "config_option_update", configOptions });
-    const mode = sessions.mode(sessionId);
-    if (mode !== modeBefore) await channel.update(sessionId, { sessionUpdate: "current_mode_update", currentModeId: mode });
-    await channel.update(sessionId, { sessionUpdate: "usage_update", ...(await sessions.measure(sessionId)) });
-  };
-
   /** The client learns the session id from the answer, so the menu of commands follows it. */
-  const announceCommands = (sessionId: string, channel: ClientChannel) =>
-    void setTimeout(() => void channel.update(sessionId, { sessionUpdate: "available_commands_update", availableCommands: [...AVAILABLE_COMMANDS] }).catch(() => undefined), 0);
+  const announcements = new Map<string, { channel: ClientChannel; timer: NodeJS.Timeout | undefined; sending: Promise<void> | undefined }>();
+  const flushCommands = (sessionId: string): Promise<void> => {
+    const pending = announcements.get(sessionId);
+    if (!pending) return Promise.resolve();
+    clearTimeout(pending.timer);
+    pending.sending ??= Promise.resolve()
+      .then(() => pending.channel.update(sessionId, { sessionUpdate: "available_commands_update", availableCommands: [...AVAILABLE_COMMANDS] }))
+      .finally(() => {
+        if (announcements.get(sessionId) === pending) announcements.delete(sessionId);
+      });
+    return pending.sending;
+  };
+  const announceCommands = (sessionId: string, channel: ClientChannel) => {
+    if (announcements.has(sessionId)) return;
+    const pending = { channel, timer: undefined as NodeJS.Timeout | undefined, sending: undefined as Promise<void> | undefined };
+    announcements.set(sessionId, pending);
+    pending.timer = setTimeout(() => void flushCommands(sessionId).catch(() => undefined), 0);
+  };
 
   const restoreSession = async (params: LoadSessionParams, channel: ClientChannel, replay: boolean): Promise<LoadSessionResult> => {
     const { sessionId, cwd } = params;
@@ -103,7 +113,9 @@ export function createAcpAgent(deps: AcpAgentDeps): AgentHandlers {
     if (mcp.skipped > 0) log.warn("restoring session: MCP servers that are not a command to run were left out", { count: mcp.skipped });
     await sessions.load(sessionId, cwd, mcp.servers);
     if (replay) {
-      for (const update of replayUpdates(await sessions.history(sessionId), { cwd })) await channel.update(sessionId, update);
+      const history = await sessions.history(sessionId);
+      const images = await loadImageFiles(imageFilesOf(history));
+      for (const update of replayUpdates(history, { cwd, images })) await channel.update(sessionId, update);
     }
     await channel.update(sessionId, { sessionUpdate: "usage_update", ...(await sessions.measure(sessionId)) });
     announceCommands(sessionId, channel);
@@ -124,23 +136,30 @@ export function createAcpAgent(deps: AcpAgentDeps): AgentHandlers {
       started?: () => Promise<void>;
     },
   ): Promise<TurnResult> => {
-    const say = (message: string) => channel.update(id, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: message }, messageId: randomUUID() });
-    const { cwd, contextWindow } = sessions.info(id);
-    // `@path` (typed, or a file link the client sent) is expanded as in the terminal: the paths are named to the agent, and pictures are attached
-    const mentions = await expandMentions(request.text, cwd, deps.home);
-    const attached: Content[] = [
-      ...(await sessions.saveImages(id, request.images)),
-      ...mentions.images.map((path): Content => ({ type: "image", mediaType: imageMediaType(path) ?? "image/png", ref: path })),
-    ];
-    const input = attached.length === 0 ? mentions.text : [{ type: "text" as const, text: mentions.text === "" ? "(see the attached image)" : mentions.text }, ...attached];
-    let checksSeen = goalChecks(await sessions.history(id)).length;
-    const mapper = createUpdateMapper({ cwd, contextWindow, previous: (callId) => sessions.previous(callId) });
-    const cancel = () => sessions.cancel(id);
+    if (!request.scheduled && prompts.has(id)) throw new AcpError(ErrorCode.busy, "A prompt is already running in this session. Wait for it to end or cancel it.", { sessionId: id });
+    const controller = new AbortController();
+    if (!request.scheduled) prompts.set(id, controller);
+    const cancel = () => {
+      controller.abort();
+      sessions.cancel(id);
+    };
     request.signal?.addEventListener("abort", cancel, { once: true });
-    let turn: TurnResult;
-    let opened = false;
     try {
-      turn = await sessions.run(
+      if (request.signal?.aborted) cancel();
+      if (controller.signal.aborted) return { result: { reason: "cancelled" }, cancelled: true };
+      const say = (message: string) => channel.update(id, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: message }, messageId: randomUUID() });
+      const { cwd, contextWindow } = sessions.info(id);
+      // `@path` (typed, or a file link the client sent) is expanded as in the terminal: the paths are named to the agent, and pictures are attached
+      const mentions = await expandMentions(request.text, cwd, deps.home);
+      const attached: Content[] = [
+        ...(await sessions.saveImages(id, request.images)),
+        ...mentions.images.map((path): Content => ({ type: "image", mediaType: imageMediaType(path) ?? "image/png", ref: path })),
+      ];
+      const input = attached.length === 0 ? mentions.text : [{ type: "text" as const, text: mentions.text === "" ? "(see the attached image)" : mentions.text }, ...attached];
+      let checksSeen = goalChecks(await sessions.history(id)).length;
+      const mapper = createUpdateMapper({ cwd, contextWindow, snapshot: (callId) => sessions.snapshot(id, callId) });
+      let opened = false;
+      const turn = await sessions.run(
         id,
         request.compact ? undefined : input,
         async (event) => {
@@ -158,7 +177,7 @@ export function createAcpAgent(deps: AcpAgentDeps): AgentHandlers {
             checksSeen = checks.length;
           }
           for (const update of mapper.push(event)) await channel.update(id, update);
-          if (event.type === "tool_end") sessions.forget(event.call.id);
+          if (event.type === "tool_end") sessions.forget(id, event.call.id);
           if (event.type === "compaction") {
             await channel.update(id, {
               sessionUpdate: "agent_message_chunk",
@@ -168,17 +187,14 @@ export function createAcpAgent(deps: AcpAgentDeps): AgentHandlers {
             await channel.update(id, { sessionUpdate: "usage_update", ...(await sessions.measure(id)) });
           }
         },
-        request.compact || request.scheduled ? { ...(request.compact ? { compact: true } : {}), ...(request.scheduled ? { scheduled: true } : {}) } : undefined,
+        { ...(request.compact ? { compact: true } : {}), ...(request.scheduled ? { scheduled: true } : {}), signal: controller.signal },
       );
+      return turn;
     } finally {
       request.signal?.removeEventListener("abort", cancel);
+      if (prompts.get(id) === controller) prompts.delete(id);
       deps.idle?.touch(id);
     }
-    // a model or thinking change asked for during the turn is made now, before the answer, so no update follows the response
-    const modeBefore = sessions.mode(id);
-    const changed = await sessions.applyPending(id);
-    if (changed) await announceChange(id, channel, modeBefore, changed);
-    return turn;
   };
 
   return {
@@ -200,16 +216,12 @@ export function createAcpAgent(deps: AcpAgentDeps): AgentHandlers {
     loadSession: guard("session/load", (params, channel) => restoreSession(params, channel, true)),
     listSessions: guard("session/list", (params) => sessions.list(params)),
     resumeSession: guard("session/resume", (params, channel) => restoreSession(params, channel, false)),
-    setConfigOption: guard("session/set_config_option", async (params, channel) => {
-      const before = sessions.mode(params.sessionId);
+    setConfigOption: guard("session/set_config_option", async (params) => {
       const change = await sessions.setConfig(params.sessionId, params.configId, params.value);
-      if (change.applied) await announceChange(params.sessionId, channel, before, change.configOptions);
       return { configOptions: change.configOptions };
     }),
-    setMode: guard("session/set_mode", async (params, channel) => {
-      const before = sessions.mode(params.sessionId);
-      const change = await sessions.setConfig(params.sessionId, "mode", params.modeId);
-      if (change.applied) await announceChange(params.sessionId, channel, before, change.configOptions);
+    setMode: guard("session/set_mode", async (params) => {
+      await sessions.setConfig(params.sessionId, "mode", params.modeId);
       return {};
     }),
     prompt: guard("session/prompt", async (params, channel, signal) => {
@@ -217,6 +229,7 @@ export function createAcpAgent(deps: AcpAgentDeps): AgentHandlers {
       if (!sessions.has(params.sessionId)) throw new AcpError(ErrorCode.sessionNotFound, `Unknown session ${params.sessionId}`, { sessionId: params.sessionId });
       if (text === "" && images.length === 0) return { stopReason: "end_turn" };
       const id = params.sessionId;
+      await flushCommands(id);
       const command = parseCommand(text);
       const say = (message: string) => channel.update(id, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: message }, messageId: randomUUID() });
       if (command?.name === "status") {
@@ -271,6 +284,7 @@ export function createAcpAgent(deps: AcpAgentDeps): AgentHandlers {
       return outcome.result;
     }),
     cancel: guard("session/cancel", async (params) => {
+      prompts.get(params.sessionId)?.abort();
       sessions.cancel(params.sessionId);
     }),
     async fireScheduled(sessionId, job, channel) {

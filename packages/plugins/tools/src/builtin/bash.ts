@@ -3,6 +3,7 @@ import { DEFAULT_FOLD, foldTail } from "../fold.ts";
 import { ArgumentError, optionalBoolean, optionalNumber, requireString } from "./args.ts";
 
 export interface BashOptions {
+  onOutput?: ((callId: string, output: string) => void) | undefined;
   /** After this long a command in the foreground that is still running is interrupted. Default 600 s. */
   softTimeoutMs?: number;
   /** The time left for the whole run, if it has a limit. A command in the foreground is never given more than this (at least one second). */
@@ -62,7 +63,7 @@ export function createBashTool(options: BashOptions = {}): Tool {
         const left = options.remainingMs?.();
         const limitMs = left === undefined ? wanted : Math.min(wanted, Math.max(1000, left));
         const capped = limitMs < wanted;
-        const result = await env.exec(command, { signal, timeoutMs: limitMs });
+        const result = await env.exec(command, { signal, timeoutMs: limitMs, ...(options.onOutput ? { onOutput: (output: string) => options.onOutput!(callId, output) } : {}) });
         const folded = foldTail(result.output, DEFAULT_FOLD);
         let body = folded.text === "" ? "(no output)" : folded.text;
         if (folded.truncated) {

@@ -30,6 +30,7 @@ export interface Harness {
 }
 
 export interface HarnessOptions {
+  onUpdate?: (notification: SessionNotification) => void;
   settings?: Partial<Settings>;
   permissions?: PermissionName;
   /** The client may pick full-access. */
@@ -38,7 +39,7 @@ export interface HarnessOptions {
   /** Use a real provider setup (no scripted client): for the missing-key test. */
   noClients?: boolean;
   /** Receives every request to open an agent (a spy on the factory). */
-  onOpen?: (request: AgentSessionRequest) => void;
+  onOpen?: (request: AgentSessionRequest) => void | Promise<void>;
   approve?: (request: RequestPermissionRequest, signal: AbortSignal) => Promise<RequestPermissionResponse>;
   /** Time for scheduled jobs. */
   clock?: Clock;
@@ -62,14 +63,17 @@ export function startHarness(sandbox: Sandbox, script: Script, options: HarnessO
     streams: { input: toAgent.readable, output: toClient.writable },
     log: createLogger((line) => void logs.push(line), "debug"),
     ...(options.noClients ? {} : { clients: { agent: scriptedClient(script) } }),
-    open: (request) => {
-      options.onOpen?.(request);
+    open: async (request) => {
+      await options.onOpen?.(request);
       return openAgentSession(request);
     },
     ...(options.clock ? { clock: options.clock } : {}),
     stop,
   });
-  const app = client().onNotification(methods.client.session.update, ({ params }) => void updates.push(params));
+  const app = client().onNotification(methods.client.session.update, ({ params }) => {
+    updates.push(params);
+    options.onUpdate?.(params);
+  });
   if (options.approve) {
     const approve = options.approve;
     app.onRequest(methods.client.session.requestPermission, ({ params, signal }) => approve(params, signal));

@@ -1,9 +1,10 @@
 // Many framework sessions in one process, one turn at a time per session.
 import { join } from "node:path";
+import { undoLastUserMessage } from "../session-history.ts";
 import type { McpServerDefinition, Settings } from "../config.ts";
 import type { AgentSession, AgentSessionFactory } from "../agent-session.ts";
 import { isThinkingLevel, STANDARD_THINKING_LEVELS } from "../framework.ts";
-import type { Content, Event, LlmClient, LogEntry, RunResult, UserInput } from "../framework.ts";
+import type { Content, Event, LlmClient, LogEntry, Plugin, RunResult, UserInput } from "../framework.ts";
 import { PERMISSION_NAMES, PERMISSION_PRESETS } from "../permissions.ts";
 import type { PermissionName } from "../permissions.ts";
 import { allProviders, listProviders, providerThinkingLevels } from "../providers.ts";
@@ -16,7 +17,8 @@ import { applyChange, buildConfigOptions, thinkingFor } from "./config-options.t
 import type { Choice, ProviderChoice } from "./config-options.ts";
 import type { Logger } from "./log.ts";
 import { measureContext } from "../context-estimate.ts";
-import { mcpReport, medianReplyHitRate, statusReport } from "../reports.ts";
+import { idleCompactionReport, mcpReport, medianReplyHitRate, statusReport } from "../reports.ts";
+import { MIN_COMPACT_TOKENS } from "../idle-compaction.ts";
 import { saveImages } from "./attachments.ts";
 import type { PromptImage } from "./content.ts";
 import { readScheduleState, SCHEDULE_ENTRY, scheduleSummary } from "../schedule.ts";
@@ -26,9 +28,10 @@ import type { ScheduleSink } from "./session-schedule.ts";
 import { schedulePlugin } from "../schedule-tool.ts";
 import { snapshotPlugin } from "./snapshot-plugin.ts";
 import type { Snapshots } from "./snapshot-plugin.ts";
+import type { ToolSnapshot } from "./tool-mapping.ts";
 import { safeErrorText } from "./stop-reasons.ts";
 export type { ScheduleSink } from "./session-schedule.ts";
-import { AcpError, ErrorCode } from "./types.ts";
+import { AcpError, ErrorCode, RETRY_NOTICE } from "./types.ts";
 import type { ConfigOption, ModeState } from "./types.ts";
 
 export interface SessionsDeps {
@@ -43,6 +46,8 @@ export interface SessionsDeps {
   /** Ready-made model clients instead of a provider (tests, and the faux model hooks). */
   clients?: { agent: LlmClient; reviewer?: LlmClient } | undefined;
   requestApproval?: ClientChannel["requestApproval"];
+  /** Publish a committed configuration before the operation that changed it finishes. */
+  changed?: (sessionId: string, options: ConfigOption[], previousMode: PermissionName) => Promise<void>;
   /** Without it scheduled jobs cannot run. */
   scheduled?: ScheduleSink | undefined;
   clock?: Clock | undefined;
@@ -80,17 +85,20 @@ export interface Sessions {
   configOptions(sessionId: string): ConfigOption[];
   /**
    * Sets one selector. When no turn is running the framework agent is rebuilt on the same session file at once (the history
-   * stays); during a turn the change waits and is applied by `applyPending` when the turn ends.
+   * stays); during a turn the change waits and is applied before that turn releases the session.
    */
   setConfig(sessionId: string, configId: string, value: unknown): Promise<ConfigChange>;
-  /** Applies a change that waited for a turn. Returns the new options when something changed, else undefined. Never throws: a failed switch keeps the old choice. */
-  applyPending(sessionId: string): Promise<ConfigOption[] | undefined>;
   /** Runs one turn. `onEvent` is awaited for every event, so the client sees updates in order and a slow client slows the run down. Without input and with `compact`, the conversation is summarised. */
-  run(sessionId: string, input: UserInput | undefined, onEvent: (event: Event) => Promise<void>, options?: { compact?: boolean; scheduled?: boolean }): Promise<TurnResult>;
-  /** What a file held before the `write` with this call id ran (see `Snapshots`). */
-  previous(callId: string): string | null | undefined;
+  run(
+    sessionId: string,
+    input: UserInput | undefined,
+    onEvent: (event: Event) => Promise<void>,
+    options?: { compact?: boolean; scheduled?: boolean; signal?: AbortSignal | undefined },
+  ): Promise<TurnResult>;
+  /** Complete file versions for a finished write or edit. */
+  snapshot(sessionId: string, callId: string): ToolSnapshot | undefined;
   /** Drops the note about a finished call. */
-  forget(callId: string): void;
+  forget(sessionId: string, callId: string): void;
   /** Goes back to before the last user message (the model forgets it); returns that message's text, or undefined when there is none. Busy while a turn runs. */
   undo(sessionId: string): Promise<string | undefined>;
   /** Copies the conversation into a new session (not opened here) and returns its id; undefined when there is nothing to copy yet. Busy while a turn runs. */
@@ -123,13 +131,14 @@ export interface Sessions {
 
 interface Entry {
   session: AgentSession;
+  snapshots: Snapshots;
   cwd: string;
   /** MCP servers of the client, kept so a rebuilt agent has them too. */
   mcp: Record<string, McpServerDefinition>;
   titled: boolean;
   running: { cancelled: boolean; cancel(): void } | undefined;
   /** The agent is being rebuilt; no turn may start. */
-  switching: boolean;
+  switching: Promise<void> | undefined;
   /** A turn nobody asked for is running (an idle compaction, a scheduled job); a prompt that arrives waits for it. */
   background: Promise<unknown> | undefined;
   /** What the agent was built with. */
@@ -141,16 +150,15 @@ interface Entry {
   persister: Persister;
 }
 
-/** Below this a context is never compacted on its own, whatever the setting says (the terminal's rule). */
-const MIN_COMPACT_TOKENS = 1000;
-
 export function createSessions(deps: SessionsDeps): Sessions {
+  let closed = false;
   const entries = new Map<string, Entry>();
   const restoring = new Map<string, Promise<void>>();
-  const snapshots: Snapshots = new Map();
+  /** The session's image folder: prompt pictures and tool previews (see attachments.ts). */
+  const imageDirectory = (sessionId: string) => join(deps.store.root, `${sessionId}.images`);
   const find = (sessionId: string): Entry => {
     const entry = entries.get(sessionId);
-    if (!entry) throw new AcpError(ErrorCode.sessionNotFound, `Unknown session ${sessionId}`, { sessionId });
+    if (closed || !entry) throw new AcpError(ErrorCode.sessionNotFound, `Unknown session ${sessionId}`, { sessionId });
     return entry;
   };
 
@@ -206,7 +214,21 @@ export function createSessions(deps: SessionsDeps): Sessions {
     return buildConfigOptions(choices, viewOf(entry, choices), modes());
   };
 
-  async function openFor(sessionId: string, cwd: string, choice: Choice & { model: string | undefined }, mcp: Record<string, McpServerDefinition>, schedule: Scheduler): Promise<AgentSession> {
+  async function openFor(
+    sessionId: string,
+    cwd: string,
+    choice: Choice & { model: string | undefined },
+    mcp: Record<string, McpServerDefinition>,
+    schedule: Scheduler,
+    snapshots: Snapshots,
+  ): Promise<AgentSession> {
+    let notifyRetry: ((message: string) => void) | undefined;
+    const retryNotices: Plugin = {
+      name: RETRY_NOTICE,
+      setup(api) {
+        notifyRetry = (message) => api.emit({ message });
+      },
+    };
     return deps.open({
       settings: Object.keys(mcp).length === 0 ? deps.settings : { ...deps.settings, mcpServers: { ...deps.settings.mcpServers, ...mcp } },
       provider: choice.provider,
@@ -219,25 +241,30 @@ export function createSessions(deps: SessionsDeps): Sessions {
       redaction: deps.settings.redaction,
       thinking: choice.thinking,
       maxTokens: deps.settings.maxTokens,
+      timeLimitSeconds: deps.settings.timeLimitSeconds,
       env: deps.env,
-      extraPlugins: [snapshotPlugin(snapshots), schedulePlugin(schedule)],
-      onRetry: (message) => deps.log.warn(`provider retry: ${safeErrorText(message)}`, { session: sessionId }),
+      extraPlugins: [snapshotPlugin(snapshots, imageDirectory(sessionId)), schedulePlugin(schedule), retryNotices],
+      onRetry: (message) => {
+        const text = safeErrorText(message);
+        deps.log.warn(`provider retry: ${text}`, { session: sessionId });
+        notifyRetry?.(text);
+      },
       ...(deps.clients ? { clients: deps.clients } : {}),
     });
   }
 
   /** Closes the agent and opens another on the same session file; if that fails the old setup is restored. */
   async function rebuild(sessionId: string, entry: Entry, next: Choice): Promise<void> {
+    const previousMode = entry.choice.permissions;
     const model = next.provider === entry.choice.provider ? entry.choice.model : undefined;
     const wanted = { ...next, model };
-    entry.switching = true;
-    try {
+    const switchAgent = async () => {
       await entry.session.close();
       try {
-        entry.session = await openFor(sessionId, entry.cwd, wanted, entry.mcp, entry.schedule);
+        entry.session = await openFor(sessionId, entry.cwd, wanted, entry.mcp, entry.schedule, entry.snapshots);
       } catch (error) {
         deps.log.warn(`could not switch: ${safeErrorText(error instanceof Error ? error.message : String(error))}`, { session: sessionId });
-        entry.session = await openFor(sessionId, entry.cwd, entry.choice, entry.mcp, entry.schedule);
+        if (!closed) entry.session = await openFor(sessionId, entry.cwd, entry.choice, entry.mcp, entry.schedule, entry.snapshots);
         throw new AcpError(ErrorCode.internalError, `Could not switch: ${safeErrorText(error instanceof Error ? error.message : String(error))}`);
       }
       entry.choice = wanted;
@@ -248,8 +275,25 @@ export function createSessions(deps: SessionsDeps): Sessions {
         ...(next.thinking !== undefined ? { thinking: next.thinking } : {}),
       });
       deps.log.info("session reconfigured", { session: sessionId, provider: next.provider, thinking: next.thinking ?? "none", permissions: next.permissions });
+      if (!closed) await deps.changed?.(sessionId, optionsOf(entry), previousMode);
+    };
+    entry.switching = switchAgent();
+    try {
+      await entry.switching;
     } finally {
-      entry.switching = false;
+      entry.switching = undefined;
+    }
+  }
+
+  async function applyPending(sessionId: string, entry: Entry): Promise<void> {
+    const next = entry.pending;
+    if (closed || !next) return;
+    entry.pending = undefined;
+    try {
+      if (!same(next, viewOf(entry))) await rebuild(sessionId, entry, next);
+    } catch (error) {
+      deps.log.warn(`pending change not applied: ${safeErrorText(error instanceof Error ? error.message : String(error))}`, { session: sessionId });
+      if (!closed) await deps.changed?.(sessionId, optionsOf(entry), entry.choice.permissions).catch(() => undefined);
     }
   }
 
@@ -265,10 +309,12 @@ export function createSessions(deps: SessionsDeps): Sessions {
     restore = false,
     permissions = deps.permissions,
   ): Promise<void> {
-    // the level the person chose in this conversation wins over the configured default
-    const requested = isThinkingLevel(saved) ? saved : deps.settings.thinking;
+    if (closed) throw new AcpError(ErrorCode.internalError, "The ACP connection is closing.");
+    // Explicit startup settings win; only saved values need adaptation to the current provider.
+    const requested = isThinkingLevel(saved) ? saved : undefined;
     const definition = allProviders(deps.settings)[provider];
-    const wanted = requested !== undefined && definition ? thinkingFor({ thinkingLevels: providerThinkingLevels(definition) }, requested) : requested;
+    const restored = requested !== undefined && definition ? thinkingFor({ thinkingLevels: providerThinkingLevels(definition) }, requested) : requested;
+    const wanted = deps.settings.thinking ?? restored;
     const { schedule, persister } = createSessionSchedule({
       sessionId,
       settings: deps.settings.schedule,
@@ -277,23 +323,32 @@ export function createSessions(deps: SessionsDeps): Sessions {
       busy: () => api.busy(sessionId),
       append: async (state) => void (await entries.get(sessionId)?.session.agent.log.append({ type: "custom", customType: SCHEDULE_ENTRY, data: state })),
     });
-    const session = await openFor(sessionId, cwd, { provider, model, thinking: wanted, permissions }, mcp, schedule);
-    // the jobs belong to the conversation
-    if (restore) schedule.load(readScheduleState(await session.agent.log.branch()));
-    await deps.store.update(sessionId, { provider, model: session.model, manualApproval: permissions === "manual", ...(session.thinking !== undefined ? { thinking: session.thinking } : {}) });
-    entries.set(sessionId, {
-      session,
-      cwd,
-      mcp,
-      titled,
-      running: undefined,
-      switching: false,
-      background: undefined,
-      choice: { provider, model, thinking: session.thinking, permissions },
-      pending: undefined,
-      schedule,
-      persister,
-    });
+    const snapshots: Snapshots = new Map();
+    const session = await openFor(sessionId, cwd, { provider, model, thinking: wanted, permissions }, mcp, schedule, snapshots);
+    try {
+      // the jobs belong to the conversation
+      if (restore) schedule.load(readScheduleState(await session.agent.log.branch()));
+      await deps.store.update(sessionId, { provider, model: session.model, manualApproval: permissions === "manual", ...(session.thinking !== undefined ? { thinking: session.thinking } : {}) });
+      if (closed) throw new AcpError(ErrorCode.internalError, "The ACP connection closed while the session was opening.");
+      entries.set(sessionId, {
+        session,
+        snapshots,
+        cwd,
+        mcp,
+        titled,
+        running: undefined,
+        switching: undefined,
+        background: undefined,
+        choice: { provider, model, thinking: session.thinking, permissions },
+        pending: undefined,
+        schedule,
+        persister,
+      });
+    } catch (error) {
+      schedule.close();
+      await session.close();
+      throw error;
+    }
   }
 
   const same = (a: Choice, b: Choice) => a.provider === b.provider && a.thinking === b.thinking && a.permissions === b.permissions;
@@ -326,6 +381,7 @@ export function createSessions(deps: SessionsDeps): Sessions {
       throw error;
     } finally {
       entry.running = undefined;
+      await applyPending(sessionId, entry);
       // jobs changed during the turn are written now; one that came due meanwhile may fire shortly after
       entry.persister.flush();
       entry.schedule.poke();
@@ -382,17 +438,19 @@ export function createSessions(deps: SessionsDeps): Sessions {
     },
     async saveImages(sessionId, images) {
       find(sessionId);
-      return saveImages(join(deps.store.root, `${sessionId}.images`), images);
+      return saveImages(imageDirectory(sessionId), images);
     },
     has: (sessionId) => entries.has(sessionId),
     busy: (sessionId) => {
       const entry = entries.get(sessionId);
-      return entry === undefined || entry.running !== undefined || entry.switching;
+      return entry === undefined || entry.running !== undefined || entry.switching !== undefined;
     },
     async compactIdle(sessionId, minTokens) {
       const entry = entries.get(sessionId);
       if (!entry || entry.running || entry.switching) return undefined;
-      const before = (await measureContext(entry.session.agent)).tokens;
+      const active = entry.session;
+      const before = (await measureContext(active.agent)).tokens;
+      if (closed || entry.session !== active || entry.running || entry.switching) return undefined;
       if (before < Math.max(MIN_COMPACT_TOKENS, minTokens)) return undefined;
       let compacted = false;
       const turn = runTurn(
@@ -417,39 +475,26 @@ export function createSessions(deps: SessionsDeps): Sessions {
     mode: (sessionId) => find(sessionId).choice.permissions,
     async setConfig(sessionId, configId, value) {
       const entry = find(sessionId);
+      if (entry.switching) {
+        await entry.switching.catch(() => undefined);
+        return api.setConfig(sessionId, configId, value);
+      }
       const choices = providerChoices(entry);
       const view = viewOf(entry, choices);
       const next = applyChange(choices, view, configId, value, modes());
       if (same(next, view)) return { configOptions: optionsOf(entry), applied: false };
-      if (entry.running || entry.switching) {
+      if (entry.running) {
         entry.pending = same(next, viewOf({ ...entry, pending: undefined }, choices)) ? undefined : next;
         return { configOptions: optionsOf(entry), applied: false };
       }
       await rebuild(sessionId, entry, next);
       return { configOptions: optionsOf(entry), applied: true };
     },
-    async applyPending(sessionId) {
-      const entry = entries.get(sessionId);
-      const next = entry?.pending;
-      if (!entry || !next) return undefined;
-      entry.pending = undefined;
-      try {
-        if (!same(next, viewOf(entry))) await rebuild(sessionId, entry, next);
-      } catch (error) {
-        deps.log.warn(`pending change not applied: ${error instanceof Error ? error.message : String(error)}`, { session: sessionId });
-      }
-      return optionsOf(entry);
-    },
-    previous: (callId) => snapshots.get(callId),
-    forget: (callId) => void snapshots.delete(callId),
+    snapshot: (sessionId, callId) => find(sessionId).snapshots.get(callId),
+    forget: (sessionId, callId) => void find(sessionId).snapshots.delete(callId),
     async undo(sessionId) {
       const { agent } = idle(sessionId).session;
-      const entries = await agent.log.branch();
-      const index = entries.findLastIndex((entry) => entry.type === "message" && entry.message.role === "user");
-      const entry = entries[index];
-      if (entry?.type !== "message") return undefined;
-      agent.rewindTo(entry.parentId);
-      return entry.message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
+      return undoLastUserMessage(agent);
     },
     async fork(sessionId) {
       const entry = idle(sessionId);
@@ -507,13 +552,26 @@ export function createSessions(deps: SessionsDeps): Sessions {
         goal: await agent.goal(),
         working: entry.running !== undefined,
         scheduled: scheduleSummary(entry.schedule),
-        idleCompaction: "off",
+        idleCompaction: idleCompactionReport(deps.settings),
+        timeLimitSeconds: deps.settings.timeLimitSeconds,
+        maxTokens: deps.settings.maxTokens,
       });
     },
     run: async (sessionId, input, onEvent, options) => {
       // a turn nobody asked for (idle compaction, a scheduled job) finishes first, then the prompt runs; cancelling still works on the running turn
       const entry = find(sessionId);
-      if (entry.background) await entry.background.catch(() => undefined);
+      const signal = options?.signal;
+      if (entry.background && !signal?.aborted) {
+        let cancelWait!: () => void;
+        const cancelled = new Promise<void>((resolve) => (cancelWait = resolve));
+        signal?.addEventListener("abort", cancelWait, { once: true });
+        try {
+          await Promise.race([entry.background.catch(() => undefined), cancelled]);
+        } finally {
+          signal?.removeEventListener("abort", cancelWait);
+        }
+      }
+      if (signal?.aborted) return { result: { reason: "cancelled" }, cancelled: true };
       const turn = runTurn(sessionId, input, onEvent, options);
       if (!options?.scheduled) return turn;
       entry.background = turn;
@@ -527,13 +585,20 @@ export function createSessions(deps: SessionsDeps): Sessions {
       entries.get(sessionId)?.running?.cancel();
     },
     async closeAll() {
+      closed = true;
       for (const entry of entries.values()) {
         entry.schedule.close();
         entry.running?.cancel();
       }
       const all = [...entries.values()];
       entries.clear();
-      await Promise.allSettled(all.map((entry) => entry.session.close()));
+      await Promise.allSettled(
+        all.map(async (entry) => {
+          await entry.switching?.catch(() => undefined);
+          await entry.session.close();
+        }),
+      );
+      for (const entry of all) entry.snapshots.clear();
     },
   };
   return api;

@@ -1,6 +1,6 @@
 {
   "name": "sakura-agent",
-  "version": "0.2.4",
+  "version": "0.2.6",
   "license": "MIT",
   "type": "module",
   "workspaces": [

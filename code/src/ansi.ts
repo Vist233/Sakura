@@ -21,6 +21,7 @@ export interface Palette {
   yellow: Styler;
   blue: Styler;
   magenta: Styler;
+  rose: Styler;
   cyan: Styler;
   gray: Styler;
   inverse: Styler;
@@ -38,6 +39,7 @@ export function createPalette(enabled: boolean): Palette {
     yellow: makeStyler("33", "39", enabled),
     blue: makeStyler("34", "39", enabled),
     magenta: makeStyler("35", "39", enabled),
+    rose: makeStyler("38;2;233;163;178", "39", enabled),
     cyan: makeStyler("36", "39", enabled),
     gray: makeStyler("90", "39", enabled),
     inverse: makeStyler("7", "27", enabled),
@@ -50,7 +52,11 @@ export function hyperlink(text: string, url: string, enabled: boolean): string {
 }
 
 export function stripAnsi(text: string): string {
-  return text.replace(/\u001b\[[0-9;?]*[A-Za-z]|\u001b\]8;[^\u0007\u001b]*(?:\u0007|\u001b\\)/g, "");
+  return text.replace(/\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, "");
+}
+
+export function plainTerminalLine(text: string): string {
+  return stripAnsi(text).replace(/[\u0000-\u001f\u007f-\u009f]/g, "");
 }
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });

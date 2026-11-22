@@ -27,6 +27,9 @@ sakuracode "解释一下这个仓库"
 | 审核 | **开启。** 默认使用硬规则和审核模型。选择 `manual` 后，每次工具调用由你允许或拒绝。 |
 | 脱敏 | **关闭。** 用 `--redact`、配置里的 `redaction = true` 或 `/redaction on` 开启。它向模型服务商隐藏密钥；磁盘上的会话文件保留真实内容。 |
 | 输出 | Markdown。 |
+| 思考 | 所选兼容预设支持推理时，默认 **medium**；否则不发送思考档位。在支持的模型上用 `--thinking off` 请求关闭推理。 |
+| 空闲压缩 | **开启。** 连续空闲 5 分钟且上下文至少有 20,000 tokens 时压缩。活动会重置计时；正在运行或输入框有文字时延后。 |
+| 运行时限 | 默认不限；用 `--time-limit` 或 `time_limit_seconds` 设置。 |
 
 ### 让它运行命令安全吗？
 
@@ -35,6 +38,16 @@ sakuracode "解释一下这个仓库"
 ## 安装和运行
 
 需要 Node 22.18 或更新版本（版本更低时 npm 会给出警告）。
+
+本地源码从仓库根目录启动。这组命令构建并运行当前源码，不替换全局安装：
+
+```bash
+npm --prefix code run build
+node code/dist/code/bin/sakuracode.mjs --version
+node code/dist/code/bin/sakuracode.mjs --permissions manual
+```
+
+开屏第一行使用原版的 `✿ sakuracode` 字符标记。
 
 ```bash
 npm install -g sakuracode
@@ -54,7 +67,7 @@ base_url = "https://api.example.com/v1"   # 你的接口地址
 model = "your-model-name"
 key_env = "MY_API_KEY"                    # 存放密钥的环境变量名
 context_window = 128000                   # 模型的上下文窗口，单位 token
-compat = "deepseek"                       # 兼容预设：deepseek、moonshot、openai
+compat = "deepseek"                       # 兼容预设：deepseek、deepseek-flash、commandcode-deepseek、moonshot、openai、qwen
 # headers = { "x-team" = "a" }            # 额外的请求头（如果接口需要）
 # session_header = "x-session-id"         # 接收会话 id 的请求头（如果接口需要）
 EOF
@@ -103,7 +116,7 @@ sakuracode acp                      # 在标准输入输出上提供 Agent Clien
 | `--permissions NAME` | `auto`（默认）、`read-only`、`strict`、`manual`、`full-access` |
 | `-i, --image FILE[,FILE]` | 给第一条提示附上图片（png、jpg、gif、webp、bmp）；提示里的 `@pic.png` 或拖入的文件路径效果相同 |
 | `--redact` / `--no-redact` | 开启 / 关闭脱敏（默认关闭） |
-| `--thinking LEVEL` | `off`、`low`、`medium`、`high`。DeepSeek 还支持请求 `xhigh` 和 `max`。 |
+| `--thinking LEVEL` | `off`、`low`、`medium`、`high`。DeepSeek 还支持请求 `xhigh` 和 `max`。模型没有的档位改用比它高的最近一档，没有更高的就用最高档。 |
 | `--max-tokens N` | 每个模型请求的输出上限 |
 | `-C, --cwd DIR` | 起始目录（配合 `--ssh`/`--docker` 时是对方机器上的绝对路径） |
 | `--ssh HOST` | 工具在另一台机器上通过 ssh 运行（`~/.ssh/config` 里的名字或 `user@host`）；Agent 和会话留在本机 |
@@ -134,6 +147,10 @@ sakuracode acp                      # 在标准输入输出上提供 Agent Clien
 
 运行中输入的消息显示在提示上方，标为"引导"或"排队"，直到 Agent 接收。
 
+前台 Shell 命令运行时会显示有上限的输出预览；最终工具结果提供退出状态和最终输出。ACP 也支持同样的预览。自定义执行环境仍可能只提供最终输出。
+
+模型 ID 可以包含斜杠。配置好 `commandcode` 后，`/model commandcode deepseek/deepseek-v4.1-flash` 和 `/model commandcode/deepseek/deepseek-v4.1-flash` 都会保留完整 ID。
+
 ### 斜杠命令
 
 | 命令 | |
@@ -141,6 +158,7 @@ sakuracode acp                      # 在标准输入输出上提供 Agent Clien
 | `/help` | 列出命令 |
 | `/status` | 会话、目录、模型、权限、剩余上下文、输入（缓存的和新的）、缓存命中率、输出 |
 | `/model [provider[/model]]` | 显示或切换服务商和模型（Agent 会关闭并在同一个会话文件上重新创建） |
+| `/thinking [level]` | 显示当前档位并打开方向键选择列表；指定档位时，在同一对话中切换 |
 | `/permissions [auto\|read-only\|strict\|manual\|full-access]` | 显示或修改被审核的范围 |
 | `/redaction [on\|off]` | 向模型隐藏密钥 |
 | `/rename <name>` | 给会话起名 |
@@ -203,7 +221,7 @@ sakuracode acp                      # 在标准输入输出上提供 Agent Clien
 
 模型选择器列出配置和内置的服务商，允许在同一段对话中切换。有推理强度的模型提供思考等级选择器。审核模式可选 `auto`、`read-only`、`strict` 和 `manual`。要显示 `full-access`，用 `--permissions full-access` 启动 ACP。
 
-Sakura Code 0.5.0 新增人工审核和 ACP 原生会话列表、续接。终端启动时加 `--permissions manual`，也可以在会话中输入 `/permissions manual`。终端会显示工具参数。按 `y` 允许一次，按 `n` 拒绝，按 Esc 取消本轮。
+终端启动时加 `--permissions manual`，也可以在会话中输入 `/permissions manual`。终端会显示工具参数。用上/下方向键或 Tab 选择允许一次或拒绝，再按 Enter 确认。Esc 或 Ctrl-C 取消本轮。输入字母和粘贴文字不能批准调用。ACP 还支持原生会话列表和续接。
 
 在 T3 模型菜单中将 **Review mode** 设为 **Manual**，Sakura 就会发送审批请求。将输入框下方的 **Permissions** 设为 **Supervised**，T3 就会显示请求。
 
@@ -211,9 +229,15 @@ ACP 客户端可以用 `session/list` 查找已保存的会话，用 `session/lo
 
 现在可用：对话（回复和推理流式显示）、取消正在运行的一轮、同时开多个对话（每个对话一次只处理一条消息）。新对话使用审核模式 `auto`（每次调用都审核）；在 `acp` 后加 `--permissions strict` 或 `read-only` 可以更改，`full-access` 只有在这条命令行上明确要求时才会生效。工具调用显示为卡片（读文件、带 diff 的修改、带输出的命令），上下文计量会随每次回复更新，空闲的对话会在缓存失效后自动在后台压缩（和终端用同一组 `auto_compact_*`、`cache_ttl_minutes` 设置），对话里可以用 `/compact`、`/status` 和 `/goal`（`/goal <目标>` 设定目标并持续工作，直到检查认为已达成；`/goal` 显示目标，`/goal clear` 结束目标）。还可以附加图片和文件、重新打开以前的对话（会回放内容），客户端列出的 MCP 服务器（stdio）会随对话一起启动。详见 `docs/acp-design.md`。
 
+已发布的 0.5.5 有三项已确认的 ACP 问题：运行时限未应用、续接保存档位覆盖明确的启动档位，以及重建后空闲压缩使用旧测量结果。0.5.6 修复上述问题和包装工具标题。T3 的图标和时间线折叠由 T3 决定，安装 Sakura 不会修改它们。
+
 ## 配置
 
+ACP 会发送服务商重试提示和工具图片预览。重新打开会话时使用保存的图片。一份结果最多 4 张预览，每张不超过 2 MB、合计不超过 3 MB；无法读取或超限时明确提示省略。客户端决定如何展示这些协议内容。
+
 `~/.sakura/config.toml`（设置 `SAKURA_HOME` 可以改用别的目录；会话保存在它旁边的 `sessions/` 里）。优先级：默认值 < 文件 < 方案 < 环境变量（`SAKURA_PROVIDER`、`SAKURA_MODEL`）< 命令行选项。
+
+配置在启动时读取；改文件后需重启。`/status` 显示实际模型、思考、审核、脱敏、压缩、运行时限和输出上限。`/thinking`、`/model`、`/permissions`、`/redaction` 在当前对话中生效，不修改配置文件。支持思考的预设默认 medium。续接时，启动配置中明确指定的档位（文件、方案或选项）覆盖会话保存值；未指定时，同一服务商和模型恢复保存值。切换模型后，如果原档位不受支持，则使用新模型支持的默认档位。模型没有的档位改用比它高的最近一档，没有更高的就用模型的最高档（只到 High 的模型上，Max 即 High）；状态栏显示实际使用的档位。`compat = "qwen"`（通过百炼 OpenAI 兼容模式使用 Qwen）时，Off 发送 `enable_thinking: false`，Low 和 Medium 分别发送 4,096 和 16,384 token 的思考预算，High 不限预算。
 
 ```toml
 provider = "deepseek"
@@ -246,7 +270,7 @@ base_url = "https://example.com/v1"
 model = "some-model"
 key_env = "LAB_API_KEY"
 context_window = 128000
-compat = "deepseek"                # 框架的兼容预设：deepseek、moonshot、openai
+compat = "deepseek"                # 框架的兼容预设：deepseek、deepseek-flash、commandcode-deepseek、moonshot、openai、qwen
 headers = { "x-team" = "a" }
 session_header = "x-session-id"    # 如果接口需要，把会话 id 放进这个请求头
 

@@ -17,6 +17,7 @@ function recordingHost(): { host: CommandHost; calls: string[] } {
     status: async () => "STATUS",
     models: () => "MODELS",
     switchModel: async (...args: unknown[]) => record("switchModel")(...args),
+    thinking: async (...args: unknown[]) => record("thinking")(...args),
     permissions: record("permissions"),
     redaction: async (...args: unknown[]) => record("redaction")(...args),
     compact: async () => record("compact")(),
@@ -89,7 +90,11 @@ describe("slash commands", () => {
     assert.deepEqual(await run("/model deepseek"), ["switchModel deepseek undefined"]);
     assert.deepEqual(await run("/model opencode/deepseek-v4.1-flash"), ["switchModel opencode deepseek-v4.1-flash"]);
     assert.deepEqual(await run("/model opencode deepseek-v4.1-flash"), ["switchModel opencode deepseek-v4.1-flash"]);
+    assert.deepEqual(await run("/model commandcode deepseek/deepseek-v4.1-flash"), ["switchModel commandcode deepseek/deepseek-v4.1-flash"]);
+    assert.deepEqual(await run("/model commandcode/deepseek/deepseek-v4.1-flash"), ["switchModel commandcode deepseek/deepseek-v4.1-flash"]);
     assert.deepEqual(await run("/permissions strict"), ["permissions strict"]);
+    assert.deepEqual(await run("/thinking"), ["thinking undefined"]);
+    assert.deepEqual(await run("/thinking off"), ["thinking off"]);
     assert.deepEqual(await run("/permissions"), ["permissions undefined"]);
     assert.deepEqual(await run("/redaction on"), ["redaction on"]);
     assert.deepEqual(await run("/redaction maybe"), ["fail Usage: /redaction [on|off]"]);

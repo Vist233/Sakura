@@ -1,11 +1,13 @@
 // What the slash commands do, for the controller: reports, switching the model or the permissions, new, resumed and forked sessions, undo, diff, goals and
 // the schedule. It owns no state of its own; the controller gives it what it needs through `HostContext`.
 import type { AgentSession } from "./agent-session.ts";
+import { undoLastUserMessage } from "./session-history.ts";
 import type { ControllerDeps } from "./session-controller.ts";
 import { isPermissionName } from "./permissions.ts";
 import type { PermissionName } from "./permissions.ts";
-import { allProviders, listProviders } from "./providers.ts";
-import { mcpReport, medianReplyHitRate, modelsReport, permissionsReport, statusReport } from "./reports.ts";
+import { allProviders, listProviders, providerThinkingLevels } from "./providers.ts";
+import { resolveThinkingLevel } from "./thinking.ts";
+import { idleCompactionReport, mcpReport, medianReplyHitRate, modelsReport, permissionsReport, statusReport } from "./reports.ts";
 import type { RunDriver } from "./run-driver.ts";
 import type { SessionMeta } from "./session-store.ts";
 import type { ShellRunner } from "./shell.ts";
@@ -14,6 +16,7 @@ import type { CommandHost } from "./slash-commands.ts";
 import { scheduleCommand, scheduleSummary } from "./schedule.ts";
 import type { createScheduler } from "./schedule.ts";
 import type { ContextStatus, RunResult, ThinkingLevel, UserInput } from "./framework.ts";
+import { isThinkingLevel } from "./framework.ts";
 
 /** The provider, model, permissions, redaction and thinking level the current session was opened with. */
 export interface Choice {
@@ -76,18 +79,35 @@ export function createCommandHost(ctx: HostContext): CommandHost {
         goal: await active.agent.goal(),
         working: driver.working,
         scheduled: scheduleSummary(scheduler),
-        idleCompaction: deps.settings.autoCompactIdle ? `after ${deps.settings.cacheTtlMinutes} min idle, from ${deps.settings.autoCompactMinTokens.toLocaleString("en-US")} tokens` : "off",
+        idleCompaction: idleCompactionReport(deps.settings),
+        timeLimitSeconds: deps.settings.timeLimitSeconds,
+        maxTokens: deps.settings.maxTokens,
       });
     },
     models: () => modelsReport(listProviders(deps.settings, deps.env), { provider: ctx.choice().provider, model: ctx.choice().model ?? "" }),
     async switchModel(provider, model) {
       if (provider === undefined) return;
       if (!(provider in allProviders(deps.settings))) return notice("error", `Unknown provider "${provider}". Known: ${Object.keys(allProviders(deps.settings)).join(", ")}.`);
-      if (await reopen({ provider, model })) notice("info", `Now using ${ctx.choice().model} via ${ctx.choice().provider}. The conversation continues.`);
+      const thinking = resolveThinkingLevel(providerThinkingLevels(allProviders(deps.settings)[provider]), ctx.choice().thinking);
+      if (await reopen({ provider, model, thinking }))
+        notice("info", `Now using ${ctx.choice().model} via ${ctx.choice().provider}. Thinking: ${requireSession().thinking ?? "not supported"}. The conversation continues.`);
+    },
+    async thinking(level) {
+      const active = requireSession();
+      const levels = providerThinkingLevels(allProviders(deps.settings)[active.provider]);
+      if (levels.length === 0) return notice("error", "This provider's preset has no configurable thinking level.");
+      if (level === undefined) {
+        host.print(`Thinking: **${active.thinking ?? "default"}**. Supported: ${levels.join(", ")}.`);
+        level = await surface.pickThinking?.(levels, active.thinking);
+        if (level === undefined) return;
+      }
+      if (!isThinkingLevel(level) || !levels.includes(level)) return notice("error", `Unsupported thinking level "${level}". Supported: ${levels.join(", ")}.`);
+      if (level === active.thinking) return;
+      if (await reopen({ thinking: level })) notice("info", `Thinking: ${level}. The conversation continues.`);
     },
     async permissions(name) {
       if (name === undefined) return host.print(permissionsReport(ctx.choice().permissions, ctx.choice().redaction));
-      if (!isPermissionName(name)) return notice("error", `Unknown preset "${name}". Use auto, read-only, strict or full-access.`);
+      if (!isPermissionName(name)) return notice("error", `Unknown preset "${name}". Use auto, read-only, strict, manual or full-access.`);
       ctx.clearPendingPermissions();
       if (await reopen({ permissions: name })) notice("info", `Permissions: ${name}.`);
     },
@@ -142,12 +162,8 @@ export function createCommandHost(ctx: HostContext): CommandHost {
     },
     async undo() {
       const active = requireSession();
-      const entries = await active.agent.log.branch();
-      const index = entries.findLastIndex((entry) => entry.type === "message" && entry.message.role === "user");
-      const entry = entries[index];
-      if (entry?.type !== "message") return notice("info", "There is no message to undo.");
-      active.agent.rewindTo(entry.parentId);
-      const text = entry.message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
+      const text = await undoLastUserMessage(active.agent);
+      if (text === undefined) return notice("info", "There is no message to undo.");
       notice("info", "Went back to before your last message. It is in the prompt; edit it and send it again.");
       surface.prefill(text);
       await refreshContext();

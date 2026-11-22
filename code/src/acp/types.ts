@@ -4,9 +4,17 @@
 import type { ApprovalDecision } from "../manual-approval.ts";
 import type { ToolCall } from "../framework.ts";
 
+export const RETRY_NOTICE = "acp-retry-notice";
+
 export interface TextBlock {
   type: "text";
   text: string;
+}
+
+export interface ImageBlock {
+  type: "image";
+  mimeType: string;
+  data: string;
 }
 
 export interface ResourceLinkBlock {
@@ -43,7 +51,7 @@ export interface ConfigOption {
 export type ToolKind = "read" | "edit" | "delete" | "move" | "search" | "execute" | "think" | "fetch" | "switch_mode" | "other";
 export type ToolStatus = "pending" | "in_progress" | "completed" | "failed";
 
-export type ToolContent = { type: "content"; content: TextBlock } | { type: "diff"; path: string; oldText: string | null; newText: string };
+export type ToolContent = { type: "content"; content: TextBlock | ImageBlock } | { type: "diff"; path: string; oldText: string | null; newText: string };
 
 export interface ToolLocation {
   path: string;

@@ -33,6 +33,8 @@ export interface ModelConfig {
 }
 
 export interface AgentConfig {
+  /** Best-effort bounded command output for a host's live tool view. The final tool result remains authoritative. */
+  onToolOutput?: ((callId: string, output: string) => void) | undefined;
   /** A provider to talk to, or a ready-made client (for tests). */
   model: ModelConfig | LlmClient;
   cwd?: string;
@@ -160,6 +162,7 @@ async function assemble(config: AgentConfig, env: Environment, connection: Await
   // the time that is left for the run comes from the limits plugin, looked up when a command starts (the plugins are composed below)
   const remainingMs = (): number | undefined => (plugins.find((plugin) => plugin.name === "limits") as { remainingMs?: () => number | undefined } | undefined)?.remainingMs?.();
   const bashOptions = {
+    onOutput: config.onToolOutput,
     remainingMs,
     ...(config.bashSoftTimeoutMs !== undefined ? { softTimeoutMs: config.bashSoftTimeoutMs } : {}),
     ...(config.bashBackgroundGraceMs !== undefined ? { backgroundGraceMs: config.bashBackgroundGraceMs } : {}),

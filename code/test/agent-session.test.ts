@@ -40,6 +40,35 @@ describe("agent session", () => {
     await session.close();
   });
 
+  it("maps a level the model lacks to the nearest one above it, or its highest, without failing", async () => {
+    const cases = [
+      { provider: "anthropic", thinking: "max", expected: undefined },
+      { provider: "anthropic", thinking: "off", expected: undefined },
+      { provider: "openai", thinking: "max", expected: "high" },
+      { provider: "openai", thinking: "xhigh", expected: "high" },
+      { provider: "openai", thinking: "low", expected: "low" },
+      { provider: "deepseek", thinking: "xhigh", expected: "xhigh" },
+    ] as const;
+    for (const { provider, thinking, expected } of cases) {
+      const session = await openAgentSession({
+        settings: DEFAULT_SETTINGS,
+        provider,
+        sessionId: `${provider}-${thinking}`,
+        sessionFile: join(sandbox.directory, `${provider}-${thinking}.jsonl`),
+        cwd: sandbox.directory,
+        permissions: "full-access",
+        redaction: false,
+        thinking,
+        env: { ANTHROPIC_API_KEY: "test-only", OPENAI_API_KEY: "test-only", DEEPSEEK_API_KEY: "test-only" },
+      });
+      try {
+        assert.equal(session.thinking, expected, `${provider} ${thinking}`);
+      } finally {
+        await session.close();
+      }
+    }
+  });
+
   it("redaction can be turned on: the model sees a placeholder instead of the secret", async () => {
     const client = scriptedClient([{ text: "ok" }]);
     const session = await open(client, true, "masked");

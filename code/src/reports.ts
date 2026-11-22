@@ -3,6 +3,8 @@ import type { Agent, ContextStatus, GoalRecord, LogEntry, UsageTotals } from "./
 import { PERMISSION_NAMES, PERMISSION_PRESETS } from "./permissions.ts";
 import type { PermissionName } from "./permissions.ts";
 import type { ProviderListing } from "./providers.ts";
+import type { Settings } from "./config.ts";
+import { MIN_COMPACT_TOKENS } from "./idle-compaction.ts";
 
 const number = (value: number) => value.toLocaleString("en-US");
 
@@ -36,6 +38,8 @@ export function medianReplyHitRate(entries: readonly LogEntry[]): number | undef
 const percent = (share: number) => `${(share * 100).toFixed(1)}%`;
 
 export interface StatusReportInput {
+  timeLimitSeconds?: number | undefined;
+  maxTokens?: number | undefined;
   sessionId: string;
   sessionFile: string;
   cwd: string;
@@ -74,10 +78,16 @@ export function statusReport(input: StatusReportInput): string {
     ...usageRows(input),
     ["Goal", input.goal ? `${input.goal.status}: ${input.goal.objective}` : "none"],
     ["Idle compaction", input.idleCompaction],
+    ["Run time limit", input.timeLimitSeconds === undefined ? "none" : `${input.timeLimitSeconds} seconds`],
+    ["Output limit", input.maxTokens === undefined ? "provider default" : `${number(input.maxTokens)} tokens per request`],
     ...(input.scheduled !== undefined ? ([["Scheduled", input.scheduled]] as Array<[string, string]>) : []),
     ["State", input.working ? "working" : "idle"],
   ];
   return ["| Item | Value |", "|---|---|", ...rows.map(([key, value]) => `| **${key}** | ${value} |`)].join("\n");
+}
+
+export function idleCompactionReport(settings: Pick<Settings, "autoCompactIdle" | "cacheTtlMinutes" | "autoCompactMinTokens">): string {
+  return settings.autoCompactIdle ? `after ${settings.cacheTtlMinutes} min idle, from ${number(Math.max(MIN_COMPACT_TOKENS, settings.autoCompactMinTokens))} tokens` : "off";
 }
 
 export function modelsReport(listings: ProviderListing[], current: { provider: string; model: string }): string {

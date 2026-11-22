@@ -197,7 +197,7 @@ export interface Environment {
   stat(path: string): Promise<FileInfo | undefined>;
   list(path: string): Promise<string[]>;
   /** Runs a command to the end. */
-  exec(command: string, options: { cwd?: string; signal?: AbortSignal; timeoutMs?: number }): Promise<ExecResult>;
+  exec(command: string, options: { cwd?: string; signal?: AbortSignal; timeoutMs?: number; onOutput?: (output: string) => void }): Promise<ExecResult>;
   /** Starts a command and returns at once, so the caller can decide to wait or let it run in the background. */
   spawn(command: string, options: { cwd?: string; signal?: AbortSignal }): ProcessHandle;
   /** Stops everything that is still running. Called when the session ends. */

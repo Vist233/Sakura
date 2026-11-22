@@ -52,6 +52,13 @@ export async function runAcp(options: AcpOptions): Promise<number> {
     allowFullAccess: options.allowFullAccess ?? false,
     clients: options.clients,
     requestApproval: (sessionId, call, cwd, signal) => channel?.requestApproval?.(sessionId, call, cwd, signal) ?? Promise.resolve("cancel"),
+    changed: async (sessionId, configOptions, previousMode) => {
+      if (!channel) return;
+      await channel.update(sessionId, { sessionUpdate: "config_option_update", configOptions });
+      const mode = sessions.mode(sessionId);
+      if (mode !== previousMode) await channel.update(sessionId, { sessionUpdate: "current_mode_update", currentModeId: mode });
+      await channel.update(sessionId, { sessionUpdate: "usage_update", ...(await sessions.measure(sessionId)) });
+    },
     clock: options.clock,
     // a due job runs as a turn of the agent and streams to the client, outside any prompt (see schedule-design.md)
     scheduled: {

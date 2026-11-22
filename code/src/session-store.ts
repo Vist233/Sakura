@@ -10,7 +10,7 @@ export interface SessionMeta {
   provider: string;
   model: string;
   /** The thinking level last chosen; absent when the model has none. */
-  thinking?: string;
+  thinking?: string | undefined;
   /** Keeps a resumed session from silently falling back to automatic approval. */
   manualApproval?: boolean;
   title?: string;

@@ -62,9 +62,11 @@ describe("session/load, attachments and MCP (L2)", () => {
     assert.equal(textOf(replay, "agent_message_chunk"), textOf(live, "agent_message_chunk"));
     const cards = (list: SessionNotification[]) =>
       list
-        .filter((item) => ["tool_call", "tool_call_update"].includes(item.update.sessionUpdate))
+        .filter(({ update }) => update.sessionUpdate === "tool_call" || (update.sessionUpdate === "tool_call_update" && update.status !== "in_progress"))
         .map((item) => `${item.update.sessionUpdate}:${(item.update as Update).toolCallId}:${(item.update as Update).status}`);
     assert.deepEqual(cards(replay), cards(live));
+    const finalContent = (list: SessionNotification[]) => list.flatMap(({ update }) => (update.sessionUpdate === "tool_call_update" && update.status === "completed" ? [update.content] : []));
+    assert.deepEqual(finalContent(replay), finalContent(live));
     assert.ok(kinds(replay).includes("usage_update"));
     const before = second.updates.length;
     await prompt(second, created.sessionId, "do you remember?");

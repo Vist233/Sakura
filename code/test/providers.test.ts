@@ -65,6 +65,8 @@ describe("providers", () => {
   });
 
   it("names the missing variable but never a key", () => {
+    const disabled = { ...settings, providers: { lab: { baseUrl: "https://example.test", model: "text-only", keyEnv: "K", contextWindow: 1000, images: false } } };
+    assert.equal(buildModelConfig({ settings: disabled, provider: "lab", sessionId: "s", env: { K: "test-only" } }).compat?.images, false);
     assert.throws(
       () => buildModelConfig({ settings, provider: "openai", sessionId: "s", env: { DEEPSEEK_API_KEY: "secret-value" } }),
       (error: Error) => error instanceof ProviderSetupError && error.message.includes("OPENAI_API_KEY") && !error.message.includes("secret-value"),
