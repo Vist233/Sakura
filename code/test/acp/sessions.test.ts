@@ -71,7 +71,7 @@ describe("sessions (L1, with a scripted agent)", () => {
     assert.equal((await store.get(id))?.title, undefined);
     await sessions.run(id, "fix the build please", async () => undefined);
     assert.equal((await store.get(id))?.title, "fix the build please");
-    assert.match(await sessions.status(id), /Idle compaction\*\* \| after 5 min idle, from 20,000 tokens/);
+    assert.match(await sessions.status(id), /Idle compaction\*\* \| off/);
     await sessions.closeAll();
   });
 

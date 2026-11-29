@@ -28,8 +28,9 @@ sakuracode "explain this repository"
 | Redaction | **Off.** Turn it on with `--redact`, `redaction = true` in the config, or `/redaction on`. It hides secrets from the model provider; the session file on disk keeps the real values. |
 | Output | Markdown. |
 | Thinking | **Medium** when the selected compatibility preset supports reasoning; otherwise no effort setting is sent. Use `--thinking off` to request no reasoning on a supported model. |
-| Idle compaction | **On.** After 5 minutes without activity, compact contexts of at least 20,000 tokens. Activity resets the timer; running work and a nonempty prompt defer it. |
+| Idle compaction | **Off.** Turn it on with `auto_compact_idle = true`: after 5 minutes without activity, contexts of at least 20,000 tokens are compacted. Activity resets the timer; running work and a nonempty prompt defer it. Compaction when the context fills is always on. |
 | Run time limit | None unless `--time-limit` or `time_limit_seconds` is set. |
+| Command time | A command the agent runs in the foreground is interrupted after **15 minutes** (the agent can give a longer `timeout`, or run a long job with `background: true`). |
 
 ### Is it safe to let it run commands?
 
@@ -227,7 +228,7 @@ In T3, set **Review mode** in the model menu to **Manual** to make Sakura send a
 
 ACP clients can find saved chats with `session/list`, replay them with `session/load`, or continue them without replay with `session/resume`. The DeepSeek selector offers Off, Low, Medium, High, Extra high, and Max. The selected level is restored with the session.
 
-What works now: chat with streamed replies and reasoning, cancelling a running turn, several chats at once (one prompt at a time in each). New chats use the review mode `auto` (every call is reviewed); `--permissions strict` or `read-only` after `acp` changes it, and `full-access` only runs when you ask for it on that command line. Tool calls show as cards (reads, edits with diffs, commands with output), the context meter follows each reply, and an idle chat is compacted in the background after the cache lifetime (the same `auto_compact_*` and `cache_ttl_minutes` settings as the terminal), and `/compact`, `/status` and `/goal` work in the chat, and so do `/loop` and `/in` (scheduled prompts, experimental here: a fired job streams its turn to the client without a prompt request, and a client may not show it; it is in the conversation either way and appears when the chat is opened again) (`/goal <objective>` sets a goal and works on it until a check says it is reached; `/goal` shows it, `/goal clear` ends it). You can attach images and files, open an earlier chat again (it is replayed), and the MCP servers your client lists (stdio) are started with the chat. See `docs/acp-design.md`.
+What works now: chat with streamed replies and reasoning, cancelling a running turn, several chats at once (one prompt at a time in each). New chats use the review mode `auto` (every call is reviewed); `--permissions strict` or `read-only` after `acp` changes it, and `full-access` only runs when you ask for it on that command line. Tool calls show as cards (reads, edits with diffs, commands with output), the context meter follows each reply, and an idle chat can be compacted in the background after the cache lifetime when `auto_compact_idle` is on (the same `auto_compact_*` and `cache_ttl_minutes` settings as the terminal), and `/compact`, `/status` and `/goal` work in the chat, and so do `/loop` and `/in` (scheduled prompts, experimental here: a fired job streams its turn to the client without a prompt request, and a client may not show it; it is in the conversation either way and appears when the chat is opened again) (`/goal <objective>` sets a goal and works on it until a check says it is reached; `/goal` shows it, `/goal clear` ends it). You can attach images and files, open an earlier chat again (it is replayed), and the MCP servers your client lists (stdio) are started with the chat. See `docs/acp-design.md`.
 
 Published 0.5.5 has known ACP defects: the configured run limit is not applied, saved thinking overrides explicit startup thinking on resume, and idle compaction can use a stale measurement after a rebuild. Version 0.5.6 fixes these issues and the generic wrapped-tool title. T3 icon and timeline-fold policies belong to T3 and are not changed by installing Sakura.
 
@@ -249,7 +250,7 @@ max_tokens = 32000
 # auto_compact_min_tokens (never below 1000) is compacted; a profile may set these too
 cache_ttl_minutes = 5
 auto_compact_min_tokens = 20000
-auto_compact_idle = true
+auto_compact_idle = false    # off by default; true turns idle compaction on
 # time_limit_seconds = 1800   # how long one run may take; the agent sees the time left in every request and is asked to finish at 80%
 
 [schedule]                         # scheduled prompts (/loop, /in and the agent's schedule_wakeup tool)
@@ -295,7 +296,7 @@ DeepSeek uses the framework's `compatPresets["deepseek-flash"]` (Extra high and 
 
 **Where are my sessions stored, and how do I continue one?** In `~/.sakura/sessions/` (set `SAKURA_HOME` to use another directory), one append-only file per session. `sakuracode resume --last` continues the latest one; `sakuracode sessions` lists them; `/fork` copies one.
 
-**What happens when the conversation gets too long?** It is summarised automatically when the context fills (and after a few idle minutes), or when you type `/compact`; the recent part stays word for word. `/status` shows how full the context is and how much of the input came from the provider's cache.
+**What happens when the conversation gets too long?** It is summarised automatically when the context fills (and, if `auto_compact_idle` is on, after a few idle minutes), or when you type `/compact`; the recent part stays word for word. `/status` shows how full the context is and how much of the input came from the provider's cache.
 
 **Can I use it in scripts and CI?** Yes: `sakuracode exec "task"` runs one prompt without a screen, writes the reply to stdout and progress to stderr, and exits with 0 (done), 1 (error), 2 (usage error or paused by the review) or 130 (cancelled). `--json` gives the events as JSON lines.
 

@@ -12,7 +12,7 @@ export interface BashOptions {
   backgroundGraceMs?: number;
 }
 
-/** A command that starts with `sleep N` is waiting on purpose, so it gets N more seconds before it moves to the background. */
+/** A command that starts with `sleep N` is waiting on purpose, so it gets N more seconds before it is interrupted. */
 export function softLimitFor(command: string, base: number): number {
   const match = command.match(/^\s*sleep\s+(\d+(?:\.\d+)?)/);
   return match ? base + Number(match[1]) * 1000 : base;
@@ -32,10 +32,10 @@ export function createBashTool(options: BashOptions = {}): Tool {
       "Execute a shell command in the current working directory. Returns stdout, stderr and the exit code. " +
       "Output is truncated to the last 2000 lines or 50KB, whichever is hit first; if truncated, the full output is saved to a file and its path is shown. " +
       "Commands run without a terminal and cannot read input: always use non-interactive flags. " +
-      "Commands run in one shell that stays: cd, export, source and functions carry over to the next command. A command that is still running after 600 seconds (or when the time left for the run is used up) is interrupted and what it printed so far is returned; use `background: true` for a long job. " +
+      `Commands run in one shell that stays: cd, export, source and functions carry over to the next command. A command that is still running after ${softBase / 1000} seconds (or when the time left for the run is used up) is interrupted and what it printed so far is returned; use \`background: true\` for a long job. ` +
       "Set `background: true` to start a server or a long job and return at once; you are told when it ends. " +
       "To wait for something, run `sleep N`; a command that starts with `sleep N` gets N extra seconds. " +
-      "Optional `timeout` (seconds) replaces the 600 seconds: the command is interrupted when it is reached. " +
+      `Optional \`timeout\` (seconds) replaces the ${softBase / 1000} seconds: the command is interrupted when it is reached. ` +
       "The exit code belongs to the shell command. For a job owned by another service, record its ID and check its own exit status. " +
       "A command that runs in the background tells you when it ends, in your next turn. Set `wake: true` to be woken up for it even if you have nothing else to do by then (to act on the result when it ends), or `wake: false` if you do not need to be. If you leave it out, the application's own setting applies.",
     parameters: {

@@ -92,6 +92,16 @@ describe("agent session", () => {
     await session.close();
   });
 
+  it("a foreground command is interrupted after 15 minutes, and the bash tool tells the model so", async () => {
+    const client = scriptedClient([{ text: "ok" }]);
+    const session = await open(client, false, "bash-limit");
+    await createRunDriver(createTranscript()).run(session.agent, "hi");
+    const bash = client.requests[0]!.tools.find((tool) => tool.name === "bash")!;
+    assert.match(bash.description, /still running after 900 seconds/);
+    assert.doesNotMatch(bash.description, /600/);
+    await session.close();
+  });
+
   it("read-only exposes only the read tool", async () => {
     const client = scriptedClient([{ text: "ok" }]);
     const session = await openAgentSession({

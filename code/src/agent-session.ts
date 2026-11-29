@@ -48,6 +48,9 @@ export interface AgentSession {
   close(): Promise<void>;
 }
 
+/** A command the model runs in the foreground is interrupted after this long (the SDK default is 10 minutes). */
+const BASH_FOREGROUND_LIMIT_MS = 15 * 60_000;
+
 const MARKDOWN_RULE = "Write your replies in Markdown: short paragraphs, lists where they help, and fenced code blocks with a language tag for code and commands.";
 
 export async function openAgentSession(request: AgentSessionRequest): Promise<AgentSession> {
@@ -68,6 +71,7 @@ export async function openAgentSession(request: AgentSessionRequest): Promise<Ag
     sessionFile: request.sessionFile,
     plugins: [...withTimeLimit(corePlugins(), request.timeLimitSeconds), ...guards.plugins, output.plugin, ...(request.extraPlugins ?? [])],
     onToolOutput: output.observe,
+    bashSoftTimeoutMs: BASH_FOREGROUND_LIMIT_MS,
     rules: [MARKDOWN_RULE],
     ...(guards.tools ? { tools: guards.tools } : {}),
     ...(thinking ? { thinking } : {}),

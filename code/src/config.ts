@@ -106,7 +106,7 @@ export const DEFAULT_SETTINGS: Settings = {
   maxTokens: undefined,
   cacheTtlMinutes: 5,
   autoCompactMinTokens: 20_000,
-  autoCompactIdle: true,
+  autoCompactIdle: false,
   timeLimitSeconds: undefined,
   schedule: DEFAULT_SCHEDULE,
   providers: {},
