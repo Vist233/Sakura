@@ -1,0 +1,137 @@
+// Widening of the broken-arguments fix: whatever client the kernel is given, a call runs only with one JSON
+// object as its arguments, and every call in the log ends up with exactly one result.
+import { describe, expect, it } from "vitest";
+import type { LlmClient, LlmEvent, Message } from "../src/index.ts";
+import { createKernel } from "../src/index.ts";
+import { createMemoryLog } from "@sakura/session";
+import { env, finish, setup, text, textOf, tool } from "./helpers.ts";
+
+function counted(name = "write_file") {
+  const state = { runs: 0, args: [] as unknown[] };
+  const t = tool(
+    name,
+    (args) => {
+      state.runs++;
+      state.args.push(args);
+      return { content: text("ok") };
+    },
+    { effect: "write" },
+  );
+  return { state, t };
+}
+
+/** Every tool call on the log has exactly one result, and every result belongs to a call. */
+function pairedCalls(messages: Message[]): { calls: string[]; results: string[] } {
+  const calls = messages.flatMap((message) => message.content.flatMap((part) => (part.type === "tool_call" ? [part.id] : [])));
+  const results = messages.flatMap((message) => (message.role === "tool" && message.toolCallId ? [message.toolCallId] : []));
+  return { calls: calls.sort(), results: results.sort() };
+}
+
+/** A client that sends the given events as its first reply and plain text after that. */
+function scripted(first: LlmEvent[]): LlmClient & { requests: number } {
+  const client = {
+    model: { id: "m", contextWindow: 100_000, supportsImages: false },
+    requests: 0,
+    async *stream() {
+      client.requests++;
+      if (client.requests === 1) {
+        yield* first;
+        return;
+      }
+      yield { type: "text_delta", delta: "done" } as LlmEvent;
+      yield { type: "done", stop: "stop" } as LlmEvent;
+    },
+  };
+  return client;
+}
+
+async function runWith(client: LlmClient, tools = [counted().t]) {
+  const log = createMemoryLog({ now: () => 1 });
+  const kernel = createKernel({ llm: client, env, system: "s", tools, compaction: false, now: () => 1 });
+  const { result } = await finish(kernel.run(log, "go"));
+  return { log, result, messages: await log.project() };
+}
+
+describe("a client that sends arguments that are not an object (any client, not only ours)", () => {
+  for (const args of ['{"path":"a', "[1,2]", null, 42, [1], '"text"', true]) {
+    it(`args ${JSON.stringify(args)}: the tool does not run, the model is told why, the call is stored with empty arguments`, async () => {
+      const { state, t } = counted();
+      const { kernel, log } = setup({ script: [{ toolCalls: [{ name: "write_file", args, id: "c1" }] }, { text: "done" }], tools: [t] });
+      const { result } = await finish(kernel.run(log, "go"));
+      expect(result).toMatchObject({ reason: "done" });
+      expect(state.runs).toBe(0);
+      const messages = await log.project();
+      const call = messages.flatMap((message) => message.content).find((part) => part.type === "tool_call");
+      expect(call).toMatchObject({ id: "c1", args: {} });
+      const answer = messages.find((message) => message.role === "tool")!;
+      expect(answer.isError).toBe(true);
+      expect(textOf(answer)).toContain("not one valid JSON object");
+    });
+  }
+});
+
+describe("several invalid calls next to valid ones in one reply", () => {
+  it("valid calls run once each, invalid ones get an error each, and every call has exactly one result", async () => {
+    const { state, t } = counted();
+    const client = scripted([
+      { type: "tool_call", call: { id: "ok1", name: "write_file", args: { path: "a" } } },
+      { type: "tool_call_invalid", id: "bad1", name: "write_file", reason: "not_an_object", raw: '{"path":' },
+      { type: "tool_call", call: { id: "ok2", name: "write_file", args: { path: "b" } } },
+      { type: "tool_call_invalid", id: "cut1", name: "write_file", reason: "cut_off" },
+      { type: "tool_call_truncated", id: "cut2", name: "write_file" },
+      { type: "done", stop: "length" },
+    ]);
+    const { messages, result } = await runWith(client, [t]);
+    expect(result).toMatchObject({ reason: "done" });
+    expect(state.runs).toBe(2);
+    const { calls, results } = pairedCalls(messages);
+    expect(results).toEqual(calls);
+    expect(calls).toEqual(["bad1", "cut1", "cut2", "ok1", "ok2"]);
+  });
+
+  it("a long raw argument text is shown to the model shortened, never whole", async () => {
+    const raw = `{"content":"${"x".repeat(5000)}`;
+    const client = scripted([
+      { type: "tool_call_invalid", id: "big", name: "write_file", reason: "not_an_object", raw },
+      { type: "done", stop: "tool_use" },
+    ]);
+    const { messages } = await runWith(client);
+    const answer = textOf(messages.find((message) => message.role === "tool")!);
+    expect(answer.length).toBeLessThan(600);
+    expect(answer).toContain("…");
+  });
+
+  it("the turn count given to turn.end includes the invalid calls", async () => {
+    const counts: number[] = [];
+    const client = scripted([
+      { type: "tool_call_invalid", id: "a", name: "write_file", reason: "not_an_object", raw: "x" },
+      { type: "tool_call_invalid", id: "b", name: "write_file", reason: "cut_off" },
+      { type: "done", stop: "tool_use" },
+    ]);
+    const log = createMemoryLog({ now: () => 1 });
+    const kernel = createKernel({
+      llm: client,
+      env,
+      system: "s",
+      tools: [counted().t],
+      compaction: false,
+      now: () => 1,
+      plugins: [{ name: "count", setup: (api) => api.on("turn.end", ({ toolCallCount }) => void counts.push(toolCallCount)) }],
+    });
+    await finish(kernel.run(log, "go"));
+    expect(counts[0]).toBe(2);
+  });
+});
+
+describe("a restart in the middle of a reply forgets the invalid calls received before it", () => {
+  it("only the calls after the restart are recorded", async () => {
+    const client = scripted([
+      { type: "tool_call_invalid", id: "before", name: "write_file", reason: "not_an_object", raw: "x" },
+      { type: "restart" },
+      { type: "text_delta", delta: "fine" },
+      { type: "done", stop: "stop" },
+    ]);
+    const { messages } = await runWith(client);
+    expect(pairedCalls(messages).calls).toEqual([]);
+  });
+});

@@ -51,17 +51,72 @@ async function userParts(content: Content[], context: WireContext): Promise<stri
   return parts;
 }
 
+/**
+ * Arguments as the provider requires them: the text of one JSON object. A log written by an older version can hold other values
+ * (text that is not JSON, an array); they are sent as an empty object, because one invalid call makes some providers refuse every later request.
+ */
+export function wireArguments(args: unknown): string {
+  const isObject = (value: unknown) => typeof value === "object" && value !== null && !Array.isArray(value);
+  if (typeof args === "string") {
+    try {
+      return isObject(JSON.parse(args)) ? args : "{}";
+    } catch {
+      return "{}";
+    }
+  }
+  return isObject(args) ? JSON.stringify(args) : "{}";
+}
+
 function assistantMessage(message: Message, compat: ChatCompat): Wire {
   const wire: Wire = { role: "assistant", content: textOf(message.content) };
-  const calls = message.content.flatMap((part) =>
-    part.type === "tool_call" ? [{ id: part.id, type: "function", function: { name: part.name, arguments: typeof part.args === "string" ? part.args : JSON.stringify(part.args ?? {}) } }] : [],
-  );
+  const calls = message.content.flatMap((part) => (part.type === "tool_call" ? [{ id: part.id, type: "function", function: { name: part.name, arguments: wireArguments(part.args) } }] : []));
   if (calls.length > 0) wire.tool_calls = calls;
   if (compat.replayReasoning) {
     const reasoning = message.content.flatMap((part) => (part.type === "provider" && part.vendor === compat.vendor ? [String((part.data as { reasoning?: string }).reasoning ?? "")] : []));
     wire.reasoning_content = reasoning.join("");
   }
   return wire;
+}
+
+const NO_RESULT = "[No result was recorded for this call.]";
+
+/**
+ * The history as providers require it: each assistant message with calls is followed by exactly one result per call, ids are distinct within
+ * a message, and no result stands alone. The kernel writes such logs; logs written by older versions can break the rule (ids repeated across
+ * turns, a call left open by a cancel), and one break makes some providers refuse every later request. Missing results are filled with a note.
+ */
+export function pairToolResults(messages: readonly Message[]): Message[] {
+  const out: Message[] = [];
+  for (let index = 0; index < messages.length; index++) {
+    const message = messages[index]!;
+    if (message.role === "tool") continue; // a result not right after its call answers nothing the provider can see
+    const hasCalls = message.role === "assistant" && message.content.some((part) => part.type === "tool_call");
+    if (!hasCalls) {
+      out.push(message);
+      continue;
+    }
+    const results: Message[] = [];
+    while (messages[index + 1]?.role === "tool") results.push(messages[++index]!);
+    const seen = new Map<string, number>();
+    const renamed = (id: string): string => {
+      const count = (seen.get(id) ?? 0) + 1;
+      seen.set(id, count);
+      return count === 1 ? id : `${id}~${count}`;
+    };
+    const content = message.content.map((part) => (part.type === "tool_call" ? { ...part, id: renamed(part.id) } : part));
+    const calls = content.flatMap((part) => (part.type === "tool_call" ? [part] : []));
+    seen.clear();
+    const answers = new Map<string, Message>();
+    for (const result of results) {
+      const id = renamed(result.toolCallId ?? "");
+      if (calls.some((call) => call.id === id) && !answers.has(id)) answers.set(id, { ...result, toolCallId: id });
+    }
+    out.push({ ...message, content });
+    for (const call of calls) {
+      out.push(answers.get(call.id) ?? { role: "tool", toolCallId: call.id, toolName: call.name, content: [{ type: "text", text: NO_RESULT }], ts: message.ts });
+    }
+  }
+  return out;
 }
 
 /** Turns the internal request into a Chat Completions request body. */
@@ -77,7 +132,7 @@ export async function toWireRequest(request: LlmRequest, context: WireContext): 
     pendingImages = [];
   };
 
-  for (const message of request.messages) {
+  for (const message of pairToolResults(request.messages)) {
     if (message.role !== "tool") flushImages();
     if (message.role === "user") {
       messages.push({ role: "user", content: await userParts(message.content, context) });

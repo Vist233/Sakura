@@ -15,6 +15,7 @@ import type {
   Environment,
   Event,
   GoalRecord,
+  InvalidCallReason,
   EventTransform,
   LlmClient,
   LlmEvent,
@@ -106,6 +107,51 @@ const CANCELLED_RESULT = "The run was cancelled before this tool finished.";
 const INTERRUPTED_NOTE = "[The user interrupted this request before it was answered.]";
 const INTERRUPTED_RESULT = "This tool was interrupted and may have partially run. Check the current state before deciding what to do.";
 const TRUNCATED_RESULT = "Your output was cut off before this tool call was complete, so it was not run. Split the work into smaller parts and try again.";
+const RAW_PREVIEW = 200;
+
+/** What the model is told about a call that was not run. */
+function invalidCallResult(call: InvalidCall): string {
+  if (call.reason === "cut_off") return TRUNCATED_RESULT;
+  const raw = call.raw ?? "";
+  const shown = raw.length > RAW_PREVIEW ? `${raw.slice(0, RAW_PREVIEW)}…` : raw;
+  return `The arguments of this tool call were not one valid JSON object, so it was not run. Received: ${JSON.stringify(shown)}. Call the tool again with its arguments as a JSON object.`;
+}
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Arguments as text, for the note to the model. */
+function rawOf(args: unknown): string {
+  if (typeof args === "string") return args;
+  try {
+    return JSON.stringify(args) ?? String(args);
+  } catch {
+    return String(args);
+  }
+}
+
+const ABORTED = Symbol("aborted");
+
+/** The promise's value, or ABORTED as soon as the signal fires. */
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T | typeof ABORTED> {
+  if (signal.aborted) {
+    promise.catch(() => undefined);
+    return Promise.resolve(ABORTED);
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => resolve(ABORTED);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
 
 function isAbort(error: unknown): boolean {
   return error instanceof Error && error.name === "AbortError";
@@ -135,7 +181,15 @@ interface ModelTurn {
   /** The `message_start` event was already sent, before the first word. */
   announced: boolean;
   calls: ToolCall[];
-  truncated: { id: string; name: string } | undefined;
+  /** Calls that were not run (cut off, or arguments that are not an object); each gets an error result. */
+  invalid: InvalidCall[];
+}
+
+interface InvalidCall {
+  id: string;
+  name: string;
+  reason: InvalidCallReason;
+  raw?: string;
 }
 
 export function createKernel(config: KernelConfig): Kernel {
@@ -273,7 +327,10 @@ export function createKernel(config: KernelConfig): Kernel {
           return errorResult(error instanceof Error ? error.message : String(error));
         }
       };
-      return hooks.toolAfter(call, await hooks.toolRun({ ...call, args }, base));
+      // A cancel ends the wait even when a wrapper never answers (it gets no signal); what it returns later is ignored.
+      const ran = await untilAborted(hooks.toolRun({ ...call, args }, base), controller.signal);
+      if (ran === ABORTED) return errorResult(CANCELLED_RESULT);
+      return hooks.toolAfter(call, ran);
     }
 
     async function finishCall(call: ToolCall): Promise<void> {
@@ -307,31 +364,29 @@ export function createKernel(config: KernelConfig): Kernel {
       await appendMessage({ role: "assistant", content: [{ type: "text", text: INTERRUPTED_NOTE }], ts: now(), stop: "stop" });
     }
 
-    /** The ids of the tool calls on the branch that have a result. */
-    const answeredCallIds = (branch: readonly LogEntry[]): Set<string> => new Set(branch.flatMap((entry) => (entry.type === "message" && entry.message.toolCallId ? [entry.message.toolCallId] : [])));
+    /**
+     * The calls of the last assistant message that have no result after it. A result answers a call only when it follows that call's message:
+     * an older result with the same id (logs written before ids were made unique) does not.
+     */
+    const openCalls = (branch: readonly LogEntry[]): { calls: ToolCall[]; started: Set<string> } => {
+      let last = -1;
+      for (const [index, entry] of branch.entries()) if (entry.type === "message" && entry.message.role === "assistant") last = index;
+      if (last === -1) return { calls: [], started: new Set() };
+      const after = branch.slice(last + 1);
+      const answered = new Set(after.flatMap((entry) => (entry.type === "message" && entry.message.toolCallId ? [entry.message.toolCallId] : [])));
+      const started = new Set(after.flatMap((entry) => (entry.type === "tool_started" ? [entry.toolCallId] : [])));
+      const message = (branch[last] as Extract<LogEntry, { type: "message" }>).message;
+      return { calls: toolCallsOf(message).filter((call) => !answered.has(call.id)), started };
+    };
 
     /** After a cancel or a crash: give every call without a result an error result so the log stays valid. */
     async function closeOpenCalls(text: string): Promise<void> {
-      const branch = await log.branch();
-      const answered = answeredCallIds(branch);
-      for (const entry of branch) {
-        if (entry.type !== "message" || entry.message.role !== "assistant") continue;
-        for (const call of toolCallsOf(entry.message)) {
-          if (answered.has(call.id)) continue;
-          await appendMessage(toolMessage(call, errorResult(text)));
-          answered.add(call.id);
-        }
-      }
+      for (const call of openCalls(await log.branch()).calls) await appendMessage(toolMessage(call, errorResult(text)));
     }
 
     /** Resume after a crash: finish the tool calls of the last assistant message that have no result. */
     async function recover(): Promise<void> {
-      const branch = await log.branch();
-      const answered = answeredCallIds(branch);
-      const started = new Set(branch.flatMap((entry) => (entry.type === "tool_started" ? [entry.toolCallId] : [])));
-      const lastAssistant = [...branch].reverse().find((entry) => entry.type === "message" && entry.message.role === "assistant");
-      if (lastAssistant?.type !== "message") return;
-      const open = toolCallsOf(lastAssistant.message).filter((call) => !answered.has(call.id));
+      const { calls: open, started } = openCalls(await log.branch());
       const rerun: ToolCall[] = [];
       for (const call of open) {
         const tool = toolByName.get(call.name);
@@ -366,7 +421,7 @@ export function createKernel(config: KernelConfig): Kernel {
       let text = "";
       const providerParts: Content[] = [];
       const calls: ToolCall[] = [];
-      let truncated: ModelTurn["truncated"];
+      const invalid: InvalidCall[] = [];
       let usage: Usage | undefined;
       let stop: StopReason = "stop";
       let announced = false;
@@ -385,16 +440,20 @@ export function createKernel(config: KernelConfig): Kernel {
         } else if (event.type === "provider") {
           providerParts.push({ type: "provider", vendor: event.vendor, data: event.data });
         } else if (event.type === "tool_call") {
-          calls.push(event.call);
+          // every client is held to the same rule: a call runs only with one JSON object as its arguments
+          if (isPlainObject(event.call.args)) calls.push(event.call);
+          else invalid.push({ id: event.call.id, name: event.call.name, reason: "not_an_object", raw: rawOf(event.call.args) });
+        } else if (event.type === "tool_call_invalid") {
+          invalid.push({ id: event.id, name: event.name, reason: event.reason, ...(event.raw !== undefined ? { raw: event.raw } : {}) });
         } else if (event.type === "tool_call_truncated") {
-          truncated = { id: event.id, name: event.name };
+          invalid.push({ id: event.id, name: event.name, reason: "cut_off" });
         } else if (event.type === "usage") {
           usage = event.usage;
         } else if (event.type === "restart") {
           text = "";
           providerParts.length = 0;
           calls.length = 0;
-          truncated = undefined;
+          invalid.length = 0;
           usage = undefined;
           stop = "stop";
           announced = false;
@@ -404,12 +463,24 @@ export function createKernel(config: KernelConfig): Kernel {
         }
       }
 
+      // Ids must be unique in the conversation: results are paired with calls by id, and plugins key saved output and reviews by it.
+      // Providers that send no id get call_1, call_2, ... in every reply, and some repeat one id within a reply.
+      const used = new Set((await log.branch()).flatMap((entry) => (entry.type === "message" ? toolCallsOf(entry.message).map((call) => call.id) : [])));
+      const unique = (id: string): string => {
+        let candidate = id || "call";
+        for (let n = 2; used.has(candidate); n++) candidate = `${id || "call"}~${n}`;
+        used.add(candidate);
+        return candidate;
+      };
+      for (const [position, call] of calls.entries()) calls[position] = { ...call, id: unique(call.id) };
+      for (const call of invalid) call.id = unique(call.id);
+
       const content: Content[] = [...providerParts];
       if (text) content.push({ type: "text", text });
       for (const call of calls) content.push({ type: "tool_call", id: call.id, name: call.name, args: call.args });
-      if (truncated) content.push({ type: "tool_call", id: truncated.id, name: truncated.name, args: {} });
+      for (const call of invalid) content.push({ type: "tool_call", id: call.id, name: call.name, args: {} });
       const message: Message = { role: "assistant", content, ts: now(), stop, ...(usage ? { usage } : {}) };
-      return { message, calls, truncated, announced };
+      return { message, calls, invalid, announced };
     }
 
     // ----- side requests: compaction and the goal check -----
@@ -581,12 +652,10 @@ export function createKernel(config: KernelConfig): Kernel {
         await appendMessage(turn.message);
         emit({ type: "message_end", message: turn.message });
 
-        if (turn.truncated) {
-          const call = { id: turn.truncated.id, name: turn.truncated.name, args: {} };
-          await executeCalls(turn.calls);
-          await appendMessage(toolMessage(call, errorResult(TRUNCATED_RESULT)));
-        } else {
-          await executeCalls(turn.calls);
+        await executeCalls(turn.calls);
+        for (const call of turn.invalid) {
+          if (cancelled) break;
+          await appendMessage(toolMessage({ id: call.id, name: call.name, args: {} }, errorResult(invalidCallResult(call))));
         }
         if (cancelled) {
           await closeOpenCalls(CANCELLED_RESULT);
@@ -596,7 +665,7 @@ export function createKernel(config: KernelConfig): Kernel {
         const outcome = hooks.turnEnd({
           log,
           messages: await log.project(),
-          toolCallCount: turn.calls.length + (turn.truncated ? 1 : 0),
+          toolCallCount: turn.calls.length + turn.invalid.length,
           totals: usageTotals(await log.branch()),
         });
         for (const message of outcome.append) await appendMessage(message);

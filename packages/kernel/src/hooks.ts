@@ -57,6 +57,7 @@ export function createHookSet(plugins: readonly Plugin[], builtinTools: readonly
     event: [],
   };
   const tools = [...builtinTools];
+  let observing = false;
 
   for (const plugin of plugins) {
     plugin.setup({
@@ -136,10 +137,14 @@ export function createHookSet(plugins: readonly Plugin[], builtinTools: readonly
       return { decision: { kind: "allow" }, args };
     },
     toolRun(call, base) {
-      // The first registered handler is the outermost wrapper.
+      // The first registered handler is the outermost wrapper. Each `next` runs what is inside it at most once and hands every caller the
+      // same result: a tool with an effect must never run twice because a wrapper called next again or failed after calling it.
+      // A wrapper that wants to retry decides that itself, around a tool it calls on its own.
       const chain = registry["tool.run"].reduceRight<() => Promise<ToolResult>>(
-        (next, { plugin, handler }) =>
+        (inner, { plugin, handler }) =>
           async () => {
+            let started: Promise<ToolResult> | undefined;
+            const next = () => (started ??= inner());
             try {
               return await handler(call, next);
             } catch (error) {
@@ -185,12 +190,20 @@ export function createHookSet(plugins: readonly Plugin[], builtinTools: readonly
       return pause;
     },
     event(event) {
-      for (const { plugin, handler } of registry.event) {
-        try {
-          handler(event);
-        } catch (error) {
-          report(plugin, "event", error);
+      // Observers observe: what an observer emits while it is being told about an event still reaches the run's listeners,
+      // but not the observers again, or two of them (or one alone) would answer each other until the stack runs out.
+      if (observing) return;
+      observing = true;
+      try {
+        for (const { plugin, handler } of registry.event) {
+          try {
+            handler(event);
+          } catch (error) {
+            report(plugin, "event", error);
+          }
         }
+      } finally {
+        observing = false;
       }
     },
   };

@@ -55,7 +55,7 @@ export async function* withRetry(attempt: () => AsyncIterable<LlmEvent>, policy:
     try {
       for await (const event of attempt()) {
         yielded = true;
-        if (event.type === "tool_call" || event.type === "tool_call_truncated" || event.type === "done") committed = true;
+        if (event.type === "tool_call" || event.type === "tool_call_invalid" || event.type === "tool_call_truncated" || event.type === "done") committed = true;
         yield event;
       }
       return;

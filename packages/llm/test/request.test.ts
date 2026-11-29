@@ -87,7 +87,7 @@ describe("request: tools and tool calls", () => {
     expect(await build({})).not.toHaveProperty("tools");
   });
 
-  for (const args of [{}, { a: 1 }, { nested: { list: [1, 2, 3] } }, "raw string", { text: 'quote " and \n newline' }]) {
+  for (const args of [{}, { a: 1 }, { nested: { list: [1, 2, 3] } }, '{"kept":"as sent"}', { text: 'quote " and \n newline' }]) {
     it(`serialises assistant tool call arguments ${JSON.stringify(args).slice(0, 30)}`, async () => {
       const wire = await build({ messages: [message("assistant", [{ type: "tool_call", id: "c1", name: "t", args }])] });
       const assistant = (wire.messages as Array<Record<string, any>>)[1]!;
@@ -110,13 +110,16 @@ describe("request: tools and tool calls", () => {
   });
 
   it("sends tool results with the call id", async () => {
-    const wire = await build({ messages: [message("tool", text("result"), { toolCallId: "c9", toolName: "t" })] });
-    expect((wire.messages as unknown[])[1]).toEqual({ role: "tool", tool_call_id: "c9", content: "result" });
+    const wire = await build({ messages: [message("assistant", [{ type: "tool_call", id: "c9", name: "t", args: {} }]), message("tool", text("result"), { toolCallId: "c9", toolName: "t" })] });
+    expect((wire.messages as unknown[])[2]).toEqual({ role: "tool", tool_call_id: "c9", content: "result" });
   });
 
   it("adds the tool name only where the provider needs it", async () => {
-    const wire = await build({ messages: [message("tool", text("r"), { toolCallId: "c", toolName: "grep" })] }, { toolResultName: true });
-    expect((wire.messages as Array<Record<string, any>>)[1]?.name).toBe("grep");
+    const wire = await build(
+      { messages: [message("assistant", [{ type: "tool_call", id: "c", name: "grep", args: {} }]), message("tool", text("r"), { toolCallId: "c", toolName: "grep" })] },
+      { toolResultName: true },
+    );
+    expect((wire.messages as Array<Record<string, any>>)[2]?.name).toBe("grep");
   });
 });
 
@@ -180,7 +183,9 @@ describe("request: images", () => {
   }
 
   it("a tool image goes out before the next real user message", async () => {
-    const wire = await build({ messages: [message("tool", [image("p")], { toolCallId: "a" }), message("user", text("next"))] });
-    expect((wire.messages as Array<Record<string, any>>).map((item) => item.role)).toEqual(["system", "tool", "user", "user"]);
+    const wire = await build({
+      messages: [message("assistant", [{ type: "tool_call", id: "a", name: "shot", args: {} }]), message("tool", [image("p")], { toolCallId: "a" }), message("user", text("next"))],
+    });
+    expect((wire.messages as Array<Record<string, any>>).map((item) => item.role)).toEqual(["system", "assistant", "tool", "user", "user"]);
   });
 });

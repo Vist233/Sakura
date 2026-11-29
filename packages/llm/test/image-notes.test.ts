@@ -11,6 +11,7 @@ const history = (...parts: Content[]): LlmRequest => ({
   tools: [],
   messages: [
     { role: "user", content: [{ type: "text", text: "look" }], ts: 1 },
+    { role: "assistant", content: [{ type: "tool_call", id: "c1", name: "read", args: {} }], ts: 2 },
     { role: "tool", content: [{ type: "text", text: "ok" }, ...parts], ts: 2, toolCallId: "c1" },
   ],
 });

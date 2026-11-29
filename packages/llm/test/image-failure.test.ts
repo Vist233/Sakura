@@ -10,7 +10,12 @@ const requestWith = (content: Content[], role: "user" | "tool" = "user"): LlmReq
   system: "s",
   messages: [
     { role: "user", content: [{ type: "text", text: "look" }], ts: 1 },
-    ...(role === "tool" ? [{ role: "tool" as const, content, ts: 2, toolCallId: "t", toolName: "read" }] : [{ role: "user" as const, content, ts: 2 }]),
+    ...(role === "tool"
+      ? [
+          { role: "assistant" as const, content: [{ type: "tool_call" as const, id: "t", name: "read", args: {} }], ts: 2 },
+          { role: "tool" as const, content, ts: 2, toolCallId: "t", toolName: "read" },
+        ]
+      : [{ role: "user" as const, content, ts: 2 }]),
   ],
   tools: [],
 });
