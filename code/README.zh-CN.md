@@ -218,6 +218,8 @@ sakuracode acp                      # 在标准输入输出上提供 Agent Clien
 
 如果应用里的 `PATH` 完整，Executable 也可以是 `sakuracode` 命令的绝对路径（`which sakuracode`），Arguments 只写一行 `acp`。
 
+**Paseo：** 安装 [paseo-sakura](https://github.com/Vist233/paseo-sakura) 插件（`paseo plugin install git:Vist233/paseo-sakura`，然后在 `~/.paseo/config.json` 设 `"pluginsEnabled": true`，再 `paseo daemon restart`）。它会添加带 Sakura 图标的 **Sakura Code**。每台运行 Paseo daemon 的电脑都要装；只连接过来的手机和电脑不用装。key 写在 `agents.providers.sakura.env`；如果 daemon 的 `PATH` 里没有 `sakuracode`，在 `agents.providers.sakura.command` 写绝对路径；不要写 `extends`，它会替换掉插件和图标。详见插件的 README。
+
 然后用这个 provider 开一个对话。想手动验证：运行 `sakuracode acp`，粘贴 `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}` 再按回车，会返回一行 JSON。
 
 模型选择器列出配置和内置的服务商，允许在同一段对话中切换。有推理强度的模型提供思考等级选择器。审核模式可选 `auto`、`read-only`、`strict` 和 `manual`。要显示 `full-access`，用 `--permissions full-access` 启动 ACP。

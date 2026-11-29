@@ -218,6 +218,8 @@ Use **absolute paths** everywhere: T3 Code starts the command from its own worki
 
 If your `PATH` is complete in the app, the executable can be the absolute path of the `sakuracode` command (`which sakuracode`) with the single argument `acp`.
 
+**Paseo:** install the [paseo-sakura](https://github.com/Vist233/paseo-sakura) plugin (`paseo plugin install git:Vist233/paseo-sakura`, then `"pluginsEnabled": true` in `~/.paseo/config.json` and `paseo daemon restart`). It adds **Sakura Code** with the Sakura icon. Install it on each computer that runs a Paseo daemon; phones and computers that only connect to it need nothing. Put your key in `agents.providers.sakura.env`, and the absolute command in `agents.providers.sakura.command` if the daemon's `PATH` lacks `sakuracode`; leave out `extends`, which replaces the plugin and its icon. See its README.
+
 Then start a chat with that provider. To check it by hand, run `sakuracode acp` and paste `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}` followed by Enter: one JSON line comes back.
 
 The model picker lists every configured and built-in provider. Pick a provider to switch within the same conversation. Models with a reasoning effort have a thinking selector. The review selector offers `auto`, `read-only`, `strict` and `manual`. To expose `full-access`, start ACP with `--permissions full-access`.
