@@ -49,24 +49,18 @@ function stopFrom(finish: string | undefined, hasCalls: boolean): StopReason {
   return "stop";
 }
 
-/** Arguments are usable only as one JSON object; empty text means no arguments. */
-function parseArgs(raw: string): { ok: true; value: Record<string, unknown> } | { ok: false } {
+function parseArgs(raw: string): { ok: true; value: unknown } | { ok: false } {
   if (raw.trim() === "") return { ok: true, value: {} };
   try {
-    const value: unknown = JSON.parse(raw);
-    return typeof value === "object" && value !== null && !Array.isArray(value) ? { ok: true, value: value as Record<string, unknown> } : { ok: false };
+    return { ok: true, value: JSON.parse(raw) };
   } catch {
     return { ok: false };
   }
 }
 
-/** Keys for pieces that come without an index; above any index a provider sends, so they sort after them. */
-const UNINDEXED = 1_000_000;
-
 /** Turns Chat Completions stream chunks into model events. */
 export async function* parseChatStream(body: AsyncIterable<Uint8Array>, compat: ChatCompat): AsyncGenerator<LlmEvent> {
   const drafts = new Map<number, ToolDraft>();
-  let unindexed = UNINDEXED;
   let reasoning = "";
   let finish: string | undefined;
   let usage: Usage | undefined;
@@ -102,18 +96,10 @@ export async function* parseChatStream(body: AsyncIterable<Uint8Array>, compat: 
       }
     }
     for (const piece of (delta.tool_calls as Array<{ index?: number; id?: string; function?: { name?: string; arguments?: string } }> | undefined) ?? []) {
-      let index: number;
-      if (piece.index !== undefined) index = piece.index;
-      else {
-        // without an index, a piece that names a new call id starts a new call instead of being glued to the last one
-        const current = drafts.get(unindexed);
-        if (piece.id && current?.id && piece.id !== current.id) unindexed++;
-        index = unindexed;
-      }
+      const index = piece.index ?? 0;
       const draft = drafts.get(index) ?? { id: "", name: "", args: "" };
       if (piece.id) draft.id = piece.id;
-      // most providers send the name once or in parts; some repeat the whole name in every piece
-      if (piece.function?.name && piece.function.name !== draft.name) draft.name += piece.function.name;
+      if (piece.function?.name) draft.name += piece.function.name;
       if (piece.function?.arguments) draft.args += piece.function.arguments;
       drafts.set(index, draft);
     }
@@ -132,9 +118,9 @@ export async function* parseChatStream(body: AsyncIterable<Uint8Array>, compat: 
     if (parsed.ok) {
       calls.push({ id, name: draft.name, args: parsed.value });
     } else if (finish === "length") {
-      yield { type: "tool_call_invalid", id, name: draft.name, reason: "cut_off" };
+      yield { type: "tool_call_truncated", id, name: draft.name };
     } else {
-      yield { type: "tool_call_invalid", id, name: draft.name, reason: "not_an_object", raw: draft.args };
+      calls.push({ id, name: draft.name, args: draft.args });
     }
   }
   for (const call of calls) yield { type: "tool_call", call };

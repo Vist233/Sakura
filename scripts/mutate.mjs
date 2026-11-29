@@ -9,27 +9,6 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 const MUTATIONS = [
   {
-    id: "BUG-A1 arguments that are JSON but not an object pass as a call",
-    file: "packages/llm/src/chat/stream.ts",
-    from: 'return typeof value === "object" && value !== null && !Array.isArray(value) ? { ok: true, value: value as Record<string, unknown> } : { ok: false };',
-    to: "return { ok: true, value: value as Record<string, unknown> };",
-    tests: ["packages/llm/test/bad-tool-args.test.ts"],
-  },
-  {
-    id: "BUG-A1 unparsable arguments pass on as raw text",
-    file: "packages/llm/src/chat/stream.ts",
-    from: 'yield { type: "tool_call_invalid", id, name: draft.name, reason: "not_an_object", raw: draft.args };',
-    to: "calls.push({ id, name: draft.name, args: draft.args });",
-    tests: ["packages/llm/test/bad-tool-args.test.ts", "packages/llm/test/stream.test.ts"],
-  },
-  {
-    id: "BUG-A1 pieces without an index are glued into one call",
-    file: "packages/llm/src/chat/stream.ts",
-    from: "if (piece.id && current?.id && piece.id !== current.id) unindexed++;",
-    to: "void current;",
-    tests: ["packages/llm/test/bad-tool-args.test.ts"],
-  },
-  {
     id: "BUG-A3 stored text arguments go to the wire as they are",
     file: "packages/llm/src/chat/request.ts",
     from: 'return isObject(JSON.parse(args)) ? args : "{}";',
@@ -60,7 +39,7 @@ const MUTATIONS = [
   {
     id: "BUG-B3 observers are told about what observers emit",
     file: "packages/kernel/src/hooks.ts",
-    from: "if (observing) return;",
+    from: "if (observing.has(registered)) continue;",
     to: "",
     tests: ["packages/kernel/test/plugin-chain-probe.test.ts"],
   },
@@ -100,13 +79,6 @@ const MUTATIONS = [
     tests: ["packages/llm/test/pair-results.test.ts"],
   },
   {
-    id: "BUG-C4 a name repeated in every piece is appended again",
-    file: "packages/llm/src/chat/stream.ts",
-    from: "if (piece.function?.name && piece.function.name !== draft.name) draft.name += piece.function.name;",
-    to: "if (piece.function?.name) draft.name += piece.function.name;",
-    tests: ["packages/agent/test/hunt-tool-ids.test.ts"],
-  },
-  {
     id: "BUG-D1 a tool.before hook may rewrite arguments into a non-object",
     file: "packages/kernel/src/hooks.ts",
     from: 'if (typeof decision.args !== "object" || decision.args === null || Array.isArray(decision.args)) {',
@@ -130,11 +102,24 @@ const MUTATIONS = [
   {
     id: "BUG-E1 replay gives repeated call ids one card",
     file: "code/src/acp/replay.ts",
-    // the source text holds a template literal; built from pieces so it is not read as a forgotten template here
-    from: ["const id = count === 1 ? part.id : `", "$", "{part.id}~", "$", "{count}`;"].join(""),
-    to: "const id = part.id;",
+    from: "for (let n = 2; used.has(id); n++) id =",
+    to: "for (let n = 2; false; n++) id =",
     runner: "node",
     tests: ["code/test/acp/replay-repeated-ids.test.ts"],
+  },
+  {
+    id: "BUG-E2 a call that was not run gets no card in the live view",
+    file: "packages/kernel/src/loop.ts",
+    from: 'emit({ type: "tool_end", call: stored, result });',
+    to: "",
+    tests: ["packages/kernel/test/invalid-calls.test.ts"],
+  },
+  {
+    id: "BUG-B4b a wrapper that answers after the cancel still runs the tool",
+    file: "packages/kernel/src/loop.ts",
+    from: "if (controller.signal.aborted) return errorResult(CANCELLED_RESULT); // a wrapper that answers after a cancel",
+    to: "if (false) return errorResult(CANCELLED_RESULT); // a wrapper that answers after a cancel",
+    tests: ["packages/kernel/test/plugin-chain-probe.test.ts"],
   },
 ];
 

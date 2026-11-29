@@ -15,7 +15,6 @@ import type {
   Environment,
   Event,
   GoalRecord,
-  InvalidCallReason,
   EventTransform,
   LlmClient,
   LlmEvent,
@@ -162,11 +161,8 @@ function errorResult(text: string): ToolResult {
   return { content: [{ type: "text", text }], isError: true };
 }
 
-const isPart = (part: unknown): part is Content =>
-  isPlainObject(part) &&
-  ((part.type === "text" && typeof part.text === "string") ||
-    (part.type === "image" && typeof part.ref === "string" && typeof part.mediaType === "string") ||
-    (part.type === "provider" && typeof part.vendor === "string"));
+/** Enough of a part for the log and the wire not to fail on it (a null part stopped the run). */
+const isPart = (part: unknown): part is Content => isPlainObject(part) && typeof part.type === "string";
 
 /**
  * A result the log and every provider can take. A tool or plugin that returns something else (nothing, a string, content that is not a list,
@@ -208,7 +204,7 @@ interface ModelTurn {
 interface InvalidCall {
   id: string;
   name: string;
-  reason: InvalidCallReason;
+  reason: "cut_off" | "not_an_object";
   raw?: string;
 }
 
@@ -342,6 +338,7 @@ export function createKernel(config: KernelConfig): Kernel {
         await log.append({ type: "tool_started", toolCallId: call.id, toolName: call.name });
       }
       const base = async (): Promise<ToolResult> => {
+        if (controller.signal.aborted) return errorResult(CANCELLED_RESULT); // a wrapper that answers after a cancel must not run the tool
         try {
           return await tool.execute(args, { env: config.env, signal: controller.signal, callId: call.id, log, notify: reportChange, watch: watchWork });
         } catch (error) {
@@ -465,8 +462,6 @@ export function createKernel(config: KernelConfig): Kernel {
           // every client is held to the same rule: a call runs only with one JSON object as its arguments
           if (isPlainObject(event.call.args)) calls.push(event.call);
           else invalid.push({ id: event.call.id, name: event.call.name, reason: "not_an_object", raw: rawOf(event.call.args) });
-        } else if (event.type === "tool_call_invalid") {
-          invalid.push({ id: event.id, name: event.name, reason: event.reason, ...(event.raw !== undefined ? { raw: event.raw } : {}) });
         } else if (event.type === "tool_call_truncated") {
           invalid.push({ id: event.id, name: event.name, reason: "cut_off" });
         } else if (event.type === "usage") {
@@ -677,7 +672,12 @@ export function createKernel(config: KernelConfig): Kernel {
         await executeCalls(turn.calls);
         for (const call of turn.invalid) {
           if (cancelled) break;
-          await appendMessage(toolMessage({ id: call.id, name: call.name, args: {} }, errorResult(invalidCallResult(call))));
+          // shown like any call, so the live view and a replay of the log agree
+          const stored = { id: call.id, name: call.name, args: {} };
+          const result = errorResult(invalidCallResult(call));
+          emit({ type: "tool_start", call: stored });
+          await appendMessage(toolMessage(stored, result));
+          emit({ type: "tool_end", call: stored, result });
         }
         if (cancelled) {
           await closeOpenCalls(CANCELLED_RESULT);

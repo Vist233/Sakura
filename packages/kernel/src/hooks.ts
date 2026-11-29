@@ -57,7 +57,7 @@ export function createHookSet(plugins: readonly Plugin[], builtinTools: readonly
     event: [],
   };
   const tools = [...builtinTools];
-  let observing = false;
+  const observing = new Set<Registered<"event">>();
 
   for (const plugin of plugins) {
     plugin.setup({
@@ -194,20 +194,18 @@ export function createHookSet(plugins: readonly Plugin[], builtinTools: readonly
       return pause;
     },
     event(event) {
-      // Observers observe: what an observer emits while it is being told about an event still reaches the run's listeners,
-      // but not the observers again, or two of them (or one alone) would answer each other until the stack runs out.
-      if (observing) return;
-      observing = true;
-      try {
-        for (const { plugin, handler } of registry.event) {
-          try {
-            handler(event);
-          } catch (error) {
-            report(plugin, "event", error);
-          }
+      // Observers observe: an observer is not told about what it emits while it runs, or one observer alone (or two answering
+      // each other) would go on until the stack runs out. Other observers still see it.
+      for (const registered of registry.event) {
+        if (observing.has(registered)) continue;
+        observing.add(registered);
+        try {
+          registered.handler(event);
+        } catch (error) {
+          report(registered.plugin, "event", error);
+        } finally {
+          observing.delete(registered);
         }
-      } finally {
-        observing = false;
       }
     },
   };

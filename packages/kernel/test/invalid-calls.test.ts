@@ -75,9 +75,9 @@ describe("several invalid calls next to valid ones in one reply", () => {
     const { state, t } = counted();
     const client = scripted([
       { type: "tool_call", call: { id: "ok1", name: "write_file", args: { path: "a" } } },
-      { type: "tool_call_invalid", id: "bad1", name: "write_file", reason: "not_an_object", raw: '{"path":' },
+      { type: "tool_call", call: { id: "bad1", name: "write_file", args: '{"path":' } },
       { type: "tool_call", call: { id: "ok2", name: "write_file", args: { path: "b" } } },
-      { type: "tool_call_invalid", id: "cut1", name: "write_file", reason: "cut_off" },
+      { type: "tool_call_truncated", id: "cut1", name: "write_file" },
       { type: "tool_call_truncated", id: "cut2", name: "write_file" },
       { type: "done", stop: "length" },
     ]);
@@ -92,7 +92,7 @@ describe("several invalid calls next to valid ones in one reply", () => {
   it("a long raw argument text is shown to the model shortened, never whole", async () => {
     const raw = `{"content":"${"x".repeat(5000)}`;
     const client = scripted([
-      { type: "tool_call_invalid", id: "big", name: "write_file", reason: "not_an_object", raw },
+      { type: "tool_call", call: { id: "big", name: "write_file", args: raw } },
       { type: "done", stop: "tool_use" },
     ]);
     const { messages } = await runWith(client);
@@ -104,8 +104,8 @@ describe("several invalid calls next to valid ones in one reply", () => {
   it("the turn count given to turn.end includes the invalid calls", async () => {
     const counts: number[] = [];
     const client = scripted([
-      { type: "tool_call_invalid", id: "a", name: "write_file", reason: "not_an_object", raw: "x" },
-      { type: "tool_call_invalid", id: "b", name: "write_file", reason: "cut_off" },
+      { type: "tool_call", call: { id: "a", name: "write_file", args: "x" } },
+      { type: "tool_call_truncated", id: "b", name: "write_file" },
       { type: "done", stop: "tool_use" },
     ]);
     const log = createMemoryLog({ now: () => 1 });
@@ -125,13 +125,28 @@ describe("several invalid calls next to valid ones in one reply", () => {
 
 describe("a restart in the middle of a reply forgets the invalid calls received before it", () => {
   it("only the calls after the restart are recorded", async () => {
-    const client = scripted([
-      { type: "tool_call_invalid", id: "before", name: "write_file", reason: "not_an_object", raw: "x" },
-      { type: "restart" },
-      { type: "text_delta", delta: "fine" },
-      { type: "done", stop: "stop" },
-    ]);
+    const client = scripted([{ type: "tool_call", call: { id: "before", name: "write_file", args: "x" } }, { type: "restart" }, { type: "text_delta", delta: "fine" }, { type: "done", stop: "stop" }]);
     const { messages } = await runWith(client);
     expect(pairedCalls(messages).calls).toEqual([]);
+  });
+});
+
+describe("a call that was not run is shown like any other call (live view and replay agree)", () => {
+  it("each invalid call gets a tool_start and a tool_end with the error", async () => {
+    const client = scripted([
+      { type: "tool_call", call: { id: "bad", name: "write_file", args: "x" } },
+      { type: "tool_call_truncated", id: "cut", name: "write_file" },
+      { type: "done", stop: "length" },
+    ]);
+    const log = createMemoryLog({ now: () => 1 });
+    const kernel = createKernel({ llm: client, env, system: "s", tools: [counted().t], compaction: false, now: () => 1 });
+    const { events } = await finish(kernel.run(log, "go"));
+    const starts = events.flatMap((event) => (event.type === "tool_start" ? [event.call.id] : []));
+    const ends = events.flatMap((event) => (event.type === "tool_end" ? [{ id: event.call.id, isError: event.result.isError }] : []));
+    expect(starts).toEqual(["bad", "cut"]);
+    expect(ends).toEqual([
+      { id: "bad", isError: true },
+      { id: "cut", isError: true },
+    ]);
   });
 });

@@ -23,7 +23,7 @@ export function replayUpdates(entries: readonly LogEntry[], options: { cwd: stri
   const calls = new Map<string, ToolCall>();
   // Logs written by 0.5.7 can use one call id in many turns; each occurrence gets its own card id (`id~2`, ...), the scheme the
   // kernel now uses for new calls, and what follows a call (its snapshots, its result) goes to that occurrence's card.
-  const occurrences = new Map<string, number>();
+  const used = new Set<string>();
   // card ids of the last assistant message's calls still waiting for their result, in order, by the id in the log
   let waiting = new Map<string, string[]>();
   const cardOf = (id: string): string => waiting.get(id)?.[0] ?? id;
@@ -64,9 +64,10 @@ export function replayUpdates(entries: readonly LogEntry[], options: { cwd: stri
       for (const part of message.content) {
         if (part.type === "text") out.push(...mapper.push({ type: "message_update", delta: part }));
         else if (part.type === "tool_call") {
-          const count = (occurrences.get(part.id) ?? 0) + 1;
-          occurrences.set(part.id, count);
-          const id = count === 1 ? part.id : `${part.id}~${count}`;
+          // the kernel's scheme (loop.ts): the first free of id, id~2, id~3, ...; also when the kernel itself already wrote id~2
+          let id = part.id;
+          for (let n = 2; used.has(id); n++) id = `${part.id}~${n}`;
+          used.add(id);
           waiting.set(part.id, [...(waiting.get(part.id) ?? []), id]);
           order.push(id);
           calls.set(id, { id, name: part.name, args: part.args });

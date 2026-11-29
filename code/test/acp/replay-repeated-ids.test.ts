@@ -106,3 +106,22 @@ describe("replay keeps the order of the calls in a message", () => {
     assert.match(JSON.stringify(starts[2]), /third/);
   });
 });
+
+describe("replay of a 0.5.7 log that the fixed kernel continued (found by review)", () => {
+  it("the kernel's own renamed id (call_1~2) and the old repeats never share a card", () => {
+    const log = [
+      user("one"),
+      call("call_1", "bash", { command: "a" }),
+      result("call_1", "bash", "out a"),
+      user("two"),
+      call("call_1", "bash", { command: "b" }), // 0.5.7 repeated the id
+      result("call_1", "bash", "out b"),
+      user("three"),
+      call("call_1~2", "bash", { command: "c" }), // the fixed kernel renamed the provider's call_1
+      result("call_1~2", "bash", "out c"),
+    ];
+    const ids = cardIds(replayUpdates(log, { cwd: "/w" }));
+    assert.equal(ids.length, 3);
+    assert.equal(new Set(ids).size, 3, `card ids ${ids.join(",")}`);
+  });
+});

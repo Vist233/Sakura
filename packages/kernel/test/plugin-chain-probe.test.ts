@@ -105,6 +105,17 @@ describe("B3 event: a plugin that emits while observing must not feed itself (co
   });
 });
 
+describe("B3b what one observer emits still reaches the other observers (found by review)", () => {
+  it("a trace-like observer sees the metric another observer emits", async () => {
+    const seen: string[] = [];
+    const metric = plugin("metric", (api) => api.on("event", (event) => void (event.type === "run_start" && api.emit({ started: true }))));
+    const trace = plugin("trace", (api) => api.on("event", (event) => void (event.type === "plugin" && seen.push(event.name))));
+    const { kernel, log } = setup({ script: [{ text: "hi" }], plugins: [metric, trace] });
+    await finish(kernel.run(log, "go"));
+    expect(seen).toContain("metric");
+  });
+});
+
 describe("B4 cancel while a tool.run wrapper waits (the wrapper gets no abort signal)", () => {
   it("cancel ends the run even when a wrapper waits on something that never comes", async () => {
     const { t } = counted();
@@ -115,5 +126,27 @@ describe("B4 cancel while a tool.run wrapper waits (the wrapper gets no abort si
     await new Promise((resolve) => setTimeout(resolve, 50));
     handle.cancel();
     expect(await within(drained, 2_000)).not.toBe("hung");
+  });
+});
+
+describe("B4b a wrapper that answers after the cancel (found by review)", () => {
+  it("the tool does not run once the run was cancelled, so the log's 'cancelled' is true", async () => {
+    const { state, t } = counted();
+    let release: (() => void) | undefined;
+    const waiting = plugin("approval", (api) =>
+      api.on("tool.run", async (_call, next) => {
+        await new Promise<void>((resolve) => (release = resolve));
+        return next();
+      }),
+    );
+    const { kernel, log } = setup({ script: oneCall, tools: [t], plugins: [waiting] });
+    const handle = kernel.run(log, "go");
+    const drained = finish(handle);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    handle.cancel();
+    await drained;
+    release?.();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(state.runs).toBe(0);
   });
 });

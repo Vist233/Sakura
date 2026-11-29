@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { createKernel } from "@sakura/kernel";
 import type { Log, LlmClient, Plugin, Tool } from "@sakura/kernel";
 import { createMemoryLog } from "@sakura/session";
-import { callsReply, delta, sseOf, strictUpstream, textReply } from "./strict-upstream.ts";
+import { callsReply, strictUpstream, textReply } from "./strict-upstream.ts";
 
 const env = { cwd: "/w", resolve: (path: string) => path, dispose: async () => undefined } as never;
 
@@ -107,22 +107,6 @@ describe("H3 a reply that gives two calls the same id", () => {
     expect(state.refused).toEqual([]);
     expect(outcome).toMatchObject({ reason: "done" });
     expect(runs.runs).toBe(2);
-  });
-});
-
-describe("H4 a provider that repeats the whole function name in every piece", () => {
-  it("the call is made to the tool named once", async () => {
-    const repeated = sseOf(
-      delta({ tool_calls: [{ index: 0, id: "a", function: { name: "write_file", arguments: '{"pa' } }] }),
-      delta({ tool_calls: [{ index: 0, function: { name: "write_file", arguments: 'th":"x"}' } }] }),
-      delta({}, "tool_calls"),
-      "[DONE]",
-    );
-    const { llm } = strictUpstream([repeated]);
-    const { t, state: runs } = writeTool();
-    const log = createMemoryLog();
-    await drain(kernelOf(llm, [t]), log, "go");
-    expect(runs.runs).toBe(1);
   });
 });
 

@@ -108,19 +108,12 @@ export interface LlmRequest {
   thinking?: ThinkingLevel;
 }
 
-export type InvalidCallReason = "cut_off" | "not_an_object";
-
 export type LlmEvent =
   | { type: "text_delta"; delta: string }
   | { type: "reasoning_delta"; delta: string }
   | { type: "provider"; vendor: string; data: unknown }
   | { type: "tool_call"; call: ToolCall }
-  /**
-   * A tool call that must not run: the output was cut off in the middle of it (`cut_off`), or its arguments are not one JSON object
-   * (`not_an_object`; `raw` is what arrived). The kernel records it with empty arguments and answers it with an error, so the history stays valid.
-   */
-  | { type: "tool_call_invalid"; id: string; name: string; reason: InvalidCallReason; raw?: string }
-  /** Older form of `tool_call_invalid` with reason `cut_off`; still accepted. */
+  /** The output was cut off in the middle of a tool call (finish_reason "length"). */
   | { type: "tool_call_truncated"; id: string; name: string }
   | { type: "usage"; usage: Usage }
   /** The connection failed part-way and the request is being sent again: everything received so far for this reply is void. */

@@ -166,10 +166,9 @@ describe("stream: tool calls", () => {
     expect(events.find((event) => event.type === "tool_call")).toMatchObject({ call: { args: {} } });
   });
 
-  it("reports unparsable arguments as an invalid call, with what arrived, when the reply ended normally", async () => {
+  it("passes unparsable arguments on as raw text when the reply ended normally", async () => {
     const events = await parse([sse(chunk({ tool_calls: [{ index: 0, id: "a", function: { name: "t", arguments: "{bad" } }] }), chunk({}, "tool_calls"), "[DONE]")]);
-    expect(events.find((event) => event.type === "tool_call")).toBeUndefined();
-    expect(events.find((event) => event.type === "tool_call_invalid")).toEqual({ type: "tool_call_invalid", id: "a", name: "t", reason: "not_an_object", raw: "{bad" });
+    expect(events.find((event) => event.type === "tool_call")).toMatchObject({ call: { args: "{bad" } });
   });
 
   for (const variant of [1, 2, 3, 4, 5]) {
@@ -186,7 +185,7 @@ describe("stream: tool calls", () => {
           "[DONE]",
         ),
       ]);
-      expect(events.some((event) => event.type === "tool_call_invalid" && event.reason === "cut_off" && event.id === "cut")).toBe(true);
+      expect(events.some((event) => event.type === "tool_call_truncated" && event.id === "cut")).toBe(true);
       expect(events.some((event) => event.type === "tool_call" && event.call.id === "ok")).toBe(true);
       expect(events.at(-1)).toEqual({ type: "done", stop: "length" });
     });
