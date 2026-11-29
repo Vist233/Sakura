@@ -5,7 +5,8 @@
 // Real kernel + real chat client + memory logs; fetch is a fake upstream that refuses invalid arguments (as GLM does)
 // and whose replies carry random damage: cut, broken characters, doubled pieces, arrays, missing indexes, random
 // chunk boundaries, calls without ids or with one id twice. Plugins that fail after next(), call next() twice, and emit
-// from the event hook run alongside; some runs are cancelled while a tool runs.
+// from the event hook run alongside; some runs are cancelled while a tool runs; a check sometimes rewrites the arguments
+// into something that is not an object, and the tool sometimes returns something that is not a result.
 // Invariants, checked for every conversation:
 //   I1 the upstream (strict-upstream.ts rules: arguments, ids, pairing) never refuses a request
 //   I2 no tool call runs more than once
@@ -114,6 +115,7 @@ async function conversation(seed: number) {
         await new Promise((resolve) => context.signal.addEventListener("abort", resolve, { once: true }));
       }
       if (typeof args !== "object" || args === null || Array.isArray(args)) throw new Error("Arguments must be an object.");
+      if (rng.chance(0.05)) return rng.pick([undefined, "plain text", { ok: true }, { content: "x" }, { content: [null] }]) as never;
       return { content: [{ type: "text", text: COMPACT ? `written ${"y".repeat(rng.int(100, 900))}` : "written" }] };
     },
   };
@@ -125,6 +127,7 @@ async function conversation(seed: number) {
         if (rng.chance(0.3)) throw new Error("post-processing failed");
         return rng.chance(0.3) ? next() : result;
       });
+      api.on("tool.before", () => (rng.chance(0.05) ? ({ kind: "modify", args: rng.pick(["text", [1], null]) } as never) : undefined));
       api.on("event", (event: Event) => {
         if (event.type === "tool_end" && rng.chance(0.5)) api.emit({ seen: event.type });
       });

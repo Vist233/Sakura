@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Mutation checks: put one fixed bug back at a time and require that the tests fail.
-// A mutation that survives means the tests no longer guard that rule.
+// A mutation that survives means the tests no longer guard that rule. Tests run with vitest, or node --test for code/.
 //   node scripts/mutate.mjs            all mutations
 //   MUTATION_FILTER=BUG-A node scripts/mutate.mjs   only ids containing the filter
 // The source file is always restored, also when the run is interrupted.
@@ -106,6 +106,36 @@ const MUTATIONS = [
     to: "if (piece.function?.name) draft.name += piece.function.name;",
     tests: ["packages/agent/test/hunt-tool-ids.test.ts"],
   },
+  {
+    id: "BUG-D1 a tool.before hook may rewrite arguments into a non-object",
+    file: "packages/kernel/src/hooks.ts",
+    from: 'if (typeof decision.args !== "object" || decision.args === null || Array.isArray(decision.args)) {',
+    to: "if (false) {",
+    tests: ["packages/agent/test/hunt-hooks-tools.test.ts"],
+  },
+  {
+    id: "BUG-D2 cancel waits for a tool.before hook that never answers",
+    file: "packages/kernel/src/loop.ts",
+    from: "if (checked === ABORTED || controller.signal.aborted) return errorResult(CANCELLED_RESULT);",
+    to: "if (checked === ABORTED) await new Promise(() => undefined);",
+    tests: ["packages/agent/test/hunt-hooks-tools.test.ts"],
+  },
+  {
+    id: "BUG-D3 a malformed tool result goes into the log",
+    file: "packages/kernel/src/loop.ts",
+    from: "return validResult(hooks.toolAfter(call, validResult(ran)));",
+    to: "return hooks.toolAfter(call, ran);",
+    tests: ["packages/agent/test/hunt-hooks-tools.test.ts"],
+  },
+  {
+    id: "BUG-E1 replay gives repeated call ids one card",
+    file: "code/src/acp/replay.ts",
+    // the source text holds a template literal; built from pieces so it is not read as a forgotten template here
+    from: ["const id = count === 1 ? part.id : `", "$", "{part.id}~", "$", "{count}`;"].join(""),
+    to: "const id = part.id;",
+    runner: "node",
+    tests: ["code/test/acp/replay-repeated-ids.test.ts"],
+  },
 ];
 
 const filter = process.env.MUTATION_FILTER ?? "";
@@ -134,7 +164,8 @@ for (const mutation of selected) {
   writeFileSync(mutation.file, original.replace(mutation.from, mutation.to));
   let caught;
   try {
-    execFileSync("npx", ["vitest", "run", ...mutation.tests], { stdio: "ignore", timeout: 300_000 });
+    if (mutation.runner === "node") execFileSync(process.execPath, ["--disable-warning=ExperimentalWarning", "--test", ...mutation.tests], { stdio: "ignore", timeout: 300_000 });
+    else execFileSync("npx", ["vitest", "run", ...mutation.tests], { stdio: "ignore", timeout: 300_000 });
     caught = false;
   } catch {
     caught = true;

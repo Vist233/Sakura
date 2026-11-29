@@ -108,6 +108,7 @@ const INTERRUPTED_NOTE = "[The user interrupted this request before it was answe
 const INTERRUPTED_RESULT = "This tool was interrupted and may have partially run. Check the current state before deciding what to do.";
 const TRUNCATED_RESULT = "Your output was cut off before this tool call was complete, so it was not run. Split the work into smaller parts and try again.";
 const RAW_PREVIEW = 200;
+const INVALID_RESULT = "The tool finished but returned no usable result. Check the current state before deciding what to do.";
 
 /** What the model is told about a call that was not run. */
 function invalidCallResult(call: InvalidCall): string {
@@ -159,6 +160,25 @@ function isAbort(error: unknown): boolean {
 
 function errorResult(text: string): ToolResult {
   return { content: [{ type: "text", text }], isError: true };
+}
+
+const isPart = (part: unknown): part is Content =>
+  isPlainObject(part) &&
+  ((part.type === "text" && typeof part.text === "string") ||
+    (part.type === "image" && typeof part.ref === "string" && typeof part.mediaType === "string") ||
+    (part.type === "provider" && typeof part.vendor === "string"));
+
+/**
+ * A result the log and every provider can take. A tool or plugin that returns something else (nothing, a string, content that is not a list,
+ * parts that are not parts) gets its usable text kept and a note; without this one bad return stops the run, and because the call stays open,
+ * every later run repeats the call and stops again.
+ */
+function validResult(value: unknown): ToolResult {
+  if (typeof value === "string") return { content: [{ type: "text", text: value }] };
+  if (!isPlainObject(value) || !Array.isArray(value.content)) return errorResult(INVALID_RESULT);
+  const parts = value.content.filter(isPart);
+  if (parts.length === value.content.length) return value as unknown as ToolResult;
+  return { ...(value as unknown as ToolResult), content: parts.length > 0 ? parts : [{ type: "text", text: INVALID_RESULT }] };
 }
 
 function toContent(input: UserInput): Content[] {
@@ -312,8 +332,9 @@ export function createKernel(config: KernelConfig): Kernel {
     async function executeCall(call: ToolCall): Promise<ToolResult> {
       const tool = toolByName.get(call.name);
       if (!tool) return errorResult(`Tool '${call.name}' is not available.`);
-      const { decision, args } = await hooks.toolBefore(call, { log, env: config.env, signal: controller.signal, tool: (name) => toolByName.get(name) });
-      if (controller.signal.aborted) return errorResult(CANCELLED_RESULT);
+      const checked = await untilAborted(hooks.toolBefore(call, { log, env: config.env, signal: controller.signal, tool: (name) => toolByName.get(name) }), controller.signal);
+      if (checked === ABORTED || controller.signal.aborted) return errorResult(CANCELLED_RESULT);
+      const { decision, args } = checked;
       if (decision.kind === "deny") return errorResult(`Not allowed: ${decision.reason}`);
 
       emit({ type: "tool_start", call: { ...call, args } });
@@ -330,7 +351,8 @@ export function createKernel(config: KernelConfig): Kernel {
       // A cancel ends the wait even when a wrapper never answers (it gets no signal); what it returns later is ignored.
       const ran = await untilAborted(hooks.toolRun({ ...call, args }, base), controller.signal);
       if (ran === ABORTED) return errorResult(CANCELLED_RESULT);
-      return hooks.toolAfter(call, ran);
+      // tools and wrappers written in plain JavaScript can return anything; what goes into the log must be a result
+      return validResult(hooks.toolAfter(call, validResult(ran)));
     }
 
     async function finishCall(call: ToolCall): Promise<void> {

@@ -122,6 +122,10 @@ export function createHookSet(plugins: readonly Plugin[], builtinTools: readonly
           const decision = await handler({ ...call, args }, context);
           if (!decision || decision.kind === "allow") continue;
           if (decision.kind === "deny") return { decision, args };
+          // a call runs only with one JSON object as its arguments; a check that rewrites them into anything else has failed
+          if (typeof decision.args !== "object" || decision.args === null || Array.isArray(decision.args)) {
+            throw new Error(`it changed the arguments into ${Array.isArray(decision.args) ? "an array" : decision.args === null ? "null" : typeof decision.args}, not an object`);
+          }
           args = decision.args;
         } catch (error) {
           report(plugin, "tool.before", error);
