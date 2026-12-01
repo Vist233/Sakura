@@ -742,6 +742,42 @@ describe("session controller", () => {
   describe("Shift+Tab review mode", () => {
     const tool = { name: "bash", args: { command: "sleep 0.3" } };
 
+    it("a prompt sent while the run's tail reopens the session waits for it (formal/Session.tla)", async () => {
+      const seen: string[] = [];
+      let ctl: Controller | undefined;
+      let last: unknown;
+      const r = await rig(sandbox, [{ toolCalls: [tool] }, { text: "done" }, { toolCalls: [tool] }, { text: "second answer" }], {
+        onChanged: () => {
+          if (!ctl) return;
+          const now = ctl.current();
+          if (now !== last) seen.push(`session replaced while working=${ctl.statusInfo().working}`);
+          last = now;
+        },
+      });
+      ctl = r.controller;
+      last = r.controller.current();
+      const running = r.controller.submit("go");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await r.controller.cyclePermissions(); // pending: applied in the run's tail
+      let second: Promise<void> | undefined;
+      const stop = r.controller.driver.onEvent((event) => {
+        if (event.type === "run_end" && second === undefined) {
+          second = new Promise<void>((resolve) =>
+            setImmediate(() => {
+              r.controller.submit("next").then(resolve, resolve);
+            }),
+          );
+        }
+      });
+      await running;
+      await second;
+      stop();
+      assert.ok(!seen.includes("session replaced while working=true"), seen.join("; "));
+      assert.ok(r.texts().includes("A:second answer"), r.texts().join("|"));
+      assert.equal(r.controller.statusInfo().permissions, "auto");
+      await r.controller.close();
+    });
+
     it("switches at once when idle and says so in one line", async () => {
       const r = await rig(sandbox, []);
       await r.controller.submit("/permissions auto");

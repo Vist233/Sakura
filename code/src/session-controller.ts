@@ -239,22 +239,33 @@ export function createController(deps: ControllerDeps): Controller {
 
   // ---------- running ----------
 
+  // After the driver stops working, runInput still has awaits (context, store, a pending reopen). Until they end the
+  // session may be replaced, so a new run, an idle compaction or a permission change waits as during the run.
+  let settling: Promise<void> | undefined;
+
   async function runInput(input: UserInput | undefined, options?: { compact?: boolean }): Promise<RunResult> {
     const active = requireSession();
     let next: UserInput | undefined = input;
     let outcome: RunOutcome;
+    let settled!: () => void;
     for (;;) {
       outcome = await driver.run(active.agent, next, options?.compact ? { compact: true } : undefined);
+      settling ??= new Promise<void>((resolve) => (settled = resolve));
       reportEnd(outcome.result);
       await refreshContext();
       if (outcome.leftover.length === 0 || outcome.result.reason !== "done") break;
       next = outcome.leftover.map((item) => item.text).join("\n\n");
       options = undefined;
     }
-    if (meta) meta = await store.update(meta.id, {});
-    await applyPendingPermissions();
-    persister.flush();
-    scheduler.poke();
+    try {
+      if (meta) meta = await store.update(meta.id, {});
+      await applyPendingPermissions();
+      persister.flush();
+      scheduler.poke();
+    } finally {
+      settling = undefined;
+      settled?.();
+    }
     return outcome.result;
   }
 
@@ -381,6 +392,7 @@ export function createController(deps: ControllerDeps): Controller {
       if (slash) return dispatchSlash(slash.name, slash.args);
       if (text.startsWith("!") && text.length > 1 && !text.startsWith("!!")) return runShellForUser(text.slice(1).trim());
       if (launching) await launching;
+      while (settling && !driver.working) await settling;
       if (driver.working) {
         const mentioned = await expandMentions(text, deps.cwd, deps.home);
         const expanded = mentioned.images.length === 0 ? mentioned.text : `${mentioned.text}\nImage files (open them with the read tool):\n${mentioned.images.map((path) => `- ${path}`).join("\n")}`;
@@ -393,10 +405,10 @@ export function createController(deps: ControllerDeps): Controller {
     runPrompt: (text) => startPrompt(text),
     cancel: () => driver.cancel(),
     async compactIdle(minTokens, idleMinutes) {
-      if (!session || driver.working || launching) return false;
+      if (!session || driver.working || launching || settling) return false;
       const active = session;
       const before = (await active.agent.context()).tokens;
-      if (session !== active || driver.working || launching) return false;
+      if (session !== active || driver.working || launching || settling) return false;
       if (before < Math.max(MIN_COMPACT_TOKENS, minTokens)) return false;
       let compacted = false;
       const stop = driver.onEvent((event) => {
@@ -416,7 +428,7 @@ export function createController(deps: ControllerDeps): Controller {
     },
     async cyclePermissions() {
       const next = nextPermission(pendingPermissions ?? choice.permissions);
-      if (driver.working || launching) {
+      if (driver.working || launching || settling) {
         pendingPermissions = next === choice.permissions ? undefined : next;
         return surface.changed();
       }
