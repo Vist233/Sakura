@@ -41,10 +41,10 @@ for file in $(printf '%s\n' "$new" | cut -f1 | sort -u); do
   case $file in
   "$node_test_dir"/*)
     rel=${file#"$node_test_dir"/}
-    (cd "$wt/$node_test_dir" && node --disable-warning=ExperimentalWarning --test --test-name-pattern="$pattern" "$rel") >"$wt/red.log" 2>&1 && r=0 || r=1
+    (cd "$wt/$node_test_dir" && NO_COLOR=1 FORCE_COLOR=0 node --disable-warning=ExperimentalWarning --test --test-name-pattern="$pattern" "$rel") >"$wt/red.log" 2>&1 && r=0 || r=1
     failed=$(sed -n 's/^ℹ fail \([0-9]*\)/\1/p' "$wt/red.log" | tail -1) ;;
   *)
-    (cd "$wt" && npx vitest run "$file" -t "$pattern") >"$wt/red.log" 2>&1 && r=0 || r=1
+    (cd "$wt" && NO_COLOR=1 FORCE_COLOR=0 npx vitest run "$file" -t "$pattern") >"$wt/red.log" 2>&1 && r=0 || r=1
     failed=$(sed -n 's/.*Tests  *\([0-9]*\) failed.*/\1/p' "$wt/red.log" | tail -1) ;;
   esac
   if [ $r = 0 ]; then

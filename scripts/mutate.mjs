@@ -6,6 +6,7 @@
 // The source file is always restored, also when the run is interrupted.
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { stripVTControlCharacters } from "node:util";
 
 const MUTATIONS = [
   {
@@ -150,11 +151,12 @@ for (const mutation of selected) {
   let outcome;
   try {
     const [command, args] = mutation.runner === "node" ? [process.execPath, ["--disable-warning=ExperimentalWarning", "--test", ...mutation.tests]] : ["npx", ["vitest", "run", ...mutation.tests]];
-    execFileSync(command, args, { stdio: "pipe", encoding: "utf8", timeout: 300_000 });
+    const env = { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0" }; // CI turns colours on; they split the counts
+    execFileSync(command, args, { stdio: "pipe", encoding: "utf8", timeout: 300_000, env });
     outcome = "SURVIVED";
   } catch (error) {
     // Caught only when a test failed. A crash, a build error or a timeout proves nothing about the rule.
-    const output = `${error.stdout ?? ""}${error.stderr ?? ""}`;
+    const output = stripVTControlCharacters(`${error.stdout ?? ""}${error.stderr ?? ""}`);
     const failed = Number(output.match(/ℹ fail (\d+)/)?.[1] ?? output.match(/Tests\s+(\d+) failed/)?.[1] ?? 0);
     outcome = error.signal ? "TIMEOUT" : failed > 0 ? "caught" : "CRASHED";
   } finally {
