@@ -37,3 +37,37 @@ jobs:
       - run: node dist/sdk/cli.js --help
       - run: npm --prefix code run build
       - run: node code/dist/code/bin/sakuracode.mjs --version
+
+  # The checks that prove the tests bite: TLA+ models (today's rules pass, old rules must be violated),
+  # mutations (each fixed bug put back must make a test fail), and red on base (a source change brings a test
+  # that fails on the commit before it). A skipped step fails here (CI is set).
+  proofs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            code/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: npm ci
+      - run: npm ci --prefix code
+      - run: sh formal/check.sh
+      - run: node scripts/mutate.mjs
+      - name: red on base
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          NO_TEST: ${{ contains(github.event.pull_request.labels.*.name, 'no-test') && '1' || '' }}
+        run: |
+          if [ -z "$BASE" ] || [ "$BASE" = 0000000000000000000000000000000000000000 ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "red on base: no earlier commit to compare with"; exit 0
+          fi
+          sh scripts/red-on-base.sh "$BASE" HEAD

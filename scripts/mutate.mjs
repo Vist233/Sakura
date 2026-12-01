@@ -147,17 +147,20 @@ for (const mutation of selected) {
   }
   restore = () => writeFileSync(mutation.file, original);
   writeFileSync(mutation.file, original.replace(mutation.from, mutation.to));
-  let caught;
+  let outcome;
   try {
-    if (mutation.runner === "node") execFileSync(process.execPath, ["--disable-warning=ExperimentalWarning", "--test", ...mutation.tests], { stdio: "ignore", timeout: 300_000 });
-    else execFileSync("npx", ["vitest", "run", ...mutation.tests], { stdio: "ignore", timeout: 300_000 });
-    caught = false;
-  } catch {
-    caught = true;
+    const [command, args] = mutation.runner === "node" ? [process.execPath, ["--disable-warning=ExperimentalWarning", "--test", ...mutation.tests]] : ["npx", ["vitest", "run", ...mutation.tests]];
+    execFileSync(command, args, { stdio: "pipe", encoding: "utf8", timeout: 300_000 });
+    outcome = "SURVIVED";
+  } catch (error) {
+    // Caught only when a test failed. A crash, a build error or a timeout proves nothing about the rule.
+    const output = `${error.stdout ?? ""}${error.stderr ?? ""}`;
+    const failed = Number(output.match(/ℹ fail (\d+)/)?.[1] ?? output.match(/Tests\s+(\d+) failed/)?.[1] ?? 0);
+    outcome = error.signal ? "TIMEOUT" : failed > 0 ? "caught" : "CRASHED";
   } finally {
     restoreNow();
   }
-  rows.push([mutation.id, caught ? "caught" : "SURVIVED"]);
+  rows.push([mutation.id, outcome]);
 }
 
 for (const [id, outcome] of rows) console.log(`${outcome.padEnd(10)} ${id}`);
