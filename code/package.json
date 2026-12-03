@@ -20,7 +20,7 @@
   ],
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning bin/sakuracode.mjs",
-    "test": "node --disable-warning=ExperimentalWarning --test --test-concurrency=2 \"test/**/*.test.ts\"",
+    "test": "node --disable-warning=ExperimentalWarning --test --test-concurrency=2 --test-timeout=180000 \"test/**/*.test.ts\"",
     "typecheck": "tsc -p tsconfig.json",
     "build": "node ../scripts/build-sdk.mjs --code",
     "prepack": "npm run build"

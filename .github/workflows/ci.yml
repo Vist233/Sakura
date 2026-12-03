@@ -17,6 +17,7 @@ jobs:
         os: [ubuntu-latest, macos-latest]
         node: ["22", "24", "26"]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20 # a normal run takes 3; a stuck one must not use the quota
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -43,6 +44,7 @@ jobs:
   # that fails on the commit before it). A skipped step fails here (CI is set).
   proofs:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
