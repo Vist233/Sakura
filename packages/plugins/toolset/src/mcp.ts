@@ -25,7 +25,8 @@ export interface McpConnection {
 }
 
 interface Rpc {
-  request(method: string, params?: unknown, timeoutMs?: number): Promise<any>;
+  /** An abort ends the wait at once and tells the server which request to stop (the specification needs its id). */
+  request(method: string, params?: unknown, timeoutMs?: number, signal?: AbortSignal): Promise<any>;
   notify(method: string, params?: unknown): void;
   close(): void;
 }
@@ -86,15 +87,30 @@ function openRpc(config: McpServerConfig): Promise<Rpc> {
       if (!ended && child.stdin.writable) child.stdin.write(`${JSON.stringify(message)}\n`);
     };
     resolve({
-      request: (method, params, timeoutMs = 60_000) =>
+      request: (method, params, timeoutMs = 60_000, signal) =>
         new Promise((done, fail) => {
           if (ended) return fail(new Error("the server is not running"));
+          if (signal?.aborted) return fail(new Error("the run was cancelled"));
           const id = ++nextId;
+          const onAbort = () => {
+            if (!waiting.delete(id)) return;
+            clearTimeout(timer);
+            send({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: id, reason: "the run was cancelled" } });
+            fail(new Error("the run was cancelled"));
+          };
           const timer = setTimeout(() => {
             waiting.delete(id);
+            signal?.removeEventListener("abort", onAbort);
             fail(new Error(`no answer to ${method} within ${Math.round(timeoutMs / 1000)} seconds`));
           }, timeoutMs);
-          waiting.set(id, { resolve: done, reject: fail, timer });
+          const settle =
+            <T>(finish: (value: T) => void) =>
+            (value: T) => {
+              signal?.removeEventListener("abort", onAbort);
+              finish(value);
+            };
+          waiting.set(id, { resolve: settle(done), reject: settle(fail), timer });
+          signal?.addEventListener("abort", onAbort, { once: true });
           send({ jsonrpc: "2.0", id, method, ...(params !== undefined ? { params } : {}) });
         }),
       notify: (method, params) => send({ jsonrpc: "2.0", method, ...(params !== undefined ? { params } : {}) }),
@@ -132,15 +148,11 @@ function describeTool(serverName: string, rpc: Rpc, definition: any): Tool {
     effect: readOnly ? "read" : hints.destructiveHint === true ? "irreversible" : hints.openWorldHint === true ? "network" : "exec",
     replay: readOnly || hints.idempotentHint === true ? "safe" : "never",
     async execute(args, { signal }): Promise<ToolResult> {
-      const onAbort = () => rpc.notify("notifications/cancelled", { reason: "the run was cancelled" });
-      signal.addEventListener("abort", onAbort, { once: true });
       try {
-        const result = await rpc.request("tools/call", { name: definition.name, arguments: args ?? {} });
+        const result = await rpc.request("tools/call", { name: definition.name, arguments: args ?? {} }, undefined, signal);
         return { content: toContent(result?.content), ...(result?.isError ? { isError: true } : {}) };
       } catch (error) {
         return { content: [{ type: "text", text: `MCP call failed: ${error instanceof Error ? error.message : String(error)}` }], isError: true };
-      } finally {
-        signal.removeEventListener("abort", onAbort);
       }
     },
   };

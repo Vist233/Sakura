@@ -94,6 +94,27 @@ const MUTATIONS = [
     tests: ["packages/agent/test/hunt-hooks-tools.test.ts"],
   },
   {
+    id: "P1 a cancelled tool that had started is logged as never run",
+    file: "packages/kernel/src/loop.ts",
+    from: "return errorResult(started ? INTERRUPTED_RESULT : CANCELLED_RESULT);",
+    to: "return errorResult(CANCELLED_RESULT);",
+    tests: ["packages/kernel/test/cancel-marker.test.ts"],
+  },
+  {
+    id: "P1b MCP cancel names no request",
+    file: "packages/plugins/toolset/src/mcp.ts",
+    from: 'params: { requestId: id, reason: "the run was cancelled" }',
+    to: 'params: { reason: "the run was cancelled" }',
+    tests: ["packages/plugins/toolset/test/mcp.test.ts"],
+  },
+  {
+    id: "P1c a summary that came with a tool call is stored",
+    file: "packages/kernel/src/loop.ts",
+    from: "if (acted) throw new Error(",
+    to: "if (false) throw new Error(",
+    tests: ["packages/kernel/test/side-request-tools.test.ts"],
+  },
+  {
     id: "BUG-D3 a malformed tool result goes into the log",
     file: "packages/kernel/src/loop.ts",
     from: "return validResult(hooks.toolAfter(call, validResult(ran)));",

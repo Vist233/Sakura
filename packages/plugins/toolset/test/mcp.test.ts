@@ -197,7 +197,13 @@ describe("the protocol exchange, exactly", () => {
         .split("\n")
         .map((line) => JSON.parse(line))
         .filter((message) => message.method === "notifications/cancelled");
-      expect(cancels).toEqual([{ jsonrpc: "2.0", method: "notifications/cancelled", params: { reason: "the run was cancelled" } }]);
+      // the MCP specification requires the id of the request that is cancelled; without it a server cannot tell which one to stop
+      const callId = readFileSync(log, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line))
+        .find((message) => message.method === "tools/call").id;
+      expect(cancels).toEqual([{ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: callId, reason: "the run was cancelled" } }]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -218,12 +224,30 @@ describe("the protocol exchange, exactly", () => {
     }
   });
 
-  it("aborting only tells the server; the call goes on waiting for its answer", async () => {
+  it("aborting ends the wait: the call answers at once and a late reply is ignored", async () => {
     const connection = await connect({ fake: config("hang-call") });
     const controller = new AbortController();
     const pending = find(connection, "mcp__fake__echo").execute({ text: "a" }, context(controller.signal));
     controller.abort();
-    expect(await Promise.race([pending, new Promise((done) => setTimeout(() => done("still waiting"), 300))])).toBe("still waiting");
+    const result = await Promise.race([pending, new Promise((done) => setTimeout(() => done("still waiting"), 300))]);
+    expect(result).toEqual({ content: [{ type: "text", text: "MCP call failed: the run was cancelled" }], isError: true });
+  });
+
+  it("a run that is already cancelled sends nothing to the server", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "mcp-log-"));
+    const log = join(dir, "log.jsonl");
+    try {
+      const connection = await connect({ fake: { ...config("record"), env: { FAKE_MCP_LOG: log } } });
+      const controller = new AbortController();
+      controller.abort();
+      await find(connection, "mcp__fake__echo").execute({ text: "a" }, context(controller.signal));
+      await new Promise((done) => setTimeout(done, 100));
+      const sent = readFileSync(log, "utf8");
+      expect(sent).not.toContain("tools/call");
+      expect(sent).not.toContain("notifications/cancelled");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
