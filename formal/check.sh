@@ -25,10 +25,10 @@ check() { # config expect(pass|violates:<name>); the spec is the config's name u
   *) echo "$out" | grep -q "${2#violates:} is violated" && echo "ok    $1: ${2#violates:} violated as expected" || { echo "FAIL  $1"; failed=1; } ;;
   esac
 }
-check ToolCalls.cfg pass                                   # today: effect once, one result per call
+check ToolCalls.cfg pass                                   # today: effect once, one result per call, no effect after a 'cancelled' result
 check ToolCalls-next-twice.cfg violates:EffectOnce         # before the memoized next: a wrapper calling next twice ran the tool twice
 check ToolCalls-started-after.cfg violates:EffectOnce      # if tool_started were written after the effect
-check ToolCalls-cancel-orphan.cfg violates:NoEffectAfterCancelled  # open: a cancelled call may still finish its effect
+check ToolCalls-cancel-orphan.cfg violates:NoEffectAfterCancelled  # before 2026-12-03: a started tool that finished after the cancel was logged 'cancelled'
 check Session.cfg pass                                     # today: a run only on the live session
 check Session-no-tail-guard.cfg violates:RunOnLiveSession  # before 2026-12-01: a prompt in the run's tail
 check Session-no-recheck.cfg violates:RunOnLiveSession     # idle compaction without the check after its await

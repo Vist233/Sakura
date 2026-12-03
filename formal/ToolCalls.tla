@@ -7,17 +7,20 @@
      Start       the base function passes its aborted check, tool.execute runs
      Effect      the tool's effect happens (twice if next is not memoized)
      Finish      finishCall appends the result
-     AbortReturn untilAborted returns ABORTED: a "cancelled" result is logged
-                 while a running tool may still finish (Orphan)
+     AbortReturn untilAborted returns ABORTED: "cancelled" before the tool
+                 started, "interrupted" after; a running tool may still
+                 finish (Orphan)
      Crash       the process dies: the log stays, running tools die
      Recover     recover: a replay "never" call that was started gets the
                  "interrupted" result, the others run again
    c1 is replay "never" and effectful; c2 may be replayed.
    Constants: StartedFirst (tool_started before the effect, code today),
-   Memoized (a wrapper's second next does not run the tool again).        *)
+   Memoized (a wrapper's second next does not run the tool again),
+   StartedWording (a cancel that ends the wait for a started tool logs
+   "interrupted", the crash wording, since the tool may still finish).    *)
 EXTENDS Naturals, Sequences, FiniteSets
 
-CONSTANTS StartedFirst, Memoized
+CONSTANTS StartedFirst, Memoized, StartedWording
 
 Calls == {"c1", "c2"}
 Order == <<"c1", "c2">>
@@ -71,7 +74,7 @@ Finish(c) ==
 
 AbortReturn(c) ==
   /\ phase = "running" /\ aborted /\ pc[c] \in {"begun", "running"}
-  /\ log' = Append(log, Res(c, "cancelled"))
+  /\ log' = Append(log, Res(c, IF pc[c] = "running" /\ StartedWording THEN "interrupted" ELSE "cancelled"))
   /\ pc' = [pc EXCEPT ![c] = IF pc[c] = "running" THEN "orphan" ELSE "done"]
   /\ UNCHANGED <<eff, late, aborted, phase, crashed>>
 
@@ -102,6 +105,6 @@ Spec == Init /\ [][Next]_vars
 EffectOnce == eff["c1"] <= 1
 \* Every call gets at most one result.
 OneResult == \A c \in Calls : Cardinality(Results(c)) <= 1
-\* No tool's effect happens after the log already says it was cancelled.
-NoEffectAfterCancelled == \A c \in Calls : ~late[c]
+\* No tool's effect happens after the log already says it was cancelled (before it started).
+NoEffectAfterCancelled == \A c \in Calls : late[c] => \A i \in Results(c) : log[i].why # "cancelled"
 =============================================================================

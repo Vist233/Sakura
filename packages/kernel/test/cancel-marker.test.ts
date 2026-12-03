@@ -1,3 +1,4 @@
+import type { Plugin } from "../src/index.ts";
 import { describe, expect, it } from "vitest";
 import { delay, finish, roles, setup, text, textOf, tool } from "./helpers.ts";
 
@@ -55,5 +56,33 @@ describe("a cancelled run leaves a note that it was interrupted", () => {
     handle.cancel();
     expect(await roles(built.log)).toEqual(["user", "assistant"]);
     expect(textOf((await built.log.project()).at(-1)!)).toBe("all done");
+  });
+});
+
+// A tool that has started and does not honour the signal can still finish its effect after the cancel (TLA+ `NoEffectAfterCancelled`).
+// The result in the log must not say it never finished: the model could run it again believing nothing happened.
+describe("the result of a cancelled call says whether the tool had started", () => {
+  const resultText = async (log: Parameters<typeof roles>[0]) => {
+    const toolMessage = (await log.project()).find((message) => message.role === "tool");
+    return textOf(toolMessage!);
+  };
+
+  it("a tool that was running may have partially run", async () => {
+    const { kernel, log } = setup({ script: [{ toolCalls: [{ name: "slow", args: {}, id: "c1" }] }, { text: "never" }], tools: [slow()] });
+    const handle = kernel.run(log, "go");
+    await delay(30);
+    handle.cancel();
+    await finish(handle);
+    expect(await resultText(log)).toMatch(/may have partially run/);
+  });
+
+  it("a call whose wrapper never reached the tool was cancelled before it started", async () => {
+    const stuck: Plugin = { name: "queue", setup: (api) => api.on("tool.run", () => new Promise(() => undefined)) };
+    const { kernel, log } = setup({ script: [{ toolCalls: [{ name: "slow", args: {}, id: "c1" }] }, { text: "never" }], tools: [slow()], plugins: [stuck] });
+    const handle = kernel.run(log, "go");
+    await delay(30);
+    handle.cancel();
+    await finish(handle);
+    expect(await resultText(log)).toMatch(/cancelled before this tool finished/);
   });
 });

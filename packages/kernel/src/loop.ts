@@ -337,8 +337,10 @@ export function createKernel(config: KernelConfig): Kernel {
       if (tool.replay === "never" && tool.effect !== "read") {
         await log.append({ type: "tool_started", toolCallId: call.id, toolName: call.name });
       }
+      let started = false;
       const base = async (): Promise<ToolResult> => {
         if (controller.signal.aborted) return errorResult(CANCELLED_RESULT); // a wrapper that answers after a cancel must not run the tool
+        started = true;
         try {
           return await tool.execute(args, { env: config.env, signal: controller.signal, callId: call.id, log, notify: reportChange, watch: watchWork });
         } catch (error) {
@@ -347,7 +349,8 @@ export function createKernel(config: KernelConfig): Kernel {
       };
       // A cancel ends the wait even when a wrapper never answers (it gets no signal); what it returns later is ignored.
       const ran = await untilAborted(hooks.toolRun({ ...call, args }, base), controller.signal);
-      if (ran === ABORTED) return errorResult(CANCELLED_RESULT);
+      // A tool that had started may still finish its effect after the cancel, so it is reported as after a crash.
+      if (ran === ABORTED) return errorResult(started ? INTERRUPTED_RESULT : CANCELLED_RESULT);
       // tools and wrappers written in plain JavaScript can return anything; what goes into the log must be a result
       return validResult(hooks.toolAfter(call, validResult(ran)));
     }
@@ -502,19 +505,22 @@ export function createKernel(config: KernelConfig): Kernel {
 
     // ----- side requests: compaction and the goal check -----
 
-    /** Asks the model something about the conversation without letting it act: tool calls are ignored. */
-    async function ask(messages: Message[], prompt: string): Promise<{ text: string; usage: Usage | undefined }> {
+    /** Asks the model something about the conversation without letting it act: tool calls are not run, and `acted` says whether there were any. */
+    async function ask(messages: Message[], prompt: string): Promise<{ text: string; usage: Usage | undefined; acted: boolean }> {
       let text = "";
       let usage: Usage | undefined;
+      let acted = false;
       for await (const event of streamReply([...messages, userMessage([{ type: "text", text: prompt }])], { turn: false })) {
         if (event.type === "text_delta") text += event.delta;
         else if (event.type === "usage") usage = event.usage;
+        else if (event.type === "tool_call" || event.type === "tool_call_truncated") acted = true;
         else if (event.type === "restart") {
           text = "";
           usage = undefined;
+          acted = false;
         }
       }
-      return { text, usage };
+      return { text, usage, acted };
     }
 
     /** Replaces old history with a summary. Returns false when nothing was compacted. */
@@ -528,7 +534,8 @@ export function createKernel(config: KernelConfig): Kernel {
       const before = await log.project(plan.firstKeptEntryId);
       const tokensBefore = contextTokens(await log.project());
       const prompt = previous?.type === "compaction" ? fill(prompts.compactUpdate, { previous_summary: previous.summary }) : prompts.compactFirst;
-      const { text, usage } = await ask(before, prompt);
+      const { text, usage, acted } = await ask(before, prompt);
+      if (acted) throw new Error("the model answered the summary request with a tool call; its text is not a summary");
       if (text.trim() === "") return false;
       if (usage) await log.append({ type: "usage", kind: "compaction", usage });
       await log.append({ type: "compaction", summary: text.trim(), firstKeptEntryId: plan.firstKeptEntryId, tokensBefore });
