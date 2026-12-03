@@ -73,4 +73,51 @@ describe("checkBoundaries", () => {
     });
     expect(checkBoundaries(root)).toHaveLength(3);
   });
+
+  // Recurring classes found by the skills pass (docs/61 P2): imports outside packages/, provider names, bare awaits in the loop.
+  describe("outside packages/", () => {
+    it("code/src may import the SDK entries and the ACP library, nothing else", () => {
+      const root = makeRepo({
+        "code/src/a.ts": 'import { x } from "../../sdk/index.ts";\nimport { y } from "../../sdk/testing.ts";\nimport z from "@agentclientprotocol/sdk";',
+        "code/src/b.ts": 'import { k } from "@sakura/kernel";',
+        "code/src/c.ts": 'import { k } from "../../packages/kernel/src/index.ts";',
+        "code/src/d.ts": 'import l from "left-pad";',
+      });
+      const found = checkBoundaries(root);
+      expect(found).toHaveLength(3);
+      expect(found.join("\n")).toMatch(/code\/src\/b\.ts/);
+      expect(found.join("\n")).toMatch(/code\/src\/c\.ts/);
+      expect(found.join("\n")).toMatch(/code\/src\/d\.ts/);
+    });
+
+    it("sdk and examples import packages by name only", () => {
+      const root = makeRepo({
+        "sdk/index.ts": 'import a from "@sakura/kernel";',
+        "examples/a.ts": 'import b from "../sdk/index.ts";\nimport c from "@sakura/agent";',
+        "sdk/bad.ts": 'import d from "../packages/kernel/src/index.ts";',
+        "examples/bad.ts": 'import e from "left-pad";',
+      });
+      expect(checkBoundaries(root)).toHaveLength(2);
+    });
+  });
+
+  describe("provider and product names", () => {
+    it("are rejected in the provider-neutral packages, even in a comment", () => {
+      const root = makeRepo({
+        "packages/kernel/src/a.ts": "// works like DeepSeek does\nexport const a = 1;",
+        "packages/plugins/tools/src/b.ts": 'const url = "https://api.openai.com";',
+        "packages/llm/src/presets.ts": 'const deepseek = "https://api.deepseek.com";',
+      });
+      expect(checkBoundaries(root)).toHaveLength(2);
+    });
+  });
+
+  describe("the loop", () => {
+    it("awaits plugin hooks only through untilAborted", () => {
+      const ok = makeRepo({ "packages/kernel/src/loop.ts": "const a = await untilAborted(hooks.toolBefore(call), signal);" });
+      expect(checkBoundaries(ok)).toEqual([]);
+      const bad = makeRepo({ "packages/kernel/src/loop.ts": "const a = await hooks.toolBefore(call);" });
+      expect(checkBoundaries(bad)[0]).toContain("untilAborted");
+    });
+  });
 });

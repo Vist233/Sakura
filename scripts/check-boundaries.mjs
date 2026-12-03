@@ -2,7 +2,10 @@
 // - the kernel imports nothing outside itself,
 // - infrastructure packages (llm, env, session, testing) import only the kernel,
 // - plugins import only kernel/llm/env/session and never each other,
-// - nobody reaches into another package's internals (only the package name).
+// - nobody reaches into another package's internals (only the package name),
+// - code/, sdk/ and examples/ reach the framework only through the SDK entries,
+// - provider and product names stay out of the provider-neutral packages,
+// - the loop awaits plugin hooks only through untilAborted (a cancel must end the wait).
 import { readdirSync, readFileSync, statSync, existsSync } from "node:fs";
 import { join, relative } from "node:path";
 import { builtinModules } from "node:module";
@@ -78,9 +81,63 @@ function checkImport(specifier, pkg, file, isTest, root) {
   return `${where}: external dependency '${specifier}' is not allowed (the library has no runtime dependencies)`;
 }
 
-export function checkBoundaries(root) {
+// Where a name may appear: the provider presets (llm), key-format rules (redaction), credits in comments (agent, review), local evals.
+const NAMES_ALLOWED_IN = new Set(["llm", "agent", "evals", "plugin-redaction", "plugin-review"]);
+const PROVIDER_NAMES = /\b(deepseek|moonshot|kimi|qwen|openai|anthropic|claude|gemini|mistral|zhipu|ollama|openrouter)\b/i;
+
+function importsOf(text) {
+  return IMPORT_PATTERNS.flatMap((pattern) => [...text.matchAll(pattern)].map((match) => match[1]));
+}
+
+// code/src, sdk and examples: what each may import. An entry is a bare name prefix or a path inside the repository.
+const ENTRY_RULES = [
+  { dir: "code/src", external: ["@agentclientprotocol/sdk"], paths: ["sdk/index.ts", "sdk/testing.ts"], scoped: false },
+  { dir: "sdk", external: [], paths: [], scoped: true },
+  { dir: "examples", external: [], paths: ["sdk/index.ts", "sdk/testing.ts"], scoped: true },
+];
+
+function checkEntryPoints(root) {
   const violations = [];
+  for (const rule of ENTRY_RULES) {
+    for (const file of listSourceFiles(join(root, rule.dir))) {
+      const where = relative(root, file);
+      for (const specifier of importsOf(readFileSync(file, "utf8"))) {
+        if (specifier.startsWith("node:") || builtinModules.includes(specifier)) continue;
+        if (specifier.startsWith(".")) {
+          const target = relative(root, join(file, "..", specifier));
+          if (target.startsWith(rule.dir + "/") || rule.paths.includes(target)) continue;
+          violations.push(`${where}: '${specifier}' reaches outside ${rule.dir}; use the SDK entries (${rule.paths.join(", ") || "none"})`);
+        } else if (specifier.startsWith(SCOPE)) {
+          if (!rule.scoped || specifier.slice(SCOPE.length).includes("/")) violations.push(`${where}: '${specifier}' is not allowed here`);
+        } else if (!rule.external.includes(specifier)) {
+          violations.push(`${where}: external dependency '${specifier}' is not allowed here`);
+        }
+      }
+    }
+  }
+  return violations;
+}
+
+function checkNames(pkg) {
+  if (NAMES_ALLOWED_IN.has(pkg.id)) return [];
+  return listSourceFiles(join(pkg.dir, "src")).flatMap((file) => {
+    const found = readFileSync(file, "utf8").match(PROVIDER_NAMES);
+    return found ? [`${file}: provider or product name '${found[0]}' in framework code`] : [];
+  });
+}
+
+function checkLoopAwaits(root) {
+  const file = join(root, "packages/kernel/src/loop.ts");
+  if (!existsSync(file)) return [];
+  return readFileSync(file, "utf8")
+    .split("\n")
+    .flatMap((line, index) => (/\bawait\s+hooks\./.test(line) ? [`packages/kernel/src/loop.ts:${index + 1}: a plugin hook is awaited without untilAborted`] : []));
+}
+
+export function checkBoundaries(root) {
+  const violations = [...checkEntryPoints(root), ...checkLoopAwaits(root)];
   for (const pkg of discoverPackages(root)) {
+    violations.push(...checkNames(pkg).map((line) => relative(root, line.split(": ")[0]) + ": " + line.split(": ").slice(1).join(": ")));
     for (const folder of ["src", "test"]) {
       const isTest = folder === "test";
       for (const file of listSourceFiles(join(pkg.dir, folder))) {
