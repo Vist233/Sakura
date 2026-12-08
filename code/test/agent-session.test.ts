@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { openAgentSession } from "../src/agent-session.ts";
 import { DEFAULT_SETTINGS } from "../src/config.ts";
+import { projectMemoryKey } from "../src/framework.ts";
 import { createRunDriver } from "../src/run-driver.ts";
 import { createTranscript } from "../src/transcript.ts";
 import { makeSandbox } from "./support/harness.ts";
@@ -149,6 +151,112 @@ describe("agent session", () => {
       assert.match(notices[0]!, /response_headers.*ECONNRESET/);
     } finally {
       await session.close();
+    }
+  });
+
+  it("loads the project MEMORY.md by default and skips it when SAKURA_DISABLE_MEMORY=1", async () => {
+    const sakuraHome = join(sandbox.directory, ".sakura-home");
+    const memoryDir = join(sakuraHome, "projects", projectMemoryKey(sandbox.directory), "memory");
+    mkdirSync(memoryDir, { recursive: true });
+    writeFileSync(join(memoryDir, "MEMORY.md"), "- remember: run check before release\n");
+
+    const enabledClient = scriptedClient([{ text: "ok" }]);
+    const enabled = await openAgentSession({
+      settings: DEFAULT_SETTINGS,
+      provider: "scripted",
+      sessionId: "mem-on",
+      sessionFile: join(sandbox.directory, "mem-on.jsonl"),
+      cwd: sandbox.directory,
+      permissions: "full-access",
+      redaction: false,
+      env: { SAKURA_HOME: sakuraHome },
+      clients: { agent: enabledClient, reviewer: scriptedClient([]) },
+    });
+    try {
+      await createRunDriver(createTranscript()).run(enabled.agent, "hi");
+      const first = enabledClient.requests[0]!.messages[0]!;
+      const text = first.content.map((part) => (part.type === "text" ? part.text : "")).join("");
+      assert.match(text, /remember: run check before release/);
+    } finally {
+      await enabled.close();
+    }
+
+    const disabledClient = scriptedClient([{ text: "ok" }]);
+    const disabled = await openAgentSession({
+      settings: DEFAULT_SETTINGS,
+      provider: "scripted",
+      sessionId: "mem-off",
+      sessionFile: join(sandbox.directory, "mem-off.jsonl"),
+      cwd: sandbox.directory,
+      permissions: "full-access",
+      redaction: false,
+      env: { SAKURA_HOME: sakuraHome, SAKURA_DISABLE_MEMORY: "1" },
+      clients: { agent: disabledClient, reviewer: scriptedClient([]) },
+    });
+    try {
+      await createRunDriver(createTranscript()).run(disabled.agent, "hi");
+      const allText = disabledClient.requests[0]!.messages.flatMap((m) => m.content)
+        .map((part) => (part.type === "text" ? part.text : ""))
+        .join("\n");
+      assert.doesNotMatch(allText, /remember: run check before release/);
+    } finally {
+      await disabled.close();
+    }
+  });
+
+  it("loads project and user SKILL.md index by default and skips it when SAKURA_DISABLE_SKILLS=1", async () => {
+    const sakuraHome = join(sandbox.directory, ".sakura-home");
+    const projectSkillDir = join(sandbox.directory, ".agents", "skills", "repo-demo");
+    const userSkillDir = join(sakuraHome, "skills", "user-demo");
+    mkdirSync(projectSkillDir, { recursive: true });
+    mkdirSync(userSkillDir, { recursive: true });
+    writeFileSync(join(projectSkillDir, "SKILL.md"), "---\nname: repo-demo\ndescription: Repo workflow\n---\nBODY_HIDDEN\n");
+    writeFileSync(join(userSkillDir, "SKILL.md"), "---\nname: user-demo\ndescription: Global helper\n---\n");
+
+    const enabledClient = scriptedClient([{ text: "ok" }]);
+    const enabled = await openAgentSession({
+      settings: DEFAULT_SETTINGS,
+      provider: "scripted",
+      sessionId: "skills-on",
+      sessionFile: join(sandbox.directory, "skills-on.jsonl"),
+      cwd: sandbox.directory,
+      permissions: "full-access",
+      redaction: false,
+      env: { SAKURA_HOME: sakuraHome },
+      clients: { agent: enabledClient, reviewer: scriptedClient([]) },
+    });
+    try {
+      await createRunDriver(createTranscript()).run(enabled.agent, "hi");
+      const allText = enabledClient.requests[0]!.messages.flatMap((m) => m.content)
+        .map((part) => (part.type === "text" ? part.text : ""))
+        .join("\n");
+      assert.match(allText, /repo-demo: Repo workflow/);
+      assert.match(allText, /user-demo: Global helper/);
+      assert.doesNotMatch(allText, /BODY_HIDDEN/);
+    } finally {
+      await enabled.close();
+    }
+
+    const disabledClient = scriptedClient([{ text: "ok" }]);
+    const disabled = await openAgentSession({
+      settings: DEFAULT_SETTINGS,
+      provider: "scripted",
+      sessionId: "skills-off",
+      sessionFile: join(sandbox.directory, "skills-off.jsonl"),
+      cwd: sandbox.directory,
+      permissions: "full-access",
+      redaction: false,
+      env: { SAKURA_HOME: sakuraHome, SAKURA_DISABLE_SKILLS: "1" },
+      clients: { agent: disabledClient, reviewer: scriptedClient([]) },
+    });
+    try {
+      await createRunDriver(createTranscript()).run(disabled.agent, "hi");
+      const allText = disabledClient.requests[0]!.messages.flatMap((m) => m.content)
+        .map((part) => (part.type === "text" ? part.text : ""))
+        .join("\n");
+      assert.doesNotMatch(allText, /repo-demo: Repo workflow/);
+    } finally {
+      await disabled.close();
     }
   });
 });

@@ -1,6 +1,6 @@
 {
   "name": "sakura-agent",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "license": "MIT",
   "type": "module",
   "workspaces": [
@@ -11,7 +11,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "check:boundaries": "node scripts/check-boundaries.mjs",
-    "check": "npm run check:boundaries && npm run typecheck && npm run lint && npm run format:check && npm test",
+    "check:skills": "node scripts/lint-skills.mjs",
+    "check": "npm run check:boundaries && npm run check:skills && npm run typecheck && npm run lint && npm run format:check && npm test",
     "coverage": "vitest run --coverage --coverage.provider=v8 --coverage.reporter=text --coverage.include='packages/**/src/**' --coverage.exclude='**/rules.gen.ts'",
     "test:unit": "vitest run --project unit",
     "test:contract": "vitest run --project contract",

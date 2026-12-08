@@ -26,6 +26,8 @@ sakuracode "explain this repository"
 | Working directory | The agent starts in the directory where you launched the command and **may go anywhere**. Nothing is restricted to the directory and no outside-directory rule is enabled. (`-C DIR` only changes where it starts.) |
 | Review | **On.** The default uses hard rules and a reviewer model. Select `manual` to approve or reject each tool call yourself. |
 | Redaction | **Off.** Turn it on with `--redact`, `redaction = true` in the config, or `/redaction on`. It hides secrets from the model provider; the session file on disk keeps the real values. |
+| Memory | **On.** Loads the project's bounded `MEMORY.md` index (up to 200 lines / 25 KB) from `~/.sakura/projects/<key>/memory/` when present. Set `SAKURA_DISABLE_MEMORY=1` to turn it off. |
+| Skills | **On.** Loads a compact `name + description` index from `.agents/skills/` and `~/.sakura/skills/` (`SKILL.md` frontmatter); full skill files are read on demand. Set `SAKURA_DISABLE_SKILLS=1` to turn it off. |
 | Output | Markdown. |
 | Thinking | **Medium** when the selected compatibility preset supports reasoning; otherwise no effort setting is sent. Use `--thinking off` to request no reasoning on a supported model. |
 | Idle compaction | **Off.** Turn it on with `auto_compact_idle = true`: after 5 minutes without activity, contexts of at least 20,000 tokens are compacted. Activity resets the timer; running work and a nonempty prompt defer it. Compaction when the context fills is always on. |

@@ -1,13 +1,16 @@
 // Creating and closing a framework agent for one choice of provider, model, permissions and session file.
 // Switching the provider or the permissions means closing this and opening another on the same session file.
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { buildGuards } from "./permissions.ts";
 import type { PermissionName } from "./permissions.ts";
 import type { RequestApproval } from "./manual-approval.ts";
+import { configDirectory } from "./config.ts";
 import type { Settings } from "./config.ts";
 import { allProviders, buildModelConfig, providerThinkingLevels } from "./providers.ts";
 import { resolveThinkingLevel } from "./thinking.ts";
 import { createToolOutputObserver } from "./tool-output.ts";
-import { corePlugins, createAgent, createChatClient, limitsPlugin } from "./framework.ts";
+import { corePlugins, createAgent, createChatClient, limitsPlugin, memoryPlugin, projectMemoryKey, skillsPlugin } from "./framework.ts";
 import type { Agent, AgentConfig, Environment, LlmClient, ModelConfig, Plugin, ThinkingLevel } from "./framework.ts";
 
 export interface AgentSessionRequest {
@@ -64,12 +67,14 @@ export async function openAgentSession(request: AgentSessionRequest): Promise<Ag
 
   const environment = await request.makeEnvironment?.();
   const output = createToolOutputObserver();
+  const memory = defaultMemoryPlugin(request);
+  const skills = defaultSkillsPlugin(request);
   const config: AgentConfig = {
     model: modelConfig ?? agentClient,
     ...(environment ? { environment } : {}),
     cwd: request.cwd,
     sessionFile: request.sessionFile,
-    plugins: [...withTimeLimit(corePlugins(), request.timeLimitSeconds), ...guards.plugins, output.plugin, ...(request.extraPlugins ?? [])],
+    plugins: [...withTimeLimit(corePlugins(), request.timeLimitSeconds), ...(memory ? [memory] : []), ...(skills ? [skills] : []), ...guards.plugins, output.plugin, ...(request.extraPlugins ?? [])],
     onToolOutput: output.observe,
     bashSoftTimeoutMs: BASH_FOREGROUND_LIMIT_MS,
     rules: [MARKDOWN_RULE],
@@ -117,4 +122,16 @@ export type AgentSessionFactory = (request: AgentSessionRequest) => Promise<Agen
 /** The built-in plugins with the limits plugin given the time limit, when there is one (it stays in its place in the list). */
 function withTimeLimit(plugins: Plugin[], seconds: number | undefined): Plugin[] {
   return seconds === undefined ? plugins : plugins.map((plugin) => (plugin.name === "limits" ? limitsPlugin({ maxRunSeconds: seconds }) : plugin));
+}
+
+function defaultMemoryPlugin(request: AgentSessionRequest): Plugin | undefined {
+  if (request.env.SAKURA_DISABLE_MEMORY === "1") return undefined;
+  const dir = join(configDirectory(request.env, homedir()), "projects", projectMemoryKey(request.cwd), "memory");
+  return memoryPlugin({ dir });
+}
+
+function defaultSkillsPlugin(request: AgentSessionRequest): Plugin | undefined {
+  if (request.env.SAKURA_DISABLE_SKILLS === "1") return undefined;
+  const dirs = [join(request.cwd, ".agents", "skills"), join(configDirectory(request.env, homedir()), "skills")];
+  return skillsPlugin({ dirs });
 }

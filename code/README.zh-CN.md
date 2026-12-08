@@ -26,6 +26,8 @@ sakuracode "解释一下这个仓库"
 | 工作目录 | Agent 从你启动命令的目录开始，并且**可以去任何地方**。没有任何东西被限制在这个目录里，也没有启用"目录之外"的规则。（`-C DIR` 只改变起点。） |
 | 审核 | **开启。** 默认使用硬规则和审核模型。选择 `manual` 后，每次工具调用由你允许或拒绝。 |
 | 脱敏 | **关闭。** 用 `--redact`、配置里的 `redaction = true` 或 `/redaction on` 开启。它向模型服务商隐藏密钥；磁盘上的会话文件保留真实内容。 |
+| 记忆 | **开启。** 若 `~/.sakura/projects/<key>/memory/MEMORY.md` 存在，启动时加载有界索引（最多 200 行 / 25 KB）。设 `SAKURA_DISABLE_MEMORY=1` 可关闭。 |
+| 技能 | **开启。** 扫描 `.agents/skills/` 与 `~/.sakura/skills/` 中的 `SKILL.md` frontmatter，仅注入紧凑的 `name + description` 索引，正文按需读取。设 `SAKURA_DISABLE_SKILLS=1` 可关闭。 |
 | 输出 | Markdown。 |
 | 思考 | 所选兼容预设支持推理时，默认 **medium**；否则不发送思考档位。在支持的模型上用 `--thinking off` 请求关闭推理。 |
 | 空闲压缩 | **关闭。** 用 `auto_compact_idle = true` 开启：连续空闲 5 分钟且上下文至少有 20,000 tokens 时压缩。活动会重置计时；正在运行或输入框有文字时延后。上下文快满时的压缩始终开启。 |

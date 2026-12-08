@@ -133,7 +133,7 @@ const agent = await createAgent({
 ```text
 Products   Sakura Code · Infinity · evaluations
 Assembly   createAgent · corePlugins · compose
-Plugins    context · tools · resilience · limits · review · redaction · agents · toolset · trace
+Plugins    context · memory · skills · tools · resilience · limits · review · redaction · agents · toolset · trace
 Core       kernel · llm · env · session · testing
 Data       model records · compatibility · image formats · context window
 ```
