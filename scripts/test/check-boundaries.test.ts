@@ -113,11 +113,31 @@ describe("checkBoundaries", () => {
   });
 
   describe("the loop", () => {
-    it("awaits plugin hooks only through untilAborted", () => {
-      const ok = makeRepo({ "packages/kernel/src/loop.ts": "const a = await untilAborted(hooks.toolBefore(call), signal);" });
-      expect(checkBoundaries(ok)).toEqual([]);
-      const bad = makeRepo({ "packages/kernel/src/loop.ts": "const a = await hooks.toolBefore(call);" });
-      expect(checkBoundaries(bad)[0]).toContain("untilAborted");
+    const hooks = {
+      "packages/kernel/src/hooks.ts":
+        "export interface HookSet {\n  toolBefore(call: ToolCall): Promise<Decision>;\n  toolRun(call: ToolCall, base: () => Promise<R>): Promise<R>;\n  toolAfter(call: ToolCall, result: R): R;\n}",
+    };
+    const loop = (source: string) => checkBoundaries(makeRepo({ ...hooks, "packages/kernel/src/loop.ts": source }));
+
+    it("accepts async hooks passed to untilAborted and sync hooks called directly", () => {
+      expect(loop("const a = await untilAborted(hooks.toolBefore(call), signal);\nconst r = hooks.toolAfter(call, x);")).toEqual([]);
+    });
+
+    it("rejects an async hook awaited directly", () => {
+      expect(loop("const a = await hooks.toolBefore(call);")[0]).toContain("untilAborted");
+    });
+
+    it("rejects an async hook whose promise is kept and awaited later", () => {
+      expect(loop("const pending = hooks.toolRun(call, base);\nconst ran = await pending;")[0]).toContain("hooks.toolRun");
+    });
+
+    it("finds the async hooks in HookSet, so a new one is covered without editing the check", () => {
+      const withNew = { "packages/kernel/src/hooks.ts": `${hooks["packages/kernel/src/hooks.ts"].slice(0, -1)}  approve(call: ToolCall): Promise<boolean>;\n}` };
+      expect(checkBoundaries(makeRepo({ ...withNew, "packages/kernel/src/loop.ts": "await hooks.approve(call);" }))[0]).toContain("hooks.approve");
+    });
+
+    it("fails when no async hook can be found, instead of checking nothing", () => {
+      expect(checkBoundaries(makeRepo({ "packages/kernel/src/loop.ts": "x" }))[0]).toContain("no async hook");
     });
   });
 });

@@ -5,7 +5,7 @@
 // - nobody reaches into another package's internals (only the package name),
 // - code/, sdk/ and examples/ reach the framework only through the SDK entries,
 // - provider and product names stay out of the provider-neutral packages,
-// - the loop awaits plugin hooks only through untilAborted (a cancel must end the wait).
+// - the loop passes every async plugin hook to untilAborted (a cancel must end the wait).
 import { readdirSync, readFileSync, statSync, existsSync } from "node:fs";
 import { join, relative } from "node:path";
 import { builtinModules } from "node:module";
@@ -118,26 +118,40 @@ function checkEntryPoints(root) {
   return violations;
 }
 
-function checkNames(pkg) {
+function checkNames(pkg, root) {
   if (NAMES_ALLOWED_IN.has(pkg.id)) return [];
   return listSourceFiles(join(pkg.dir, "src")).flatMap((file) => {
     const found = readFileSync(file, "utf8").match(PROVIDER_NAMES);
-    return found ? [`${file}: provider or product name '${found[0]}' in framework code`] : [];
+    return found ? [`${relative(root, file)}: provider or product name '${found[0]}' in framework code`] : [];
   });
 }
 
+// The hooks that return a promise, read from the HookSet interface, so a new async hook is covered without editing this list.
+// Greedy: the return type is the last "): Promise<" on the line (a parameter like `base: () => Promise<R>` is not).
+function asyncHooks(hooksSource) {
+  return [...hooksSource.matchAll(/^\s*(\w+)\(.*\):\s*Promise</gm)].map((match) => match[1]);
+}
+
+// Every call of an async hook in the loop must be the argument of untilAborted (a cancel must end the wait even
+// when a plugin never answers). Calls and awaits split over lines are caught too, since the call itself is checked.
 function checkLoopAwaits(root) {
-  const file = join(root, "packages/kernel/src/loop.ts");
-  if (!existsSync(file)) return [];
-  return readFileSync(file, "utf8")
+  const loop = join(root, "packages/kernel/src/loop.ts");
+  if (!existsSync(loop)) return [];
+  const hooksFile = join(root, "packages/kernel/src/hooks.ts");
+  const names = existsSync(hooksFile) ? asyncHooks(readFileSync(hooksFile, "utf8")) : [];
+  if (names.length === 0) return ["packages/kernel/src/hooks.ts: no async hook found in HookSet; the loop check would check nothing"];
+  const call = new RegExp(`(untilAborted\\(\\s*)?\\bhooks\\.(${names.join("|")})\\b`, "g");
+  return readFileSync(loop, "utf8")
     .split("\n")
-    .flatMap((line, index) => (/\bawait\s+hooks\./.test(line) ? [`packages/kernel/src/loop.ts:${index + 1}: a plugin hook is awaited without untilAborted`] : []));
+    .flatMap((line, index) =>
+      [...line.matchAll(call)].filter((match) => !match[1]).map((match) => `packages/kernel/src/loop.ts:${index + 1}: hooks.${match[2]} returns a promise and must be passed to untilAborted`),
+    );
 }
 
 export function checkBoundaries(root) {
   const violations = [...checkEntryPoints(root), ...checkLoopAwaits(root)];
   for (const pkg of discoverPackages(root)) {
-    violations.push(...checkNames(pkg).map((line) => relative(root, line.split(": ")[0]) + ": " + line.split(": ").slice(1).join(": ")));
+    violations.push(...checkNames(pkg, root));
     for (const folder of ["src", "test"]) {
       const isTest = folder === "test";
       for (const file of listSourceFiles(join(pkg.dir, folder))) {

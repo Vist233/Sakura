@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import type { Server } from "node:http";
+import type { Server, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import type { LlmEvent, LlmRequest } from "@sakura/kernel";
@@ -14,6 +14,15 @@ afterEach(() => {
 
 type Behaviour = "good" | "drop-after-text" | "drop-mid-tool" | "stall" | "stall-after-text" | "no-headers";
 
+/**
+ * Ends the connection in the middle of a chunked reply. A half close (FIN) keeps what was written in order, so the
+ * client always receives it before the cut; destroy() could send a reset that makes the client's system drop data
+ * it had not read yet (seen on Linux CI: the client never saw the text, so no restart was expected).
+ */
+function dropAfterWrite(res: ServerResponse): void {
+  res.socket?.end();
+}
+
 /** A real local HTTP server whose answer depends on which attempt this is. */
 async function serve(behaviours: Behaviour[]): Promise<{ url: string; attempts: () => number }> {
   let attempts = 0;
@@ -26,11 +35,9 @@ async function serve(behaviours: Behaviour[]): Promise<{ url: string; attempts: 
         res.write(sse(chunk({ content: "whole " }), chunk({ content: "reply" }), chunk({}, "stop"), "[DONE]"));
         res.end();
       } else if (behaviour === "drop-after-text") {
-        res.write(sse(chunk({ content: "par" })));
-        setTimeout(() => res.socket?.destroy(), 20);
+        res.write(sse(chunk({ content: "par" })), () => dropAfterWrite(res));
       } else if (behaviour === "drop-mid-tool") {
-        res.write(sse(chunk({ tool_calls: [{ index: 0, id: "t", function: { name: "bash", arguments: '{"command":' } }] })));
-        setTimeout(() => res.socket?.destroy(), 20);
+        res.write(sse(chunk({ tool_calls: [{ index: 0, id: "t", function: { name: "bash", arguments: '{"command":' } }] })), () => dropAfterWrite(res));
       } else if (behaviour === "stall-after-text") {
         res.write(sse(chunk({ content: "par" })));
       } else if (behaviour === "stall") {
