@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { openAgentSession } from "../src/agent-session.ts";
-import { BrowserPackageMissing } from "../src/browser.ts";
+import { BrowserPackageMissing, loadFailure, wantsWindow } from "../src/browser.ts";
 import type { BrowserPackage } from "../src/browser.ts";
 import { ConfigError, DEFAULT_SETTINGS, parseConfig, resolveSettings } from "../src/config.ts";
 import { createLocalEnvironment } from "../src/framework.ts";
@@ -80,7 +80,7 @@ describe("the browser", () => {
         shots: join(sandbox.directory, "s", "shots"),
         chrome: {
           profile: join(sandbox.directory, "home", "browser"),
-          ...(process.env.BROWSER_USE_HEADLESS === "1" || (process.platform === "linux" && !process.env.DISPLAY) ? {} : { headless: false }),
+          ...(wantsWindow(process.platform, process.env, {}) ? { headless: false } : {}),
         },
       },
     ]);
@@ -155,5 +155,30 @@ describe("the browser", () => {
     await assert.rejects(open(scriptedClient([]), { settings: { ...DEFAULT_SETTINGS, browser: true, browserAsked: true }, loadBrowser: missing }), BrowserPackageMissing);
     // a real fault in the package is never hidden
     await assert.rejects(open(scriptedClient([]), { loadBrowser: () => Promise.reject(new Error("broken package")) }), /broken package/);
+  });
+
+  it("tells a missing package from a missing dependency and from an old package", () => {
+    const failure = (code: string, message: string) => Object.assign(new Error(message), { code });
+    assert.ok(loadFailure(failure("ERR_MODULE_NOT_FOUND", "Cannot find package 'sakura-agent-tools' imported from /x")) instanceof BrowserPackageMissing);
+    const dependency = failure("ERR_MODULE_NOT_FOUND", "Cannot find package 'playwright-core' imported from /x/sakura-agent-tools/browser/runner.ts");
+    assert.equal(loadFailure(dependency), dependency);
+    const old = loadFailure(failure("ERR_PACKAGE_PATH_NOT_EXPORTED", 'Package subpath "./browser" is not defined'));
+    assert.ok(old instanceof ConfigError && !(old instanceof BrowserPackageMissing));
+    assert.match((old as Error).message, /too old/);
+  });
+
+  it("opens a window where there is a screen and never with BROWSER_USE_HEADLESS=1", () => {
+    const none = {};
+    assert.equal(wantsWindow("darwin", {}, none), true);
+    assert.equal(wantsWindow("win32", {}, none), true);
+    assert.equal(wantsWindow("linux", {}, none), false);
+    assert.equal(wantsWindow("linux", { DISPLAY: ":0" }, none), true);
+    assert.equal(wantsWindow("linux", { WAYLAND_DISPLAY: "wayland-0" }, none), true);
+    assert.equal(wantsWindow("linux", {}, { findScreen: () => "/usr/bin/Xvfb" }), true);
+    assert.equal(wantsWindow("darwin", { BROWSER_USE_HEADLESS: "1" }, none), false);
+  });
+
+  it("refuses an explicit --browser with a preset that names its own tools", async () => {
+    await assert.rejects(open(scriptedClient([]), { permissions: "read-only", settings: { ...DEFAULT_SETTINGS, browser: true, browserAsked: true }, loadBrowser: fakePackage().load }), ConfigError);
   });
 });

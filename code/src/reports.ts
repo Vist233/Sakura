@@ -38,7 +38,7 @@ export function medianReplyHitRate(entries: readonly LogEntry[]): number | undef
 const percent = (share: number) => `${(share * 100).toFixed(1)}%`;
 
 export interface StatusReportInput {
-  /** The session has the browser tool (asked for, and the permissions leave it in). */
+  /** The session has the browser tool (on by default when the package is installed, and the permissions leave it in). */
   browser: boolean;
   timeLimitSeconds?: number | undefined;
   maxTokens?: number | undefined;

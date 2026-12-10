@@ -71,6 +71,8 @@ export async function openAgentSession(request: AgentSessionRequest): Promise<Ag
   const reviewClient = request.clients?.reviewer ?? agentClient;
   const guards = buildGuards({ permissions: request.permissions, redaction: request.redaction, reviewLlm: reviewClient, requestApproval: request.requestApproval });
 
+  if (guards.tools !== undefined && request.settings.browserAsked)
+    throw new ConfigError("the browser is not in this permission preset (it names its own tools); use another preset or leave out --browser");
   const browser = guards.tools === undefined ? await browserFor(request) : undefined; // a preset that names its tools has only those
   let environment: Awaited<ReturnType<NonNullable<AgentSessionRequest["makeEnvironment"]>>> | undefined;
   try {
@@ -80,8 +82,16 @@ export async function openAgentSession(request: AgentSessionRequest): Promise<Ag
     throw error;
   }
   const output = createToolOutputObserver();
-  const memory = defaultMemoryPlugin(request);
-  const skills = defaultSkillsPlugin(request);
+  let memory: Plugin | undefined;
+  let skills: Plugin | undefined;
+  try {
+    memory = defaultMemoryPlugin(request);
+    skills = defaultSkillsPlugin(request);
+  } catch (error) {
+    await environment?.dispose();
+    await browser?.close();
+    throw error;
+  }
   const config: AgentConfig = {
     model: modelConfig ?? agentClient,
     ...(environment ? { environment } : {}),
