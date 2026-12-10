@@ -5,7 +5,7 @@ import type { McpServerDefinition, Settings } from "../config.ts";
 import type { AgentSession, AgentSessionFactory } from "../agent-session.ts";
 import { isThinkingLevel, STANDARD_THINKING_LEVELS } from "../framework.ts";
 import type { Content, Event, LlmClient, LogEntry, Plugin, RunResult, UserInput } from "../framework.ts";
-import { PERMISSION_NAMES, PERMISSION_PRESETS } from "../permissions.ts";
+import { PERMISSION_NAMES, PERMISSION_PRESETS, persistedPermission, restoredPermission } from "../permissions.ts";
 import type { PermissionName } from "../permissions.ts";
 import { allProviders, listProviders, providerThinkingLevels } from "../providers.ts";
 import { titleFromPrompt } from "../session-store.ts";
@@ -41,8 +41,6 @@ export interface SessionsDeps {
   open: AgentSessionFactory;
   /** Review mode of new sessions. */
   permissions: PermissionName;
-  /** `full-access` (nothing is reviewed) may be picked by the client. Only when the person asked for it when starting the agent. */
-  allowFullAccess: boolean;
   /** Ready-made model clients instead of a provider (tests, and the faux model hooks). */
   clients?: { agent: LlmClient; reviewer?: LlmClient } | undefined;
   requestApproval?: ClientChannel["requestApproval"];
@@ -195,13 +193,13 @@ export function createSessions(deps: SessionsDeps): Sessions {
   }
 
   /** The review modes the client may pick. */
-  const modes = (): PermissionName[] => PERMISSION_NAMES.filter((name) => name !== "full-access" || deps.allowFullAccess);
+  const modes = (): readonly PermissionName[] => PERMISSION_NAMES;
 
   const modeState = (entry: Entry): ModeState => {
     const current = viewOf(entry).permissions;
     return {
       currentModeId: current,
-      availableModes: PERMISSION_NAMES.filter((name) => modes().includes(name) || name === current).map((name) => ({
+      availableModes: PERMISSION_NAMES.map((name) => ({
         id: name,
         name: name.charAt(0).toUpperCase() + name.slice(1),
         description: PERMISSION_PRESETS[name].summary,
@@ -271,6 +269,7 @@ export function createSessions(deps: SessionsDeps): Sessions {
       await deps.store.update(sessionId, {
         provider: next.provider,
         model: entry.session.model,
+        permissions: persistedPermission(next.permissions),
         manualApproval: next.permissions === "manual",
         ...(next.thinking !== undefined ? { thinking: next.thinking } : {}),
       });
@@ -328,7 +327,13 @@ export function createSessions(deps: SessionsDeps): Sessions {
     try {
       // the jobs belong to the conversation
       if (restore) schedule.load(readScheduleState(await session.agent.log.branch()));
-      await deps.store.update(sessionId, { provider, model: session.model, manualApproval: permissions === "manual", ...(session.thinking !== undefined ? { thinking: session.thinking } : {}) });
+      await deps.store.update(sessionId, {
+        provider,
+        model: session.model,
+        permissions: persistedPermission(permissions),
+        manualApproval: permissions === "manual",
+        ...(session.thinking !== undefined ? { thinking: session.thinking } : {}),
+      });
       if (closed) throw new AcpError(ErrorCode.internalError, "The ACP connection closed while the session was opening.");
       entries.set(sessionId, {
         session,
@@ -423,7 +428,7 @@ export function createSessions(deps: SessionsDeps): Sessions {
         meta.title !== undefined,
         meta.thinking,
         true,
-        meta.manualApproval ? "manual" : deps.permissions,
+        restoredPermission(meta, deps.permissions),
       );
       restoring.set(sessionId, restore);
       try {
@@ -504,7 +509,8 @@ export function createSessions(deps: SessionsDeps): Sessions {
       await entry.session.agent.fork(deps.store.sessionFile(child.id));
       await deps.store.update(child.id, {
         title: `fork: ${meta.title}`,
-        ...(meta.manualApproval ? { manualApproval: true } : {}),
+        permissions: persistedPermission(entry.choice.permissions),
+        manualApproval: entry.choice.permissions === "manual",
         ...(meta.thinking !== undefined ? { thinking: meta.thinking } : {}),
       });
       return child.id;

@@ -27,8 +27,6 @@ export interface AcpOptions {
   permissions: PermissionName;
   /** The home directory, for `@~/path` in prompts. */
   home?: string | undefined;
-  /** The client may pick `full-access`: only when it was asked for on the command line. */
-  allowFullAccess?: boolean;
   streams: Streams;
   log: Logger;
   open?: AgentSessionFactory;
@@ -49,7 +47,6 @@ export async function runAcp(options: AcpOptions): Promise<number> {
     env: options.env,
     open: options.open ?? openAgentSession,
     permissions: options.permissions,
-    allowFullAccess: options.allowFullAccess ?? false,
     clients: options.clients,
     requestApproval: (sessionId, call, cwd, signal) => channel?.requestApproval?.(sessionId, call, cwd, signal) ?? Promise.resolve("cancel"),
     changed: async (sessionId, configOptions, previousMode) => {

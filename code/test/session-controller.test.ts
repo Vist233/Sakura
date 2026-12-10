@@ -787,16 +787,16 @@ describe("session controller", () => {
       await r.controller.close();
     });
 
-    it("walks strict, read-only, auto and leaves full-access for auto", async () => {
+    it("walks strict, read-only, full-access and auto", async () => {
       const r = await rig(sandbox, []);
       const seen: string[] = [];
       await r.controller.submit("/permissions auto");
-      for (let index = 0; index < 4; index++) {
+      for (let index = 0; index < 5; index++) {
         await r.controller.cyclePermissions();
         seen.push(r.controller.statusInfo().permissions);
       }
-      assert.deepEqual(seen, ["strict", "read-only", "auto", "strict"]);
-      await r.controller.submit("/permissions full-access");
+      assert.deepEqual(seen, ["strict", "read-only", "full-access", "auto", "strict"]);
+      await r.controller.submit("/permissions manual");
       await r.controller.cyclePermissions();
       assert.equal(r.controller.statusInfo().permissions, "auto");
       await r.controller.close();
@@ -836,7 +836,7 @@ describe("session controller", () => {
       await r.controller.submit("/permissions auto");
       const running = r.controller.submit("go");
       await new Promise((resolve) => setTimeout(resolve, 100));
-      for (let index = 0; index < 3; index++) await r.controller.cyclePermissions();
+      for (let index = 0; index < 4; index++) await r.controller.cyclePermissions();
       assert.equal(r.controller.statusInfo().pendingPermissions, undefined);
       await running;
       assert.equal(r.controller.statusInfo().permissions, "auto");
@@ -858,6 +858,28 @@ describe("session controller", () => {
         r.texts().join("|"),
       );
       await r.controller.close();
+    });
+
+    it("persists every permission preset except full-access, which reopens as auto", async () => {
+      for (const mode of ["auto", "strict", "read-only", "manual", "full-access"] as const) {
+        const expected = mode === "full-access" ? "auto" : mode;
+        const first = await rig(sandbox, [{ text: `reply ${mode}` }]);
+        await first.controller.submit(`/permissions ${mode}`);
+        await first.controller.submit(`topic ${mode}`);
+        const id = first.controller.currentMeta()!.id;
+        await first.controller.close();
+
+        const second = await rig(sandbox, [], { autostart: false, settings: { permissions: "full-access" } });
+        await second.controller.start({ resume: id });
+        assert.equal(second.controller.statusInfo().permissions, expected, `resume ${mode}`);
+        await second.controller.close();
+
+        // Explicit startup override wins over the saved preset.
+        const overridden = await rig(sandbox, [], { autostart: false, settings: { permissions: "auto" } });
+        await overridden.controller.start({ resume: id, permissionsOverride: "full-access" });
+        assert.equal(overridden.controller.statusInfo().permissions, "full-access");
+        await overridden.controller.close();
+      }
     });
   });
 
@@ -887,6 +909,69 @@ describe("session controller", () => {
       await r.controller.submit("/status");
       assert.doesNotMatch(r.texts().at(-1)!, /estimate until the next reply/);
       await r.controller.close();
+    });
+
+    it("holds a user message submitted during /compact until compaction finishes, then answers it", async () => {
+      let releaseSummary!: () => void;
+      const summaryStarted = new Promise<void>((resolve) => {
+        releaseSummary = resolve;
+      });
+      let finishSummary!: () => void;
+      const summaryGate = new Promise<void>((resolve) => {
+        finishSummary = resolve;
+      });
+      const base = scriptedClient((request) => {
+        const text = JSON.stringify(request.messages);
+        if (text.includes("context checkpoint")) return { text: "COMPACTED-STATE" };
+        if (text.includes("next after compact")) return { text: text.includes("COMPACTED-STATE") ? "saw-summary" : "missed-summary" };
+        return { text: "ok" };
+      });
+      const gatedAgent = {
+        model: base.model,
+        async *stream(request: Parameters<typeof base.stream>[0], signal: AbortSignal) {
+          if (JSON.stringify(request.messages).includes("context checkpoint")) {
+            releaseSummary();
+            await summaryGate;
+          }
+          yield* base.stream(request, signal);
+        },
+      };
+      const store = createSessionStore(join(sandbox.directory, "sessions"));
+      const transcript = createTranscript();
+      const controller = createController({
+        settings: { ...DEFAULT_SETTINGS, permissions: "full-access" },
+        cwd: sandbox.directory,
+        home: sandbox.directory,
+        env: {},
+        store,
+        transcript,
+        surface: {
+          changed: () => undefined,
+          pickSession: async () => undefined,
+          clearScreen: () => undefined,
+          prefill: () => undefined,
+          exit: () => undefined,
+        },
+        clients: { agent: gatedAgent },
+      });
+      await controller.start();
+      await controller.submit(`first ${"word ".repeat(300)}`);
+      await controller.submit(`second ${"word ".repeat(300)}`);
+
+      const compacting = controller.submit("/compact");
+      await summaryStarted;
+      assert.equal(controller.driver.phase, "compacting");
+      await controller.submit("next after compact");
+      assert.deepEqual(controller.pending(), [{ kind: "queue", text: "next after compact" }]);
+
+      finishSummary();
+      await compacting;
+      const replies = transcript
+        .blocks()
+        .filter((b) => b.kind === "assistant")
+        .map((b) => (b.kind === "assistant" ? b.text : ""));
+      assert.ok(replies.includes("saw-summary"), replies.join("|"));
+      await controller.close();
     });
   });
 });

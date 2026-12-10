@@ -60,6 +60,50 @@ describe("compaction during a run", () => {
     expect(seen).toContain("compaction");
   });
 
+  it("emits paired compaction_start and compaction_end around successful and failed compactions", async () => {
+    const order: string[] = [];
+    const hookPlugin: Plugin = {
+      name: "observer",
+      setup(api) {
+        api.on("event", (event) => {
+          if (event.type === "compaction_start" || event.type === "compaction" || event.type === "compaction_end") {
+            order.push(event.type === "compaction_end" ? `compaction_end:${event.compacted}` : event.type);
+          }
+        });
+      },
+      async afterCompaction() {
+        order.push("afterCompaction");
+      },
+    };
+    const okBuilt = setup({ script: chatty(500), contextWindow: 1000, compaction: compacting, plugins: [hookPlugin] });
+    await converse(okBuilt, 6);
+    const firstIdx = order.indexOf("compaction_start");
+    expect(firstIdx).toBeGreaterThanOrEqual(0);
+    expect(order.slice(firstIdx, firstIdx + 4)).toEqual(["compaction_start", "compaction", "afterCompaction", "compaction_end:true"]);
+
+    const failOrder: string[] = [];
+    const failPlugin: Plugin = {
+      name: "fail-observer",
+      setup(api) {
+        api.on("event", (event) => {
+          if (event.type === "compaction_start" || event.type === "compaction" || event.type === "compaction_end") {
+            failOrder.push(event.type === "compaction_end" ? `compaction_end:${event.compacted}` : event.type);
+          }
+        });
+      },
+    };
+    const failBuilt = setup({
+      script: (request) => (isFirst(request) ? { error: new ProviderError("network", "summary failed") } : { text: "r".repeat(500) }),
+      contextWindow: 1000,
+      compaction: compacting,
+      plugins: [failPlugin],
+    });
+    await converse(failBuilt, 6);
+    const failIdx = failOrder.indexOf("compaction_start");
+    expect(failIdx).toBeGreaterThanOrEqual(0);
+    expect(failOrder.slice(failIdx, failIdx + 2)).toEqual(["compaction_start", "compaction_end:false"]);
+  });
+
   for (const seed of range(15, 100)) {
     it(`the summary request is the same conversation plus the prompt, with the same tools and system (seed ${seed})`, async () => {
       const built = setup({

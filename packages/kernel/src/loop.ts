@@ -534,20 +534,27 @@ export function createKernel(config: KernelConfig): Kernel {
       const before = await log.project(plan.firstKeptEntryId);
       const tokensBefore = contextTokens(await log.project());
       const prompt = previous?.type === "compaction" ? fill(prompts.compactUpdate, { previous_summary: previous.summary }) : prompts.compactFirst;
-      const { text, usage, acted } = await ask(before, prompt);
-      if (acted) throw new Error("the model answered the summary request with a tool call; its text is not a summary");
-      if (text.trim() === "") return false;
-      if (usage) await log.append({ type: "usage", kind: "compaction", usage });
-      await log.append({ type: "compaction", summary: text.trim(), firstKeptEntryId: plan.firstKeptEntryId, tokensBefore });
-      emit({ type: "compaction", tokensBefore });
-      for (const plugin of config.plugins ?? []) {
-        try {
-          await plugin.afterCompaction?.({ log, env: config.env });
-        } catch (error) {
-          reportFailure(plugin.name, "afterCompaction", error);
+      emit({ type: "compaction_start" });
+      let compacted = false;
+      try {
+        const { text, usage, acted } = await ask(before, prompt);
+        if (acted) throw new Error("the model answered the summary request with a tool call; its text is not a summary");
+        if (text.trim() === "") return false;
+        if (usage) await log.append({ type: "usage", kind: "compaction", usage });
+        await log.append({ type: "compaction", summary: text.trim(), firstKeptEntryId: plan.firstKeptEntryId, tokensBefore });
+        emit({ type: "compaction", tokensBefore });
+        for (const plugin of config.plugins ?? []) {
+          try {
+            await plugin.afterCompaction?.({ log, env: config.env });
+          } catch (error) {
+            reportFailure(plugin.name, "afterCompaction", error);
+          }
         }
+        compacted = true;
+        return true;
+      } finally {
+        emit({ type: "compaction_end", compacted });
       }
-      return true;
     }
 
     /** A failed compaction must not stop the run; the caller carries on with the full context. */

@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import type { PermissionName } from "./permissions.ts";
 
 export interface SessionMeta {
   id: string;
@@ -11,7 +12,9 @@ export interface SessionMeta {
   model: string;
   /** The thinking level last chosen; absent when the model has none. */
   thinking?: string | undefined;
-  /** Keeps a resumed session from silently falling back to automatic approval. */
+  /** The permission preset saved for resume (every preset except full-access, which is saved as auto). */
+  permissions?: PermissionName | undefined;
+  /** Keeps a resumed session from silently falling back to automatic approval (legacy fallback when `permissions` is absent). */
   manualApproval?: boolean;
   title?: string;
   /** The session this one was forked from. */

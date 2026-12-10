@@ -182,7 +182,8 @@ async function run(argv: string[], io: CliIO): Promise<number> {
   const home = homedir();
   const directory = configDirectory(io.env, home);
   const file = readConfigFile(join(directory, "config.toml"));
-  const settings = resolveSettings({ file, profile: values.profile, env: io.env, flags: flagLayer(values) });
+  const flags = flagLayer(values);
+  const settings = resolveSettings({ file, profile: values.profile, env: io.env, flags });
   const store = createSessionStore(join(directory, "sessions"));
   const makeEnvironment = targetFromFlags({ ssh: values.ssh, docker: values.docker, cwd: values.cwd }, io.env);
   // with the tools somewhere else, --cwd is a path over there; here the session starts where the command was run
@@ -206,12 +207,10 @@ async function run(argv: string[], io: CliIO): Promise<number> {
   if (invocation.mode === "providers") return listProvidersCommand(settings, io);
   if (invocation.mode === "sessions") return listSessionsCommand(store, io);
   if (invocation.mode === "acp") {
-    // stdout belongs to the protocol. Review mode: the command line, else the config, but never full-access unless it was asked for on the command line.
-    const asked = flagLayer(values).permissions;
-    const permissions = asked ?? (settings.permissions === "full-access" ? "auto" : settings.permissions);
+    // stdout belongs to the protocol.
     return serveProcess(
       { stdin: io.stdin, stdout: io.stdout, stderr: io.stderr, env: io.env },
-      { settings, store, version: VERSION, permissions, home, allowFullAccess: asked === "full-access", ...(clients ? { clients } : {}) },
+      { settings, store, version: VERSION, permissions: settings.permissions, home, ...(clients ? { clients } : {}) },
     );
   }
 
@@ -233,6 +232,7 @@ async function run(argv: string[], io: CliIO): Promise<number> {
           color,
           outputLastMessage: values["output-last-message"],
           resume: invocation.resume,
+          ...(flags.permissions !== undefined ? { permissionsOverride: flags.permissions } : {}),
         },
         { controller, stdout: io.stdout, stderr: io.stderr, onCancelable: (fn) => (cancel = fn) },
       );
@@ -244,7 +244,7 @@ async function run(argv: string[], io: CliIO): Promise<number> {
   if (!io.stdin.isTTY || !io.stdout.isTTY) throw new ConfigError("the interactive session needs a terminal; use `sakuracode exec` for pipes and scripts");
   return runTui({
     controller,
-    start: invocation.resume !== undefined ? { resume: invocation.resume } : {},
+    start: invocation.resume !== undefined ? { resume: invocation.resume, ...(flags.permissions !== undefined ? { permissionsOverride: flags.permissions } : {}) } : {},
     stdin: io.stdin,
     stdout: io.stdout,
     color,

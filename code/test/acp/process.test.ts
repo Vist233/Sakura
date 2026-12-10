@@ -415,23 +415,35 @@ describe("sakuracode acp as a real process (L3)", () => {
     assert.equal((await r.exit).code, 0);
   });
 
-  it("review mode: auto by default, never full-access from the config file alone, and what the command line asks for", async () => {
+  it("review mode: always offers full-access, honors config and flags on start, and downgrades full-access to auto on cold reopen", async () => {
     const { mkdir } = await import("node:fs/promises");
     await mkdir(join(directory, "home"), { recursive: true });
     await writeFile(join(directory, "home", "config.toml"), 'permissions = "full-access"\n');
     const modes: string[] = [];
     const offered: boolean[] = [];
+    const sessionsCreated: string[] = [];
     for (const args of [[], ["--permissions", "strict"], ["--yolo"]]) {
       const r = await launch([{ text: "x" }], { SAKURACODE_ACP_LOG: "info" }, args);
       const started = await handshake(r);
+      sessionsCreated.push(started.sessionId);
       r.child.stdin.end();
       await r.exit;
       modes.push(/"permissions":"([a-z-]+)"/.exec(r.stderr.join("\n"))?.[1] ?? "none");
       const mode = (started.configOptions ?? []).find((option) => option.id === "mode");
       offered.push(mode && mode.type === "select" ? mode.options.flatMap((option) => ("value" in option ? [option.value] : [])).includes("full-access") : false);
     }
-    assert.deepEqual(modes, ["auto", "strict", "full-access"]);
-    assert.deepEqual(offered, [false, false, true], "full-access is a choice for the client only when it was asked for on the command line");
+    assert.deepEqual(modes, ["full-access", "strict", "full-access"]);
+    assert.deepEqual(offered, [true, true, true], "full-access is always offered to ACP clients");
+
+    // Cold reopen: the strict session stays strict; the full-access session becomes auto.
+    const reopened = await launch([], { SAKURACODE_ACP_LOG: "info" });
+    await reopened.connection.agent.request(methods.agent.initialize, { protocolVersion: 1, clientCapabilities: {} });
+    const strictLoaded = await reopened.connection.agent.request(methods.agent.session.load, { sessionId: sessionsCreated[1]!, cwd: directory, mcpServers: [] });
+    const fullLoaded = await reopened.connection.agent.request(methods.agent.session.load, { sessionId: sessionsCreated[2]!, cwd: directory, mcpServers: [] });
+    reopened.child.stdin.end();
+    await reopened.exit;
+    assert.equal(strictLoaded.modes?.currentModeId, "strict");
+    assert.equal(fullLoaded.modes?.currentModeId, "auto");
   });
 
   it("garbage on stdin gets a JSON-RPC error, not a crash or stray output", async () => {

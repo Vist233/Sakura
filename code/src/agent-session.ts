@@ -132,6 +132,7 @@ function defaultMemoryPlugin(request: AgentSessionRequest): Plugin | undefined {
 
 function defaultSkillsPlugin(request: AgentSessionRequest): Plugin | undefined {
   if (request.env.SAKURA_DISABLE_SKILLS === "1") return undefined;
-  const dirs = [join(request.cwd, ".agents", "skills"), join(configDirectory(request.env, homedir()), "skills")];
+  const home = request.env.HOME || homedir();
+  const dirs = [join(request.cwd, ".agents", "skills"), join(configDirectory(request.env, home), "skills"), join(home, ".agents", "skills")];
   return skillsPlugin({ dirs });
 }

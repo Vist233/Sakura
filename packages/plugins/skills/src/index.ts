@@ -74,7 +74,12 @@ export function skillsPlugin(options: SkillsOptions): SkillsPlugin {
     const seen = new Set<string>();
     const found: SkillEntry[] = [];
     for (const dir of dirs) {
-      const dirInfo = await env.stat(dir);
+      let dirInfo: Awaited<ReturnType<Environment["stat"]>>;
+      try {
+        dirInfo = await env.stat(dir);
+      } catch {
+        continue;
+      }
       if (!dirInfo?.isDirectory) continue;
       let names: string[];
       try {
@@ -85,9 +90,14 @@ export function skillsPlugin(options: SkillsOptions): SkillsPlugin {
       for (const entryName of names) {
         if (entryName.startsWith(".")) continue;
         const skillPath = join(dir, entryName, SKILL_FILE);
-        const fileInfo = await env.stat(skillPath);
-        if (!fileInfo?.isFile) continue;
-        const raw = new TextDecoder().decode(await env.readFile(skillPath));
+        let raw: string;
+        try {
+          const fileInfo = await env.stat(skillPath);
+          if (!fileInfo?.isFile) continue;
+          raw = new TextDecoder().decode(await env.readFile(skillPath));
+        } catch {
+          continue;
+        }
         const meta = parseFrontmatter(raw);
         if (!meta || seen.has(meta.name)) continue;
         seen.add(meta.name);

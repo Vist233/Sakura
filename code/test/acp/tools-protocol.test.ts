@@ -270,7 +270,6 @@ describe("tool cards over the SDK client (L2)", () => {
       store: createSessionStore(join(sandbox.directory, "isolated-sessions")),
       env: {},
       permissions: "full-access",
-      allowFullAccess: true,
       log: createLogger(() => undefined, "off"),
       open: openAgentSession,
       clients: {

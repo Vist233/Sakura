@@ -5,7 +5,7 @@ import { openAgentSession } from "./agent-session.ts";
 import type { AgentSession, AgentSessionFactory, AgentSessionRequest } from "./agent-session.ts";
 import type { Settings } from "./config.ts";
 import { expandMentions } from "./mentions.ts";
-import { nextPermission } from "./permissions.ts";
+import { nextPermission, persistedPermission, restoredPermission } from "./permissions.ts";
 import type { PermissionName } from "./permissions.ts";
 import { allProviders, chooseProvider } from "./providers.ts";
 import { createRunDriver } from "./run-driver.ts";
@@ -69,6 +69,8 @@ export interface ControllerDeps {
 export interface StartOptions {
   /** A session id, prefix, file path or "last". */
   resume?: string;
+  /** Explicit permission preset from command-line flags; overrides the saved preset on resume. */
+  permissionsOverride?: PermissionName | undefined;
 }
 
 export interface Controller {
@@ -163,7 +165,13 @@ export function createController(deps: ControllerDeps): Controller {
       scheduler.load(readScheduleState(await opened.agent.log.branch()));
     }
     choice = { ...next, model: opened.model, thinking: opened.thinking };
-    meta = await store.update(target.id, { provider: next.provider, model: opened.model, thinking: opened.thinking, manualApproval: next.permissions === "manual" });
+    meta = await store.update(target.id, {
+      provider: next.provider,
+      model: opened.model,
+      thinking: opened.thinking,
+      permissions: persistedPermission(next.permissions),
+      manualApproval: next.permissions === "manual",
+    });
     await refreshContext();
     surface.changed();
   }
@@ -197,7 +205,7 @@ export function createController(deps: ControllerDeps): Controller {
     await open(created, choice);
   }
 
-  async function switchTo(target: SessionMeta): Promise<void> {
+  async function switchTo(target: SessionMeta, permissionsOverride?: PermissionName | undefined): Promise<void> {
     await closeCurrent({ discardIfEmpty: true });
     const known = target.provider in allProviders(deps.settings) || deps.clients !== undefined;
     const keyed = deps.clients !== undefined || Boolean(deps.env[allProviders(deps.settings)[target.provider]?.keyEnv ?? ""]);
@@ -206,8 +214,9 @@ export function createController(deps: ControllerDeps): Controller {
     const definition = allProviders(deps.settings)[next.provider];
     const sameModel = next.provider === target.provider && (next.model ?? definition?.model) === target.model;
     const thinking = deps.settings.thinking ?? (sameModel && isThinkingLevel(target.thinking) ? target.thinking : undefined);
+    const permissions = restoredPermission(target, next.permissions, permissionsOverride);
     transcript.reset();
-    await open(target, { ...next, thinking, ...(target.manualApproval ? { permissions: "manual" as const } : {}) });
+    await open(target, { ...next, thinking, permissions });
     const entries = await requireSession().agent.log.branch();
     replayLog(transcript, entries);
     notice("info", `Resumed ${sessionLabel(meta ?? target)} (${target.id.slice(0, 8)}).`);
@@ -382,7 +391,7 @@ export function createController(deps: ControllerDeps): Controller {
         const target = await store.find(options.resume, options.resume === "last" ? { cwd: deps.cwd } : {});
         const found = target ?? (options.resume === "last" ? (await store.list())[0] : undefined);
         if (!found) throw new Error(`No session matches "${options.resume}".`);
-        await switchTo(found);
+        await switchTo(found, options.permissionsOverride);
       } else await startFresh();
     },
     async submit(raw, mode = "steer") {
@@ -413,6 +422,7 @@ export function createController(deps: ControllerDeps): Controller {
       let compacted = false;
       const stop = driver.onEvent((event) => {
         if (event.type === "compaction") compacted = true;
+        if (event.type === "compaction_end") transcript.muteCompaction(false);
       });
       transcript.muteCompaction(true);
       try {

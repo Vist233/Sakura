@@ -27,7 +27,7 @@ sakuracode "解释一下这个仓库"
 | 审核 | **开启。** 默认使用硬规则和审核模型。选择 `manual` 后，每次工具调用由你允许或拒绝。 |
 | 脱敏 | **关闭。** 用 `--redact`、配置里的 `redaction = true` 或 `/redaction on` 开启。它向模型服务商隐藏密钥；磁盘上的会话文件保留真实内容。 |
 | 记忆 | **开启。** 若 `~/.sakura/projects/<key>/memory/MEMORY.md` 存在，启动时加载有界索引（最多 200 行 / 25 KB）。设 `SAKURA_DISABLE_MEMORY=1` 可关闭。 |
-| 技能 | **开启。** 扫描 `.agents/skills/` 与 `~/.sakura/skills/` 中的 `SKILL.md` frontmatter，仅注入紧凑的 `name + description` 索引，正文按需读取。设 `SAKURA_DISABLE_SKILLS=1` 可关闭。 |
+| 技能 | **开启。** 扫描 `.agents/skills/`、`~/.sakura/skills/` 与 `~/.agents/skills/` 中的 `SKILL.md` frontmatter，仅注入紧凑的 `name + description` 索引，正文按需读取。设 `SAKURA_DISABLE_SKILLS=1` 可关闭。 |
 | 输出 | Markdown。 |
 | 思考 | 所选兼容预设支持推理时，默认 **medium**；否则不发送思考档位。在支持的模型上用 `--thinking off` 请求关闭推理。 |
 | 空闲压缩 | **关闭。** 用 `auto_compact_idle = true` 开启：连续空闲 5 分钟且上下文至少有 20,000 tokens 时压缩。活动会重置计时；正在运行或输入框有文字时延后。上下文快满时的压缩始终开启。 |
@@ -140,7 +140,7 @@ sakuracode acp                      # 在标准输入输出上提供 Agent Clien
 |---|---|---|
 | Enter | 发送 | **引导**：在 Agent 的下一个模型请求之前送达 |
 | Tab | 补全斜杠命令 | **排队**：Agent 要停下时处理 |
-| Shift-Tab | 循环切换 auto、strict、read-only。用 `/permissions` 选择 manual 或 full-access。 | 运行结束后生效 |
+| Shift-Tab | 循环切换 auto、strict、read-only、full-access。用 `/permissions` 选择 manual。 | 运行结束后生效 |
 | Esc | 关闭弹出列表 | **取消**这次运行 |
 | Ctrl-C | 清空提示；在空提示上按两次退出 | 取消这次运行 |
 | Ctrl-D | 退出（提示为空时） | |
@@ -224,7 +224,7 @@ sakuracode acp                      # 在标准输入输出上提供 Agent Clien
 
 然后用这个 provider 开一个对话。想手动验证：运行 `sakuracode acp`，粘贴 `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}` 再按回车，会返回一行 JSON。
 
-模型选择器列出配置和内置的服务商，允许在同一段对话中切换。有推理强度的模型提供思考等级选择器。审核模式可选 `auto`、`read-only`、`strict` 和 `manual`。要显示 `full-access`，用 `--permissions full-access` 启动 ACP。
+模型选择器列出配置和内置的服务商，允许在同一段对话中切换。有推理强度的模型提供思考等级选择器。审核模式可选 `auto`、`read-only`、`strict`、`manual` 和 `full-access`。除 `full-access` 外的所有审核模式都会随会话持久化，`full-access` 会话再次打开时会回落为 `auto`。
 
 终端启动时加 `--permissions manual`，也可以在会话中输入 `/permissions manual`。终端会显示工具参数。用上/下方向键或 Tab 选择允许一次或拒绝，再按 Enter 确认。Esc 或 Ctrl-C 取消本轮。输入字母和粘贴文字不能批准调用。ACP 还支持原生会话列表和续接。
 
@@ -232,7 +232,7 @@ sakuracode acp                      # 在标准输入输出上提供 Agent Clien
 
 ACP 客户端可以用 `session/list` 查找已保存的会话，用 `session/load` 回放历史，或用 `session/resume` 直接续接。DeepSeek 提供 Off、Low、Medium、High、Extra high 和 Max，续接时会恢复所选档位。
 
-现在可用：对话（回复和推理流式显示）、取消正在运行的一轮、同时开多个对话（每个对话一次只处理一条消息）。新对话使用审核模式 `auto`（每次调用都审核）；在 `acp` 后加 `--permissions strict` 或 `read-only` 可以更改，`full-access` 只有在这条命令行上明确要求时才会生效。工具调用显示为卡片（读文件、带 diff 的修改、带输出的命令），上下文计量会随每次回复更新，开启 `auto_compact_idle` 后，空闲的对话会在缓存失效后自动在后台压缩（和终端用同一组 `auto_compact_*`、`cache_ttl_minutes` 设置），对话里可以用 `/compact`、`/status` 和 `/goal`（`/goal <目标>` 设定目标并持续工作，直到检查认为已达成；`/goal` 显示目标，`/goal clear` 结束目标）。还可以附加图片和文件、重新打开以前的对话（会回放内容），客户端列出的 MCP 服务器（stdio）会随对话一起启动。详见 `docs/acp-design.md`。
+现在可用：对话（回复和推理流式显示）、取消正在运行的一轮、同时开多个对话（每个对话一次只处理一条消息）。新对话使用配置的审核模式（默认 `auto`，每次调用都审核）；在 `acp` 后加 `--permissions` 或 `--yolo` 可以覆盖，客户端也可随时切换到包括 `full-access` 在内的任意模式（`full-access` 会话再次打开时会回到 `auto`）。工具调用显示为卡片（读文件、带 diff 的修改、带输出的命令），上下文计量会随每次回复更新，开启 `auto_compact_idle` 后，空闲的对话会在缓存失效后自动在后台压缩（和终端用同一组 `auto_compact_*`、`cache_ttl_minutes` 设置），对话里可以用 `/compact`、`/status` 和 `/goal`（`/goal <目标>` 设定目标并持续工作，直到检查认为已达成；`/goal` 显示目标，`/goal clear` 结束目标）。还可以附加图片和文件、重新打开以前的对话（会回放内容），客户端列出的 MCP 服务器（stdio）会随对话一起启动。详见 `docs/acp-design.md`。
 
 已发布的 0.5.5 有三项已确认的 ACP 问题：运行时限未应用、续接保存档位覆盖明确的启动档位，以及重建后空闲压缩使用旧测量结果。0.5.6 修复上述问题和包装工具标题。T3 的图标和时间线折叠由 T3 决定，安装 Sakura 不会修改它们。
 

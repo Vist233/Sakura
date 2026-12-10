@@ -48,7 +48,6 @@ describe("sessions (L1, with a scripted agent)", () => {
       store,
       env: {},
       permissions: "auto",
-      allowFullAccess: false,
       log: createLogger(() => undefined, "off"),
       clients: { agent: undefined as never },
       open: async () => (await openScripted(sandbox, script)).session,
@@ -62,7 +61,6 @@ describe("sessions (L1, with a scripted agent)", () => {
       store,
       env: {},
       permissions: "auto",
-      allowFullAccess: false,
       log: createLogger(() => undefined, "off"),
       clients: { agent: undefined as never },
       open: async () => (await openScripted(sandbox, [{ text: "ok" }])).session,
@@ -84,7 +82,6 @@ describe("sessions (L1, with a scripted agent)", () => {
       store,
       env: {},
       permissions: "auto",
-      allowFullAccess: false,
       log: createLogger(() => undefined, "off"),
       clients: { agent: undefined as never },
       open: async () => {
@@ -109,7 +106,6 @@ describe("sessions (L1, with a scripted agent)", () => {
         store,
         env: { DEEPSEEK_API_KEY: "x" },
         permissions: "auto",
-        allowFullAccess: false,
         log: createLogger(() => undefined, "off"),
         clients: { agent: undefined as never },
         open: async (request) => {
@@ -143,7 +139,6 @@ describe("sessions (L1, with a scripted agent)", () => {
         store,
         env: {},
         permissions: "auto",
-        allowFullAccess: false,
         clients: { agent: undefined as never },
         log: createLogger(() => undefined, "off"),
         open: async (request) => {
@@ -167,7 +162,6 @@ describe("sessions (L1, with a scripted agent)", () => {
       store: createSessionStore(join(sandbox.directory, "sessions")),
       env: {},
       permissions: "auto",
-      allowFullAccess: false,
       clients: { agent: undefined as never },
       log: createLogger(() => undefined, "off"),
       open: async (request) => {
@@ -196,7 +190,6 @@ describe("sessions (L1, with a scripted agent)", () => {
       store: createSessionStore(join(sandbox.directory, "sessions")),
       env: {},
       permissions: "auto",
-      allowFullAccess: false,
       clients: { agent: undefined as never },
       log: createLogger(() => undefined, "off"),
       open: async (request) => {
@@ -274,7 +267,6 @@ describe("sessions (L1, with a scripted agent)", () => {
       store,
       env: {},
       permissions: "auto",
-      allowFullAccess: false,
       log: createLogger(() => undefined, "off"),
       clients: { agent: undefined as never },
       open: async () => {
@@ -353,7 +345,6 @@ describe("sessions (L1, with a scripted agent)", () => {
       store,
       env: {},
       permissions: "auto",
-      allowFullAccess: false,
       log: createLogger(() => undefined, "off"),
       clients: { agent: undefined as never },
       open: async (request) => {
@@ -403,7 +394,6 @@ describe("sessions (L1, with a scripted agent)", () => {
       store: createSessionStore(join(sandbox.directory, "late-open")),
       env: {},
       permissions: "auto",
-      allowFullAccess: false,
       clients: { agent: undefined as never },
       log: createLogger(() => undefined, "off"),
       open: async (request) => {
@@ -448,7 +438,6 @@ describe("sessions (L1, with a scripted agent)", () => {
       store,
       env: {},
       permissions: "auto",
-      allowFullAccess: false,
       clients: { agent: undefined as never },
       log: createLogger(() => undefined, "off"),
       open: async (request) => {

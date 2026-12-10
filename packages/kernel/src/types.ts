@@ -254,7 +254,9 @@ export type Event =
   | { type: "tool_start"; call: ToolCall }
   | { type: "tool_end"; call: ToolCall; result: ToolResult }
   | { type: "paused"; reason: PauseReason }
+  | { type: "compaction_start" }
   | { type: "compaction"; tokensBefore: number }
+  | { type: "compaction_end"; compacted: boolean }
   | { type: "goal"; status: GoalStatus }
   /** Something changed that the agent has not been told about yet. A caller may start a run to tell it. */
   | { type: "signal"; text: string }

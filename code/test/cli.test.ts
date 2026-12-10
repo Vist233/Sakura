@@ -141,4 +141,22 @@ describe("command line", () => {
     const conversation = await (await import("node:fs/promises")).readFile(join(sandbox.directory, "home", "sessions", `${id}.jsonl`), "utf8");
     assert.ok(conversation.includes("first topic") && conversation.includes("second"), "both prompts are in the one session file");
   });
+
+  it("exec --resume restores saved permissions and downgrades full-access to auto unless overridden", async () => {
+    const strictRun = await runBinary(["exec", "--permissions", "strict", "one"], { cwd: sandbox.directory, env: await script([{ text: "a" }]) });
+    assert.equal(strictRun.code, 0, strictRun.stderr);
+    const strictResumed = await runBinary(["exec", "--resume", "last", "--json", "two"], { cwd: sandbox.directory, env: await script([{ text: "b" }]) });
+    assert.equal(strictResumed.code, 0, strictResumed.stderr);
+    assert.equal((JSON.parse(strictResumed.stdout.trim().split("\n")[0]!) as { permissions: string }).permissions, "strict");
+
+    const fullRun = await runBinary(["exec", "--yolo", "three"], { cwd: sandbox.directory, env: await script([{ text: "c" }]) });
+    assert.equal(fullRun.code, 0, fullRun.stderr);
+    const fullResumed = await runBinary(["exec", "--resume", "last", "--json", "four"], { cwd: sandbox.directory, env: await script([{ text: "d" }]) });
+    assert.equal(fullResumed.code, 0, fullResumed.stderr);
+    assert.equal((JSON.parse(fullResumed.stdout.trim().split("\n")[0]!) as { permissions: string }).permissions, "auto");
+
+    const fullOverridden = await runBinary(["exec", "--resume", "last", "--yolo", "--json", "five"], { cwd: sandbox.directory, env: await script([{ text: "e" }]) });
+    assert.equal(fullOverridden.code, 0, fullOverridden.stderr);
+    assert.equal((JSON.parse(fullOverridden.stdout.trim().split("\n")[0]!) as { permissions: string }).permissions, "full-access");
+  });
 });

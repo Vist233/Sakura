@@ -204,14 +204,21 @@ describe("agent session", () => {
     }
   });
 
-  it("loads project and user SKILL.md index by default and skips it when SAKURA_DISABLE_SKILLS=1", async () => {
-    const sakuraHome = join(sandbox.directory, ".sakura-home");
+  it("loads project, ~/.sakura/skills, and ~/.agents/skills SKILL.md indexes with proper priority and skips them when SAKURA_DISABLE_SKILLS=1", async () => {
+    const fakeHome = join(sandbox.directory, "fake-home");
+    const sakuraHome = join(fakeHome, ".sakura");
     const projectSkillDir = join(sandbox.directory, ".agents", "skills", "repo-demo");
-    const userSkillDir = join(sakuraHome, "skills", "user-demo");
+    const sakuraSkillDir = join(sakuraHome, "skills", "user-demo");
+    const globalSkillDir = join(fakeHome, ".agents", "skills", "global-demo");
+    const shadowedGlobalDir = join(fakeHome, ".agents", "skills", "user-demo");
     mkdirSync(projectSkillDir, { recursive: true });
-    mkdirSync(userSkillDir, { recursive: true });
+    mkdirSync(sakuraSkillDir, { recursive: true });
+    mkdirSync(globalSkillDir, { recursive: true });
+    mkdirSync(shadowedGlobalDir, { recursive: true });
     writeFileSync(join(projectSkillDir, "SKILL.md"), "---\nname: repo-demo\ndescription: Repo workflow\n---\nBODY_HIDDEN\n");
-    writeFileSync(join(userSkillDir, "SKILL.md"), "---\nname: user-demo\ndescription: Global helper\n---\n");
+    writeFileSync(join(sakuraSkillDir, "SKILL.md"), "---\nname: user-demo\ndescription: Sakura helper\n---\n");
+    writeFileSync(join(globalSkillDir, "SKILL.md"), "---\nname: global-demo\ndescription: Cross-agent standard skill\n---\n");
+    writeFileSync(join(shadowedGlobalDir, "SKILL.md"), "---\nname: user-demo\ndescription: Shadowed global helper\n---\n");
 
     const enabledClient = scriptedClient([{ text: "ok" }]);
     const enabled = await openAgentSession({
@@ -222,7 +229,7 @@ describe("agent session", () => {
       cwd: sandbox.directory,
       permissions: "full-access",
       redaction: false,
-      env: { SAKURA_HOME: sakuraHome },
+      env: { HOME: fakeHome, SAKURA_HOME: sakuraHome },
       clients: { agent: enabledClient, reviewer: scriptedClient([]) },
     });
     try {
@@ -231,7 +238,9 @@ describe("agent session", () => {
         .map((part) => (part.type === "text" ? part.text : ""))
         .join("\n");
       assert.match(allText, /repo-demo: Repo workflow/);
-      assert.match(allText, /user-demo: Global helper/);
+      assert.match(allText, /user-demo: Sakura helper/);
+      assert.match(allText, /global-demo: Cross-agent standard skill/);
+      assert.doesNotMatch(allText, /Shadowed global helper/);
       assert.doesNotMatch(allText, /BODY_HIDDEN/);
     } finally {
       await enabled.close();
@@ -246,7 +255,7 @@ describe("agent session", () => {
       cwd: sandbox.directory,
       permissions: "full-access",
       redaction: false,
-      env: { SAKURA_HOME: sakuraHome, SAKURA_DISABLE_SKILLS: "1" },
+      env: { HOME: fakeHome, SAKURA_HOME: sakuraHome, SAKURA_DISABLE_SKILLS: "1" },
       clients: { agent: disabledClient, reviewer: scriptedClient([]) },
     });
     try {
@@ -255,6 +264,7 @@ describe("agent session", () => {
         .map((part) => (part.type === "text" ? part.text : ""))
         .join("\n");
       assert.doesNotMatch(allText, /repo-demo: Repo workflow/);
+      assert.doesNotMatch(allText, /global-demo: Cross-agent standard skill/);
     } finally {
       await disabled.close();
     }

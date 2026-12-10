@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { buildGuards, nextPermission, PERMISSION_NAMES, PERMISSION_PRESETS } from "../src/permissions.ts";
+import { buildGuards, nextPermission, PERMISSION_NAMES, PERMISSION_PRESETS, persistedPermission, restoredPermission } from "../src/permissions.ts";
 import { scriptedClient } from "./support/scripted-client.ts";
 
 const reviewLlm = scriptedClient([]);
@@ -33,11 +33,32 @@ describe("permissions", () => {
 });
 
 describe("nextPermission", () => {
-  it("cycles auto, strict, and read-only; manual and full-access are selected explicitly", () => {
+  it("cycles auto, strict, read-only and full-access; manual is selected explicitly", () => {
     assert.equal(nextPermission("auto"), "strict");
     assert.equal(nextPermission("strict"), "read-only");
-    assert.equal(nextPermission("read-only"), "auto");
-    assert.equal(nextPermission("manual"), "auto");
+    assert.equal(nextPermission("read-only"), "full-access");
     assert.equal(nextPermission("full-access"), "auto");
+    assert.equal(nextPermission("manual"), "auto");
+  });
+});
+
+describe("permission persistence", () => {
+  it("persists every preset except full-access, which is saved and restored as auto", () => {
+    assert.equal(persistedPermission("auto"), "auto");
+    assert.equal(persistedPermission("strict"), "strict");
+    assert.equal(persistedPermission("read-only"), "read-only");
+    assert.equal(persistedPermission("manual"), "manual");
+    assert.equal(persistedPermission("full-access"), "auto");
+  });
+
+  it("restores saved presets, downgrades full-access to auto, supports legacy manualApproval, and honors overrides", () => {
+    assert.equal(restoredPermission({ permissions: "strict" }, "auto"), "strict");
+    assert.equal(restoredPermission({ permissions: "read-only" }, "auto"), "read-only");
+    assert.equal(restoredPermission({ permissions: "manual" }, "auto"), "manual");
+    assert.equal(restoredPermission({ permissions: "auto" }, "strict"), "auto");
+    assert.equal(restoredPermission({ permissions: "full-access" }, "full-access"), "auto");
+    assert.equal(restoredPermission({ manualApproval: true }, "auto"), "manual");
+    assert.equal(restoredPermission({}, "strict"), "strict");
+    assert.equal(restoredPermission({ permissions: "strict" }, "auto", "full-access"), "full-access");
   });
 });

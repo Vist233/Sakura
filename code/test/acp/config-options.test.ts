@@ -94,16 +94,11 @@ describe("config options (L1)", () => {
     assert.deepEqual(applyChange(providers, choice("deepseek", "low"), "mode", "read-only", MODES), choice("deepseek", "low", "read-only"));
   });
 
-  it("full-access can be picked only when it is in the list; the refusal says how to get it", () => {
+  it("full-access can be picked only when it is in the list", () => {
     assert.equal(
       codeOf(() => applyChange(providers, choice("deepseek", "low"), "mode", "full-access", MODES)),
       -32602,
     );
-    try {
-      applyChange(providers, choice("deepseek", "low"), "mode", "full-access", MODES);
-    } catch (error) {
-      assert.match((error as Error).message, /--permissions full-access/);
-    }
     assert.deepEqual(applyChange(providers, choice("deepseek", "low"), "mode", "full-access", [...MODES, "full-access"]), choice("deepseek", "low", "full-access"));
   });
 

@@ -190,15 +190,15 @@ describe("config options over the SDK client (L2)", () => {
     const startWith = (extra: Parameters<typeof startHarness>[2] = {}) =>
       (harness = startHarness(sandbox, [{ text: "ok" }], { settings, env: { DEEPSEEK_API_KEY: "x" }, onOpen: (request) => void opened.push(request), ...extra }));
 
-    it("session/new offers the mode as a config option (category mode, default auto, no full-access) and in the older form", async () => {
+    it("session/new offers all review modes including full-access (category mode, default auto) and in the older form", async () => {
       const created = await startWith().start();
       assert.equal(select(created.configOptions, "mode").category, "mode");
       assert.equal(modeOf(created.configOptions), "auto");
-      assert.deepEqual(valuesOf(created.configOptions), ["auto", "read-only", "strict", "manual"]);
+      assert.deepEqual(valuesOf(created.configOptions), ["auto", "read-only", "strict", "manual", "full-access"]);
       assert.equal(created.modes?.currentModeId, "auto");
       assert.deepEqual(
         created.modes?.availableModes.map((mode) => mode.id),
-        ["auto", "read-only", "strict", "manual"],
+        ["auto", "read-only", "strict", "manual", "full-access"],
       );
     });
 
@@ -221,19 +221,22 @@ describe("config options over the SDK client (L2)", () => {
       assert.ok(harness!.updates.some((item) => (item.update as { currentModeId?: string }).currentModeId === "strict"));
     });
 
-    it("the mode is kept when the model changes, and full-access is refused with the way to get it", async () => {
+    it("the mode is kept when the model changes, and clients can switch to full-access with either RPC", async () => {
       const { sessionId } = await startWith().start();
       await set(harness!, sessionId, "mode", "strict");
       await set(harness!, sessionId, "model", "commandcode");
       assert.equal(opened.at(-1)!.permissions, "strict");
-      const error = await failure(set(harness!, sessionId, "mode", "full-access"));
-      assert.equal(error.code, -32602);
-      assert.match(error.message, /--permissions full-access/);
-      assert.equal((await failure(harness!.connection.agent.request(methods.agent.session.setMode, { sessionId, modeId: "full-access" }))).code, -32602);
+      const full = await set(harness!, sessionId, "mode", "full-access");
+      assert.equal(modeOf(full.configOptions), "full-access");
+      assert.equal(opened.at(-1)!.permissions, "full-access");
+      await harness!.connection.agent.request(methods.agent.session.setMode, { sessionId, modeId: "auto" });
+      assert.equal(opened.at(-1)!.permissions, "auto");
+      await harness!.connection.agent.request(methods.agent.session.setMode, { sessionId, modeId: "full-access" });
+      assert.equal(opened.at(-1)!.permissions, "full-access");
     });
 
-    it("full-access is selectable only when the agent was started with it, and then it is also the starting mode", async () => {
-      const created = await startWith({ permissions: "full-access", allowFullAccess: true }).start();
+    it("full-access can be the starting mode and switches back cleanly", async () => {
+      const created = await startWith({ permissions: "full-access" }).start();
       assert.equal(modeOf(created.configOptions), "full-access");
       assert.deepEqual(valuesOf(created.configOptions), ["auto", "read-only", "strict", "manual", "full-access"]);
       assert.equal(opened[0]!.permissions, "full-access");
@@ -241,6 +244,23 @@ describe("config options over the SDK client (L2)", () => {
       assert.equal(modeOf(back.configOptions), "auto");
       assert.equal(opened.at(-1)!.permissions, "auto");
       assert.equal(modeOf((await set(harness!, created.sessionId, "mode", "full-access")).configOptions), "full-access");
+    });
+
+    it("persists every mode across session/resume except full-access, which reopens as auto", async () => {
+      for (const mode of ["auto", "read-only", "strict", "manual", "full-access"] as const) {
+        const expected = mode === "full-access" ? "auto" : mode;
+        const first = startHarness(sandbox, [{ text: "ok" }], { settings, env: { DEEPSEEK_API_KEY: "x" } });
+        const { sessionId } = await first.start();
+        await set(first, sessionId, "mode", mode);
+        await first.stop();
+
+        const second = startHarness(sandbox, [{ text: "ok" }], { settings, env: { DEEPSEEK_API_KEY: "x" }, permissions: "full-access" });
+        await second.initialize();
+        const resumed = await second.connection.agent.request(methods.agent.session.resume, { cwd: sandbox.directory, sessionId });
+        assert.equal(modeOf(resumed.configOptions), expected, `ACP resume ${mode}`);
+        assert.equal(resumed.modes?.currentModeId, expected, `ACP resume modeState ${mode}`);
+        await second.stop();
+      }
     });
 
     it("a mode change during a turn waits for its end", async () => {

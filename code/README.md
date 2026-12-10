@@ -27,7 +27,7 @@ sakuracode "explain this repository"
 | Review | **On.** The default uses hard rules and a reviewer model. Select `manual` to approve or reject each tool call yourself. |
 | Redaction | **Off.** Turn it on with `--redact`, `redaction = true` in the config, or `/redaction on`. It hides secrets from the model provider; the session file on disk keeps the real values. |
 | Memory | **On.** Loads the project's bounded `MEMORY.md` index (up to 200 lines / 25 KB) from `~/.sakura/projects/<key>/memory/` when present. Set `SAKURA_DISABLE_MEMORY=1` to turn it off. |
-| Skills | **On.** Loads a compact `name + description` index from `.agents/skills/` and `~/.sakura/skills/` (`SKILL.md` frontmatter); full skill files are read on demand. Set `SAKURA_DISABLE_SKILLS=1` to turn it off. |
+| Skills | **On.** Loads a compact `name + description` index from `.agents/skills/`, `~/.sakura/skills/`, and `~/.agents/skills/` (`SKILL.md` frontmatter); full skill files are read on demand. Set `SAKURA_DISABLE_SKILLS=1` to turn it off. |
 | Output | Markdown. |
 | Thinking | **Medium** when the selected compatibility preset supports reasoning; otherwise no effort setting is sent. Use `--thinking off` to request no reasoning on a supported model. |
 | Idle compaction | **Off.** Turn it on with `auto_compact_idle = true`: after 5 minutes without activity, contexts of at least 20,000 tokens are compacted. Activity resets the timer; running work and a nonempty prompt defer it. Compaction when the context fills is always on. |
@@ -140,7 +140,7 @@ sakuracode acp                      # serve the Agent Client Protocol on stdin/s
 |---|---|---|
 | Enter | send | **steer**: delivered before the agent's next model request |
 | Tab | complete a slash command | **queue**: handled when the agent would stop |
-| Shift-Tab | cycle auto, strict and read-only. Select manual or full-access with `/permissions`. | applied when the run ends |
+| Shift-Tab | cycle auto, strict, read-only and full-access. Select manual with `/permissions`. | applied when the run ends |
 | Esc | close the popup | **cancel** the run |
 | Ctrl-C | clear the prompt; twice on an empty prompt leaves | cancel the run |
 | Ctrl-D | leave (empty prompt) | |
@@ -224,7 +224,7 @@ If your `PATH` is complete in the app, the executable can be the absolute path o
 
 Then start a chat with that provider. To check it by hand, run `sakuracode acp` and paste `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}` followed by Enter: one JSON line comes back.
 
-The model picker lists every configured and built-in provider. Pick a provider to switch within the same conversation. Models with a reasoning effort have a thinking selector. The review selector offers `auto`, `read-only`, `strict` and `manual`. To expose `full-access`, start ACP with `--permissions full-access`.
+The model picker lists every configured and built-in provider. Pick a provider to switch within the same conversation. Models with a reasoning effort have a thinking selector. The review selector offers `auto`, `read-only`, `strict`, `manual` and `full-access`. All review modes are persisted per session except `full-access`, which resumes as `auto` on reopen.
 
 To approve calls in the terminal, start with `--permissions manual` or enter `/permissions manual`. The terminal shows the tool arguments. Use Up/Down or Tab to select Allow once or Reject, then Enter to confirm. Esc or Ctrl-C cancels the turn. Typed letters and pasted text cannot approve a call. ACP also supports native session discovery and resume.
 
@@ -232,7 +232,7 @@ In T3, set **Review mode** in the model menu to **Manual** to make Sakura send a
 
 ACP clients can find saved chats with `session/list`, replay them with `session/load`, or continue them without replay with `session/resume`. The DeepSeek selector offers Off, Low, Medium, High, Extra high, and Max. The selected level is restored with the session.
 
-What works now: chat with streamed replies and reasoning, cancelling a running turn, several chats at once (one prompt at a time in each). New chats use the review mode `auto` (every call is reviewed); `--permissions strict` or `read-only` after `acp` changes it, and `full-access` only runs when you ask for it on that command line. Tool calls show as cards (reads, edits with diffs, commands with output), the context meter follows each reply, and an idle chat can be compacted in the background after the cache lifetime when `auto_compact_idle` is on (the same `auto_compact_*` and `cache_ttl_minutes` settings as the terminal), and `/compact`, `/status` and `/goal` work in the chat, and so do `/loop` and `/in` (scheduled prompts, experimental here: a fired job streams its turn to the client without a prompt request, and a client may not show it; it is in the conversation either way and appears when the chat is opened again) (`/goal <objective>` sets a goal and works on it until a check says it is reached; `/goal` shows it, `/goal clear` ends it). You can attach images and files, open an earlier chat again (it is replayed), and the MCP servers your client lists (stdio) are started with the chat. See `docs/acp-design.md`.
+What works now: chat with streamed replies and reasoning, cancelling a running turn, several chats at once (one prompt at a time in each). New chats use the configured review mode (default `auto`: every call is reviewed); `--permissions` or `--yolo` after `acp` overrides it, and clients can switch to any mode including `full-access` (reopening a `full-access` session falls back to `auto`). Tool calls show as cards (reads, edits with diffs, commands with output), the context meter follows each reply, and an idle chat can be compacted in the background after the cache lifetime when `auto_compact_idle` is on (the same `auto_compact_*` and `cache_ttl_minutes` settings as the terminal), and `/compact`, `/status` and `/goal` work in the chat, and so do `/loop` and `/in` (scheduled prompts, experimental here: a fired job streams its turn to the client without a prompt request, and a client may not show it; it is in the conversation either way and appears when the chat is opened again) (`/goal <objective>` sets a goal and works on it until a check says it is reached; `/goal` shows it, `/goal clear` ends it). You can attach images and files, open an earlier chat again (it is replayed), and the MCP servers your client lists (stdio) are started with the chat. See `docs/acp-design.md`.
 
 Published 0.5.5 has known ACP defects: the configured run limit is not applied, saved thinking overrides explicit startup thinking on resume, and idle compaction can use a stale measurement after a rebuild. Version 0.5.6 fixes these issues and the generic wrapped-tool title. T3 icon and timeline-fold policies belong to T3 and are not changed by installing Sakura.
 

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { openAgentSession } from "../src/agent-session.ts";
+import { DEFAULT_SETTINGS } from "../src/config.ts";
 import { createRunDriver } from "../src/run-driver.ts";
 import { createTranscript } from "../src/transcript.ts";
-import type { Event } from "../src/framework.ts";
+import type { Event, LlmClient, LlmRequest } from "../src/framework.ts";
 import { access } from "node:fs/promises";
 import { join } from "node:path";
 import { makeSandbox, openScripted } from "./support/harness.ts";
@@ -141,6 +143,147 @@ describe("run driver", () => {
     const tool = transcript.blocks().find((block) => block.kind === "tool");
     assert.ok(tool?.kind === "tool" && tool.status === "ok");
     assert.equal(reviewer.requests.length, 0);
+    await session.close();
+  });
+
+  it("defers steer during compaction until compaction_end and delivers it as the next message", async () => {
+    let releaseSummary!: () => void;
+    const summaryStarted = new Promise<void>((resolve) => {
+      releaseSummary = resolve;
+    });
+    let allowSummaryFinish!: () => void;
+    const summaryGate = new Promise<void>((resolve) => {
+      allowSummaryFinish = resolve;
+    });
+
+    const isSummary = (messages: readonly { content: readonly { type: string; text?: string }[] }[]) =>
+      messages.some((message) => message.content.some((part) => part.type === "text" && part.text?.includes("context checkpoint")));
+
+    const base = scriptedClient((request) => {
+      if (isSummary(request.messages)) return { text: "SUMMARY-CONTENT" };
+      const last = request.messages.at(-1)?.content.find((part) => part.type === "text")?.text ?? "";
+      return { text: `reply:${last.slice(0, 20)}` };
+    });
+    const gatedAgent: LlmClient = {
+      model: base.model,
+      async *stream(request: LlmRequest, signal: AbortSignal) {
+        if (isSummary(request.messages)) {
+          releaseSummary();
+          await summaryGate;
+        }
+        yield* base.stream(request, signal);
+      },
+    };
+    const session = await openAgentSession({
+      settings: DEFAULT_SETTINGS,
+      provider: "scripted",
+      sessionId: "compact-gate",
+      sessionFile: join(sandbox.directory, "compact-gate.jsonl"),
+      cwd: sandbox.directory,
+      permissions: "full-access",
+      redaction: false,
+      env: {},
+      clients: { agent: gatedAgent },
+    });
+
+    const transcript = createTranscript();
+    const driver = createRunDriver(transcript);
+    await driver.run(session.agent, `first ${"word ".repeat(300)}`);
+    await driver.run(session.agent, `second ${"word ".repeat(300)}`);
+
+    const steerCalls: string[] = [];
+    const origSteer = session.agent.steer.bind(session.agent);
+    session.agent.steer = (text: string) => {
+      steerCalls.push(text);
+      origSteer(text);
+    };
+
+    let sawCompactingPhase = false;
+    driver.onEvent((event) => {
+      if (event.type === "compaction_start") sawCompactingPhase = driver.phase === "compacting";
+    });
+
+    const compacting = driver.run(session.agent, undefined, { compact: true });
+    await summaryStarted;
+    assert.equal(driver.phase, "compacting");
+
+    // User tries to steer while compaction is running: must NOT call agent.steer().
+    driver.steer("follow up after compaction");
+    assert.deepEqual(steerCalls, [], "agent.steer must not be called while compacting");
+    assert.deepEqual(driver.pending(), [{ kind: "queue", text: "follow up after compaction" }]);
+
+    allowSummaryFinish();
+    const outcome = await compacting;
+    assert.equal(sawCompactingPhase, true);
+    assert.equal(driver.phase, "idle");
+    assert.equal(outcome.result.reason, "done");
+    assert.deepEqual(steerCalls, [], "still never steered directly during compaction");
+
+    // If the run finished before the deferred queue flushed into it, leftover carries it for the next run.
+    if (outcome.leftover.length > 0) {
+      assert.deepEqual(outcome.leftover, [{ kind: "queue", text: "follow up after compaction" }]);
+      await driver.run(session.agent, outcome.leftover.map((m) => m.text).join("\n\n"));
+    }
+
+    const finalRequest = base.requests.at(-1)!;
+    const finalText = JSON.stringify(finalRequest.messages);
+    assert.ok(finalText.includes("SUMMARY-CONTENT"), "next message sees the compacted summary");
+    assert.ok(finalText.includes("follow up after compaction"), "deferred message was delivered after compaction");
+    await session.close();
+  });
+
+  it("allows callers to inject a custom steer policy for the phase gate", async () => {
+    let releaseSummary!: () => void;
+    const summaryStarted = new Promise<void>((resolve) => {
+      releaseSummary = resolve;
+    });
+    let allowSummaryFinish!: () => void;
+    const summaryGate = new Promise<void>((resolve) => {
+      allowSummaryFinish = resolve;
+    });
+    const isSummary = (messages: readonly { content: readonly { type: string; text?: string }[] }[]) =>
+      messages.some((message) => message.content.some((part) => part.type === "text" && part.text?.includes("context checkpoint")));
+
+    const base = scriptedClient((request) => (isSummary(request.messages) ? { text: "SUMMARY-CUSTOM" } : { text: "ok" }));
+    const gatedAgent: LlmClient = {
+      model: base.model,
+      async *stream(request: LlmRequest, signal: AbortSignal) {
+        if (isSummary(request.messages)) {
+          releaseSummary();
+          await summaryGate;
+        }
+        yield* base.stream(request, signal);
+      },
+    };
+    const session = await openAgentSession({
+      settings: DEFAULT_SETTINGS,
+      provider: "scripted",
+      sessionId: "compact-custom",
+      sessionFile: join(sandbox.directory, "compact-custom.jsonl"),
+      cwd: sandbox.directory,
+      permissions: "full-access",
+      redaction: false,
+      env: {},
+      clients: { agent: gatedAgent },
+    });
+
+    const driver = createRunDriver(createTranscript(), { allowSteer: () => true });
+    await driver.run(session.agent, `first ${"word ".repeat(300)}`);
+    await driver.run(session.agent, `second ${"word ".repeat(300)}`);
+
+    const steerCalls: string[] = [];
+    const origSteer = session.agent.steer.bind(session.agent);
+    session.agent.steer = (text: string) => {
+      steerCalls.push(text);
+      origSteer(text);
+    };
+
+    const compacting = driver.run(session.agent, undefined, { compact: true });
+    await summaryStarted;
+    driver.steer("immediate steer");
+    assert.deepEqual(steerCalls, ["immediate steer"]);
+    allowSummaryFinish();
+    await compacting;
     await session.close();
   });
 });

@@ -49,7 +49,7 @@ describe("ACP agent over the SDK client (L2)", () => {
       const chunk = { choices: [{ delta: { content: "RECOVERED" }, finish_reason: "stop" }] };
       return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`);
     });
-    harness = startHarness(sandbox, [], { noClients: true, settings: { provider: "deepseek" }, permissions: "full-access", allowFullAccess: true, env: { DEEPSEEK_API_KEY: "test-only" } });
+    harness = startHarness(sandbox, [], { noClients: true, settings: { provider: "deepseek" }, permissions: "full-access", env: { DEEPSEEK_API_KEY: "test-only" } });
     const { sessionId } = await harness.start();
     assert.equal((await prompt(harness, sessionId, "continue")).stopReason, "end_turn");
     const text = textOf(harness.updates, "agent_message_chunk");
@@ -73,7 +73,6 @@ describe("ACP agent over the SDK client (L2)", () => {
       noClients: true,
       settings: { provider: "deepseek" },
       permissions: "full-access",
-      allowFullAccess: true,
       env: { DEEPSEEK_API_KEY: "test-only" },
       onUpdate({ sessionId, update }) {
         if (!cancellation && update.sessionUpdate === "agent_message_chunk" && update.content.type === "text" && update.content.text.includes("Trying again"))

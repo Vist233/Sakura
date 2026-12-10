@@ -109,6 +109,52 @@ describe("skillsPlugin", () => {
     expect(text).toContain("two: second");
   });
 
+  it("skips a directory whose stat throws (EPERM) and still lists the other directories", async () => {
+    await writeSkill(projectSkills, "alpha", "---\nname: alpha\ndescription: ok\n---\n");
+    const denied = join(root, "denied");
+    const base = env;
+    env = {
+      ...base,
+      stat: async (path: string) => {
+        if (path === denied) throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+        return base.stat(path);
+      },
+    };
+    const { llm } = await run(skillsPlugin({ dirs: [denied, projectSkills] }));
+    expect(textOf(llm.requests[0]!.messages[0]!)).toContain("alpha: ok");
+  });
+
+  it("skips one unreadable SKILL.md and keeps the readable ones", async () => {
+    await writeSkill(projectSkills, "bad", "---\nname: bad\ndescription: nope\n---\n");
+    await writeSkill(projectSkills, "good", "---\nname: good\ndescription: yes\n---\n");
+    const badPath = join(projectSkills, "bad", "SKILL.md");
+    const base = env;
+    env = {
+      ...base,
+      readFile: async (path: string, ...rest: unknown[]) => {
+        if (path === badPath) throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+        return (base.readFile as (p: string, ...r: unknown[]) => Promise<Uint8Array>)(path, ...rest);
+      },
+    } as Environment;
+    const { llm } = await run(skillsPlugin({ dirs: [projectSkills] }));
+    const text = textOf(llm.requests[0]!.messages[0]!);
+    expect(text).toContain("good: yes");
+    expect(text).not.toContain("bad: nope");
+  });
+
+  it("when every directory is unreadable the run still works and no index is pinned", async () => {
+    const base = env;
+    env = {
+      ...base,
+      stat: async () => {
+        throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+      },
+    };
+    const { log } = await run(skillsPlugin({ dirs: [projectSkills, userSkills] }));
+    const pinned = (await log.branch()).filter((entry) => entry.type === "custom_message" && entry.customType === "skills_index");
+    expect(pinned).toHaveLength(0);
+  });
+
   it("validates maxBytes eagerly", () => {
     expect(() => skillsPlugin({ dirs: [], maxBytes: 0 })).toThrow(RangeError);
     expect(() => skillsPlugin({ dirs: [], maxBytes: -10 })).toThrow(RangeError);

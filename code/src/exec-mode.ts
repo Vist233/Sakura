@@ -7,6 +7,7 @@ import type { ControllerDeps, Surface } from "./session-controller.ts";
 import { createTranscript, textOf } from "./transcript.ts";
 import { renderBlock, toolHeadline } from "./tui/transcript-view.ts";
 import type { Event, RunResult } from "./framework.ts";
+import type { PermissionName } from "./permissions.ts";
 
 export interface Writer {
   write(text: string): unknown;
@@ -24,6 +25,7 @@ export interface ExecOptions {
   color: boolean;
   outputLastMessage?: string | undefined;
   resume?: string | undefined;
+  permissionsOverride?: PermissionName | undefined;
 }
 
 export interface ExecDeps {
@@ -61,10 +63,15 @@ export async function runExec(options: ExecOptions, deps: ExecDeps): Promise<num
     surface: SILENT_SURFACE,
   });
   try {
-    await controller.start(options.resume !== undefined ? { resume: options.resume } : {});
+    await controller.start(options.resume !== undefined ? { resume: options.resume, ...(options.permissionsOverride !== undefined ? { permissionsOverride: options.permissionsOverride } : {}) } : {});
   } catch (error) {
     deps.stderr.write(`${(error as Error).message}\n`);
     return 1;
+  }
+  if (controller.statusInfo().permissions === "manual") {
+    await controller.close();
+    deps.stderr.write("sakuracode: manual approval needs an interactive terminal or ACP client\n");
+    return 2;
   }
   deps.onCancelable?.(() => controller.cancel());
 

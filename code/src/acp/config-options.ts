@@ -42,7 +42,7 @@ export function thinkingFor(provider: Pick<ProviderChoice, "thinkingLevels"> | u
   return resolveThinkingLevel(provider?.thinkingLevels ?? [], wanted);
 }
 
-/** `modes` are the review modes the client may pick (full-access is only there when the person started the agent with it). */
+/** `modes` are the review modes the client may pick. */
 export function buildConfigOptions(providers: readonly ProviderChoice[], choice: Choice, modes: readonly PermissionName[]): ConfigOption[] {
   const current = providers.find((provider) => provider.name === choice.provider);
   const options: ConfigOption[] = [
@@ -110,8 +110,7 @@ export function applyChange(providers: readonly ProviderChoice[], choice: Choice
   if (configId === "mode") {
     const wanted = (modes as readonly string[]).includes(value) ? (value as PermissionName) : undefined;
     if (wanted === undefined) {
-      const hint = value === "full-access" ? " Nothing is reviewed in full-access, so it is only available when the agent was started with --permissions full-access." : "";
-      throw invalid(`Unknown or unavailable review mode "${value}". Choose one of: ${modes.join(", ")}.${hint}`, { configId, value });
+      throw invalid(`Unknown or unavailable review mode "${value}". Choose one of: ${modes.join(", ")}.`, { configId, value });
     }
     return { ...choice, permissions: wanted };
   }

@@ -191,4 +191,31 @@ describe("real terminal", { skip: !hasPython && "python3 is needed for the pseud
     assert.match(run.screen, /review: {5}on \(auto\)/);
     assert.match(run.screen, /✓ bash ls \/etc \| head -2\n/);
   });
+
+  it("Shift+Tab cycles into full-access and resuming that session reopens in auto", async () => {
+    const first = await session(
+      [{ text: "ran in full" }],
+      [
+        { expect: "sakuracode" },
+        { send: "\u001b[Z" },
+        { expect: "Permissions: strict", timeout: 8 },
+        { send: "\u001b[Z" },
+        { expect: "Permissions: read-only", timeout: 8 },
+        { send: "\u001b[Z" },
+        { expect: "Permissions: full-access", timeout: 8 },
+        { send: "hi\r" },
+        { expect: "• ran in full", timeout: 10 },
+        { send: "/exit\r" },
+        { expect: "Resume it with", timeout: 8 },
+      ],
+      [],
+      [],
+    );
+    assert.equal(first.status, 0, `${first.stderr}\n${first.screen}`);
+    assert.match(first.screen, /Permissions: full-access/);
+
+    const second = await session([], [{ expect: "Resumed hi", timeout: 10 }, { send: "/exit\r" }], ["resume", "--last"], []);
+    assert.equal(second.status, 0, `${second.stderr}\n${second.screen}`);
+    assert.match(second.screen, /review: {5}on \(auto\)/);
+  });
 });
