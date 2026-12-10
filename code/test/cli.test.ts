@@ -46,6 +46,11 @@ describe("command line", () => {
     return { ...env, SAKURACODE_FAUX_SCRIPT: file };
   };
 
+  it("--browser and --no-browser are known, and --help says the browser is on by default", async () => {
+    for (const flag of ["--browser", "--no-browser"]) assert.equal((await runBinary([flag, "--version"], { cwd: sandbox.directory })).code, 0, flag);
+    assert.match((await runBinary(["--help"], { cwd: sandbox.directory })).stdout, /--no-browser/);
+  });
+
   it("--help and --version", async () => {
     const help = await runBinary(["--help"], { cwd: sandbox.directory });
     assert.equal(help.code, 0);

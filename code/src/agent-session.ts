@@ -3,6 +3,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { openBrowser } from "./browser.ts";
+import { BrowserPackageMissing } from "./browser.ts";
 import type { BrowserPackage } from "./browser.ts";
 import { buildGuards } from "./permissions.ts";
 import type { PermissionName } from "./permissions.ts";
@@ -133,8 +134,17 @@ export async function openAgentSession(request: AgentSessionRequest): Promise<Ag
 
 async function browserFor({ settings, env, sessionFile, makeEnvironment, loadBrowser }: AgentSessionRequest): Promise<Awaited<ReturnType<typeof openBrowser>> | undefined> {
   if (!settings.browser) return undefined;
-  if (makeEnvironment) throw new ConfigError("the browser runs on this machine, so it does not go with --ssh or --docker: files it saves would not be where the other tools look");
-  return openBrowser({ directory: configDirectory(env, homedir()), sessionFile, ...(loadBrowser ? { load: loadBrowser } : {}) });
+  // on by default means "when it can be": asked for with a flag or in the file, it is an error that it cannot be
+  if (makeEnvironment) {
+    if (!settings.browserAsked) return undefined;
+    throw new ConfigError("the browser runs on this machine, so it does not go with --ssh or --docker: files it saves would not be where the other tools look");
+  }
+  try {
+    return await openBrowser({ directory: configDirectory(env, homedir()), sessionFile, ...(loadBrowser ? { load: loadBrowser } : {}) });
+  } catch (error) {
+    if (error instanceof BrowserPackageMissing && !settings.browserAsked) return undefined;
+    throw error;
+  }
 }
 
 function modelForSession({ settings, provider, model, sessionId, env, onRetry }: AgentSessionRequest): ModelConfig {

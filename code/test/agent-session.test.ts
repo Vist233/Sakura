@@ -23,7 +23,7 @@ describe("agent session", () => {
 
   const open = (client: ReturnType<typeof scriptedClient>, redaction: boolean, name: string) =>
     openAgentSession({
-      settings: DEFAULT_SETTINGS,
+      settings: { ...DEFAULT_SETTINGS, browser: false }, // what these tests count is the built-in tools, whether or not the optional browser package is installed here
       provider: "scripted",
       sessionId: name,
       sessionFile: join(sandbox.directory, `${name}.jsonl`),
@@ -53,7 +53,7 @@ describe("agent session", () => {
     ] as const;
     for (const { provider, thinking, expected } of cases) {
       const session = await openAgentSession({
-        settings: DEFAULT_SETTINGS,
+        settings: { ...DEFAULT_SETTINGS, browser: false }, // what these tests count is the built-in tools, whether or not the optional browser package is installed here
         provider,
         sessionId: `${provider}-${thinking}`,
         sessionFile: join(sandbox.directory, `${provider}-${thinking}.jsonl`),
@@ -107,7 +107,7 @@ describe("agent session", () => {
   it("read-only exposes only the read tool", async () => {
     const client = scriptedClient([{ text: "ok" }]);
     const session = await openAgentSession({
-      settings: DEFAULT_SETTINGS,
+      settings: { ...DEFAULT_SETTINGS, browser: false }, // what these tests count is the built-in tools, whether or not the optional browser package is installed here
       provider: "scripted",
       sessionId: "ro",
       sessionFile: join(sandbox.directory, "ro.jsonl"),
@@ -134,7 +134,7 @@ describe("agent session", () => {
     });
     const notices: string[] = [];
     const session = await openAgentSession({
-      settings: DEFAULT_SETTINGS,
+      settings: { ...DEFAULT_SETTINGS, browser: false }, // what these tests count is the built-in tools, whether or not the optional browser package is installed here
       provider: "deepseek",
       sessionId: "retry",
       sessionFile: join(sandbox.directory, "retry.jsonl"),
@@ -162,7 +162,7 @@ describe("agent session", () => {
 
     const enabledClient = scriptedClient([{ text: "ok" }]);
     const enabled = await openAgentSession({
-      settings: DEFAULT_SETTINGS,
+      settings: { ...DEFAULT_SETTINGS, browser: false }, // what these tests count is the built-in tools, whether or not the optional browser package is installed here
       provider: "scripted",
       sessionId: "mem-on",
       sessionFile: join(sandbox.directory, "mem-on.jsonl"),
@@ -183,7 +183,7 @@ describe("agent session", () => {
 
     const disabledClient = scriptedClient([{ text: "ok" }]);
     const disabled = await openAgentSession({
-      settings: DEFAULT_SETTINGS,
+      settings: { ...DEFAULT_SETTINGS, browser: false }, // what these tests count is the built-in tools, whether or not the optional browser package is installed here
       provider: "scripted",
       sessionId: "mem-off",
       sessionFile: join(sandbox.directory, "mem-off.jsonl"),
@@ -222,7 +222,7 @@ describe("agent session", () => {
 
     const enabledClient = scriptedClient([{ text: "ok" }]);
     const enabled = await openAgentSession({
-      settings: DEFAULT_SETTINGS,
+      settings: { ...DEFAULT_SETTINGS, browser: false }, // what these tests count is the built-in tools, whether or not the optional browser package is installed here
       provider: "scripted",
       sessionId: "skills-on",
       sessionFile: join(sandbox.directory, "skills-on.jsonl"),
@@ -248,7 +248,7 @@ describe("agent session", () => {
 
     const disabledClient = scriptedClient([{ text: "ok" }]);
     const disabled = await openAgentSession({
-      settings: DEFAULT_SETTINGS,
+      settings: { ...DEFAULT_SETTINGS, browser: false }, // what these tests count is the built-in tools, whether or not the optional browser package is installed here
       provider: "scripted",
       sessionId: "skills-off",
       sessionFile: join(sandbox.directory, "skills-off.jsonl"),

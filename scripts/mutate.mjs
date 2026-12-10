@@ -38,6 +38,22 @@ const MUTATIONS = [
     tests: ["packages/plugins/review/test/records.test.ts"],
   },
   {
+    id: "BRW-1 a browser that was asked for goes quietly without its package",
+    file: "code/src/agent-session.ts",
+    from: "if (error instanceof BrowserPackageMissing && !settings.browserAsked) return undefined;",
+    to: "if (error instanceof BrowserPackageMissing) return undefined;",
+    tests: ["code/test/browser.test.ts"],
+    runner: "node",
+  },
+  {
+    id: "BRW-2 a browser that was asked for goes quietly on another machine",
+    file: "code/src/agent-session.ts",
+    from: "if (!settings.browserAsked) return undefined;",
+    to: "return undefined;",
+    tests: ["code/test/browser.test.ts"],
+    runner: "node",
+  },
+  {
     id: "BUG-B1 next() runs the inner chain again on every call",
     file: "packages/kernel/src/hooks.ts",
     from: "const next = () => (started ??= inner());",

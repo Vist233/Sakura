@@ -13,12 +13,15 @@ export interface BrowserPackage {
 
 const PACKAGE: string = "sakura-agent-tools/browser"; // typed as a string: the package is optional, so its types cannot be asked for
 
+/** The package is not installed: a distinct error, so that a default (not asked for) browser can go without. */
+export class BrowserPackageMissing extends ConfigError {}
+
 async function loadPackage(): Promise<BrowserPackage> {
   try {
     return (await import(PACKAGE)) as BrowserPackage;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ERR_MODULE_NOT_FOUND") throw error;
-    throw new ConfigError("the browser needs the package sakura-agent-tools (0.2.0 or later) next to sakuracode: npm install -g sakura-agent-tools");
+    throw new BrowserPackageMissing("the browser needs the package sakura-agent-tools (0.2.0 or later) next to sakuracode: npm install -g sakura-agent-tools");
   }
 }
 

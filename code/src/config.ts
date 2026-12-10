@@ -55,7 +55,7 @@ export interface SettingsLayer {
   autoCompactIdle?: boolean | undefined;
   /** Seconds one run may take: the agent sees the time left in every request, is asked to finish at 80 percent, and no command outlasts it. */
   timeLimitSeconds?: number | undefined;
-  /** The agent has the browser tool (off by default). It has a window, opened behind what the person is doing; the agent can close it with the tool\u0027s `window` parameter. */
+  /** The agent has the browser tool (on by default, and only when the package is there). It has a window, opened behind what the person is doing; the agent can close it with the tool\u0027s `window` parameter. */
   browser?: boolean | undefined;
 }
 
@@ -94,7 +94,9 @@ export interface Settings {
   autoCompactMinTokens: number;
   autoCompactIdle: boolean;
   timeLimitSeconds: number | undefined;
+  /** The browser tool is on unless turned off. Whether it is only the default (`browserAsked` false) decides what a missing package or a remote environment means: no browser, quietly. */
   browser: boolean;
+  browserAsked: boolean;
   schedule: ScheduleSettings;
   providers: Record<string, ProviderDefinition>;
   mcpServers: Record<string, McpServerDefinition>;
@@ -111,7 +113,8 @@ export const DEFAULT_SETTINGS: Settings = {
   autoCompactMinTokens: 20_000,
   autoCompactIdle: false,
   timeLimitSeconds: undefined,
-  browser: false,
+  browser: true,
+  browserAsked: false,
   schedule: DEFAULT_SCHEDULE,
   providers: {},
   mcpServers: {},
@@ -305,6 +308,7 @@ export function resolveSettings(input: ResolveInput): Settings {
     autoCompactIdle: merged.autoCompactIdle ?? DEFAULT_SETTINGS.autoCompactIdle,
     timeLimitSeconds: merged.timeLimitSeconds,
     browser: merged.browser ?? DEFAULT_SETTINGS.browser,
+    browserAsked: merged.browser === true,
     schedule: { ...DEFAULT_SCHEDULE, ...input.file.schedule },
     providers: input.file.providers,
     mcpServers: input.file.mcpServers,

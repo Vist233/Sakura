@@ -56,7 +56,7 @@ Options:
       --thinking LEVEL      ${THINKING_LEVELS.join(" | ")} (model-dependent)
       --max-tokens N        output limit per model request
       --time-limit SECONDS  time one run may take: the agent sees what is left and is asked to finish near the end; exec exits 3 when it is reached
-      --browser             give the agent a browser, with a window behind your work (the tool is off by default; needs the package sakura-agent-tools)
+      --browser             the agent has a browser with a window behind your work (on by default when the package sakura-agent-tools is installed); --no-browser turns it off
   -C, --cwd DIR             directory to start in (tools are not restricted to it); with --ssh/--docker, the directory on the other machine
       --ssh HOST            run the tools on another machine over ssh (a name from ~/.ssh/config, or user@host); needs --cwd
       --docker CONTAINER    run the tools in a running container; needs --cwd
@@ -97,6 +97,7 @@ function parseCliArgs(argv: string[]) {
       "max-tokens": { type: "string" },
       "time-limit": { type: "string" },
       browser: { type: "boolean" },
+      "no-browser": { type: "boolean" },
       cwd: { type: "string", short: "C" },
       ssh: { type: "string" },
       docker: { type: "string" },
@@ -137,6 +138,7 @@ function flagLayer(values: Parsed["values"]): SettingsLayer {
     layer.timeLimitSeconds = seconds;
   }
   if (values.browser) layer.browser = true;
+  if (values["no-browser"]) layer.browser = false;
   return layer;
 }
 

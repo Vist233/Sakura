@@ -58,7 +58,7 @@ async function rig(
   };
   const client = options.client ?? scriptedClient(script);
   const controller = createController({
-    settings: { ...DEFAULT_SETTINGS, permissions: "full-access", ...options.settings },
+    settings: { ...DEFAULT_SETTINGS, browser: false, permissions: "full-access", ...options.settings }, // the optional browser package may or may not be installed here
     cwd: sandbox.directory,
     home: undefined,
     env: {},

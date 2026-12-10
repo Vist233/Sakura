@@ -28,7 +28,7 @@ sakuracode "explain this repository"
 | Redaction | **Off.** Turn it on with `--redact`, `redaction = true` in the config, or `/redaction on`. It hides secrets from the model provider; the session file on disk keeps the real values. |
 | Memory | **On.** Loads the project's bounded `MEMORY.md` index (up to 200 lines / 25 KB) from `~/.sakura/projects/<key>/memory/` when present. Set `SAKURA_DISABLE_MEMORY=1` to turn it off. |
 | Skills | **On.** Loads a compact `name + description` index from `.agents/skills/`, `~/.sakura/skills/`, and `~/.agents/skills/` (`SKILL.md` frontmatter); full skill files are read on demand. Set `SAKURA_DISABLE_SKILLS=1` to turn it off. |
-| Browser | **Off.** Turn it on with `--browser` or `browser = true`: the agent gets a Chrome it drives, with a window that opens behind your work (see [Browser](#browser)). |
+| Browser | **On when the package `sakura-agent-tools` is installed** (nothing happens when it is not): the agent gets a Chrome it drives, with a window that opens behind your work. `--no-browser` or `browser = false` turns it off (see [Browser](#browser)). |
 | Output | Markdown. |
 | Thinking | **Medium** when the selected compatibility preset supports reasoning; otherwise no effort setting is sent. Use `--thinking off` to request no reasoning on a supported model. |
 | Idle compaction | **Off.** Turn it on with `auto_compact_idle = true`: after 15 minutes without activity, contexts of at least 20,000 tokens are compacted. Activity resets the timer; running work and a nonempty prompt defer it. Compaction when the context fills is always on. |
@@ -126,7 +126,7 @@ sakuracode acp                      # serve the Agent Client Protocol on stdin/s
 | `--ssh HOST` | run the tools on another machine over ssh (a name from `~/.ssh/config` or `user@host`); the agent and the session stay here |
 | `--docker CONTAINER` | run the tools in a running container (`docker exec`) |
 | `--time-limit SECONDS` | how long one run may take: the agent sees the time left and is asked to finish near the end (also `time_limit_seconds` in the config) |
-| `--browser` | give the agent a browser (also `browser = true` in the config); see [Browser](#browser) |
+| `--browser`, `--no-browser` | ask for the browser (it is an error when the package is missing, or with `--ssh` or `--docker`), or turn it off; see [Browser](#browser) |
 | `--resume REF` | continue a session (id, id prefix, `last`) |
 | `--json` | `exec`: events as JSON lines (first line `session`, last line `result`) |
 | `--raw` | `exec`: write the Markdown as it is even on a terminal |
@@ -250,7 +250,7 @@ Settings are read at startup. Restart to apply file changes. `/status` shows the
 provider = "deepseek"
 permissions = "auto"
 redaction = false
-browser = false              # true gives the agent a Chrome; needs the package sakura-agent-tools
+browser = true               # on by default when the package sakura-agent-tools is installed; false turns it off; true asks for it (an error without the package)
 thinking = "medium"
 max_tokens = 32000
 # idle auto-compaction: after cache_ttl_minutes without activity, a context of at least
@@ -289,7 +289,7 @@ args = ["-y", "some-mcp-server"]
 
 ### Browser
 
-`npm install -g sakura-agent-tools`, then `sakuracode --browser`. The agent gets one tool, `browser`, whose input is Playwright code; names and tabs stay between calls.
+The browser is on by default when `sakura-agent-tools` is installed (`npm install -g sakura-agent-tools`); without it, or with `--ssh` or `--docker`, sakuracode simply has no browser and says nothing. Ask for it with `--browser` (or `browser = true`) and a missing package or a remote machine becomes an error. `--no-browser` turns it off. If Chrome or Chromium is not installed, the tool says so and the agent asks you; it never installs one. The agent gets one tool, `browser`, whose input is Playwright code; names and tabs stay between calls.
 
 * It has a window by default, so you can watch and sign in; on macOS it opens behind what you are doing and never takes your keyboard (on Linux a window needs a display or Xvfb; without either there is none). Say "close the window" and the agent works without one (the tool's `window` parameter); `BROWSER_USE_HEADLESS=1` in the environment means no window at all (scripts and tests). The tool itself is off until you start with `--browser`.
 * Chrome (or Chromium) must be installed. macOS and Linux are supported.
