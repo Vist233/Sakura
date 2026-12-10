@@ -107,7 +107,7 @@ export const DEFAULT_SETTINGS: Settings = {
   permissions: "auto",
   redaction: false,
   maxTokens: undefined,
-  cacheTtlMinutes: 5,
+  cacheTtlMinutes: 15,
   autoCompactMinTokens: 20_000,
   autoCompactIdle: false,
   timeLimitSeconds: undefined,

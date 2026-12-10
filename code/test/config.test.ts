@@ -66,7 +66,7 @@ describe("config", () => {
   it("idle compaction: off by default, file values and a profile override", () => {
     assert.deepEqual(
       (({ cacheTtlMinutes, autoCompactMinTokens, autoCompactIdle }) => ({ cacheTtlMinutes, autoCompactMinTokens, autoCompactIdle }))(resolveSettings({ file: emptyFileConfig(), env: {} })),
-      { cacheTtlMinutes: 5, autoCompactMinTokens: 20_000, autoCompactIdle: false },
+      { cacheTtlMinutes: 15, autoCompactMinTokens: 20_000, autoCompactIdle: false },
     );
     const file = parseConfig("cache_ttl_minutes = 10\nauto_compact_min_tokens = 30000\nauto_compact_idle = true\n[profiles.quiet]\nauto_compact_idle = false\n");
     const base = resolveSettings({ file, env: {} });

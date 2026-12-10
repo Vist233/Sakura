@@ -31,7 +31,7 @@ sakuracode "explain this repository"
 | Browser | **Off.** Turn it on with `--browser` or `browser = true`: the agent gets a Chrome it drives, with a window that opens behind your work (see [Browser](#browser)). |
 | Output | Markdown. |
 | Thinking | **Medium** when the selected compatibility preset supports reasoning; otherwise no effort setting is sent. Use `--thinking off` to request no reasoning on a supported model. |
-| Idle compaction | **Off.** Turn it on with `auto_compact_idle = true`: after 5 minutes without activity, contexts of at least 20,000 tokens are compacted. Activity resets the timer; running work and a nonempty prompt defer it. Compaction when the context fills is always on. |
+| Idle compaction | **Off.** Turn it on with `auto_compact_idle = true`: after 15 minutes without activity, contexts of at least 20,000 tokens are compacted. Activity resets the timer; running work and a nonempty prompt defer it. Compaction when the context fills is always on. |
 | Run time limit | None unless `--time-limit` or `time_limit_seconds` is set. |
 | Command time | A command the agent runs in the foreground is interrupted after **15 minutes** (the agent can give a longer `timeout`, or run a long job with `background: true`). |
 
@@ -255,7 +255,7 @@ thinking = "medium"
 max_tokens = 32000
 # idle auto-compaction: after cache_ttl_minutes without activity, a context of at least
 # auto_compact_min_tokens (never below 1000) is compacted; a profile may set these too
-cache_ttl_minutes = 5
+cache_ttl_minutes = 15
 auto_compact_min_tokens = 20000
 auto_compact_idle = false    # off by default; true turns idle compaction on
 # time_limit_seconds = 1800   # how long one run may take; the agent sees the time left in every request and is asked to finish at 80%
