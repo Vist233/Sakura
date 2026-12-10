@@ -28,6 +28,7 @@ sakuracode "explain this repository"
 | Redaction | **Off.** Turn it on with `--redact`, `redaction = true` in the config, or `/redaction on`. It hides secrets from the model provider; the session file on disk keeps the real values. |
 | Memory | **On.** Loads the project's bounded `MEMORY.md` index (up to 200 lines / 25 KB) from `~/.sakura/projects/<key>/memory/` when present. Set `SAKURA_DISABLE_MEMORY=1` to turn it off. |
 | Skills | **On.** Loads a compact `name + description` index from `.agents/skills/`, `~/.sakura/skills/`, and `~/.agents/skills/` (`SKILL.md` frontmatter); full skill files are read on demand. Set `SAKURA_DISABLE_SKILLS=1` to turn it off. |
+| Browser | **Off.** Turn it on with `--browser` or `browser = true`: the agent gets a Chrome it drives, with a window that opens behind your work (see [Browser](#browser)). |
 | Output | Markdown. |
 | Thinking | **Medium** when the selected compatibility preset supports reasoning; otherwise no effort setting is sent. Use `--thinking off` to request no reasoning on a supported model. |
 | Idle compaction | **Off.** Turn it on with `auto_compact_idle = true`: after 5 minutes without activity, contexts of at least 20,000 tokens are compacted. Activity resets the timer; running work and a nonempty prompt defer it. Compaction when the context fills is always on. |
@@ -125,6 +126,7 @@ sakuracode acp                      # serve the Agent Client Protocol on stdin/s
 | `--ssh HOST` | run the tools on another machine over ssh (a name from `~/.ssh/config` or `user@host`); the agent and the session stay here |
 | `--docker CONTAINER` | run the tools in a running container (`docker exec`) |
 | `--time-limit SECONDS` | how long one run may take: the agent sees the time left and is asked to finish near the end (also `time_limit_seconds` in the config) |
+| `--browser` | give the agent a browser (also `browser = true` in the config); see [Browser](#browser) |
 | `--resume REF` | continue a session (id, id prefix, `last`) |
 | `--json` | `exec`: events as JSON lines (first line `session`, last line `result`) |
 | `--raw` | `exec`: write the Markdown as it is even on a terminal |
@@ -248,6 +250,7 @@ Settings are read at startup. Restart to apply file changes. `/status` shows the
 provider = "deepseek"
 permissions = "auto"
 redaction = false
+browser = false              # true gives the agent a Chrome; needs the package sakura-agent-tools
 thinking = "medium"
 max_tokens = 32000
 # idle auto-compaction: after cache_ttl_minutes without activity, a context of at least
@@ -283,6 +286,17 @@ session_header = "x-session-id"    # header that gets the session id, if the end
 command = "npx"
 args = ["-y", "some-mcp-server"]
 ```
+
+### Browser
+
+`npm install -g sakura-agent-tools`, then `sakuracode --browser`. The agent gets one tool, `browser`, whose input is Playwright code; names and tabs stay between calls.
+
+* It has a window by default, so you can watch and sign in; on macOS it opens behind what you are doing and never takes your keyboard (on Linux a window needs a display or Xvfb; without either there is none). Say "close the window" and the agent works without one (the tool's `window` parameter); `BROWSER_USE_HEADLESS=1` in the environment means no window at all (scripts and tests). The tool itself is off until you start with `--browser`.
+* Chrome (or Chromium) must be installed. macOS and Linux are supported.
+* It is a Chrome of its own, not your everyday one: Chrome does not let programs drive the profile you browse with. Sign in once in its window; it stays signed in, with and without a window. The data is in `~/.sakura/browser`, one for all projects; delete that directory to sign out of everything.
+* Two visits to the same website are a random 1 to 3 s apart, so that a loop over many pages is not a burst. Sites on this computer have no pause. When a site refuses (403, 429, 503), the agent is told to stop and tell you.
+* Sessions that run at the same time share the same Chrome, each in its own tab. The last one to end closes it.
+* In the reviewed modes every browser call is judged again, also when the same code was allowed before, because it may meet another page. `read-only` has no browser, and it does not go with `--ssh` or `--docker`.
 
 ### Providers
 

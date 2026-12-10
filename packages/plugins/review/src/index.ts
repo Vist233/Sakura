@@ -67,7 +67,8 @@ const stable = (value: unknown): string =>
   JSON.stringify(value, (_key, inner) => (inner && typeof inner === "object" && !Array.isArray(inner) ? Object.fromEntries(Object.entries(inner).sort(([a], [b]) => a.localeCompare(b))) : inner));
 
 interface RunState {
-  verdicts: Map<string, { kind: "allow" | "deny"; reason: string }>;
+  /** Actions the reviewer allowed, with its reason. A refusal is not kept: the same action is judged again, because what was said since may allow it. */
+  allowed: Map<string, string>;
   recent: boolean[]; // true = refused
   consecutive: number;
   tripped: boolean;
@@ -79,7 +80,7 @@ interface RunState {
  */
 export function reviewPlugin(options: ReviewOptions): ReviewPlugin {
   const states = new WeakMap<Log, RunState>();
-  const fresh = (): RunState => ({ verdicts: new Map(), recent: [], consecutive: 0, tripped: false });
+  const fresh = (): RunState => ({ allowed: new Map(), recent: [], consecutive: 0, tripped: false });
   const chain = options.manual
     ? [options.manual]
     : [
@@ -133,19 +134,21 @@ export function reviewPlugin(options: ReviewOptions): ReviewPlugin {
     if (state.tripped) return { kind: "deny", reason: "Too many actions were refused in this run, so further actions are blocked until the owner looks at it." };
 
     const key = `${call.name}\u0000${stable(call.args)}`;
-    const cached = state.verdicts.get(key);
+    // the same words act on another page or message the next time, so an action outside this machine is judged every time
+    const effect = context.tool(call.name)?.effect;
+    const remembers = effect !== "network" && effect !== "irreversible";
+    const cached = state.allowed.get(key);
     const started = Date.now();
-    const result = cached
-      ? { ...cached, decidedBy: "cache" }
-      : await runChain(chain, call, { log: context.log, signal: context.signal, tool: context.tool, ...(context.cwd !== undefined ? { cwd: context.cwd } : {}) });
-    const technical = "technical" in result && result.technical === true;
-    if (!cached) {
-      // a failed review is not a judgement: it is not remembered, so the next try asks again
-      if (result.decidedBy === "reviewer" && !technical) state.verdicts.set(key, { kind: result.kind, reason: result.reason });
+    const result: ChainResult =
+      cached !== undefined
+        ? { kind: "allow", reason: cached, decidedBy: "cache" }
+        : await runChain(chain, call, { log: context.log, signal: context.signal, tool: context.tool, ...(context.cwd !== undefined ? { cwd: context.cwd } : {}) });
+    const technical = result.technical === true;
+    if (cached === undefined) {
+      if (remembers && result.decidedBy === "reviewer" && result.kind === "allow") state.allowed.set(key, result.reason);
       record(state, result.kind === "deny");
     }
-    const usage = "usage" in result ? result.usage : undefined;
-    await writeRecord(context.log, call, result, technical, Date.now() - started, usage);
+    await writeRecord(context.log, call, result, technical, Date.now() - started, result.usage);
     emit({ kind: "review", tool: call.name, callId: call.id, outcome: result.kind, decidedBy: result.decidedBy, reason: result.reason, ...(technical ? { technical } : {}) });
 
     if (result.kind === "allow") return { kind: "allow" };

@@ -158,6 +158,16 @@ describe("review records in the conversation log", () => {
     ]);
     expect(h.reviewerLlm.requests).toHaveLength(1);
   });
+  it("an approval is not remembered for a tool that acts outside this machine: the same code may meet another page", async () => {
+    for (const effect of ["network", "irreversible"] as const) {
+      const llm = createFauxClient([good(), good("critical", "unknown", "deny", "another person")]);
+      const review = reviewPlugin({ llm });
+      const context = { log: createMemoryLog(), signal: new AbortController().signal, tool: () => ({ name: "browser", effect }) as Tool };
+      const send = { id: "c1", name: "browser", args: { code: "await page.getByRole('button', { name: 'Send' }).click()" } };
+      expect((await review.authorize(send, context)).kind).toBe("allow");
+      expect((await review.authorize({ ...send, id: "c2" }, context)).kind).toBe("deny");
+    }
+  });
   it("parallel calls: each has a record, and the results stay in the order of the calls", async () => {
     const h = harness([good(), good()], [{ toolCalls: [bash("npm publish", "c1"), bash("npm pack", "c2")] }, { text: "done" }]);
     await h.run();

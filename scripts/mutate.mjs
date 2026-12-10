@@ -31,6 +31,13 @@ const MUTATIONS = [
     tests: ["packages/kernel/test/invalid-calls.test.ts"],
   },
   {
+    id: "REV-1 an action that reaches outside this machine is remembered as allowed",
+    file: "packages/plugins/review/src/index.ts",
+    from: 'const remembers = effect !== "network" && effect !== "irreversible";',
+    to: "const remembers = true;",
+    tests: ["packages/plugins/review/test/records.test.ts"],
+  },
+  {
     id: "BUG-B1 next() runs the inner chain again on every call",
     file: "packages/kernel/src/hooks.ts",
     from: "const next = () => (started ??= inner());",

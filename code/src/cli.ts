@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { isThinkingLevel, THINKING_LEVELS } from "./framework.ts";
-import { ConfigError, configDirectory, readConfigFile, resolveSettings } from "./config.ts";
+import { configDirectory, ConfigError, readConfigFile, resolveSettings } from "./config.ts";
 import type { Settings, SettingsLayer } from "./config.ts";
 import { serveProcess } from "./acp/serve.ts";
 import { runExec } from "./exec-mode.ts";
@@ -56,6 +56,7 @@ Options:
       --thinking LEVEL      ${THINKING_LEVELS.join(" | ")} (model-dependent)
       --max-tokens N        output limit per model request
       --time-limit SECONDS  time one run may take: the agent sees what is left and is asked to finish near the end; exec exits 3 when it is reached
+      --browser             give the agent a browser, with a window behind your work (the tool is off by default; needs the package sakura-agent-tools)
   -C, --cwd DIR             directory to start in (tools are not restricted to it); with --ssh/--docker, the directory on the other machine
       --ssh HOST            run the tools on another machine over ssh (a name from ~/.ssh/config, or user@host); needs --cwd
       --docker CONTAINER    run the tools in a running container; needs --cwd
@@ -95,6 +96,7 @@ function parseCliArgs(argv: string[]) {
       thinking: { type: "string" },
       "max-tokens": { type: "string" },
       "time-limit": { type: "string" },
+      browser: { type: "boolean" },
       cwd: { type: "string", short: "C" },
       ssh: { type: "string" },
       docker: { type: "string" },
@@ -134,6 +136,7 @@ function flagLayer(values: Parsed["values"]): SettingsLayer {
     if (!Number.isFinite(seconds) || seconds <= 0) throw new ConfigError("--time-limit must be a number of seconds above 0");
     layer.timeLimitSeconds = seconds;
   }
+  if (values.browser) layer.browser = true;
   return layer;
 }
 

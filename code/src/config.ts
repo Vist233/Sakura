@@ -55,6 +55,8 @@ export interface SettingsLayer {
   autoCompactIdle?: boolean | undefined;
   /** Seconds one run may take: the agent sees the time left in every request, is asked to finish at 80 percent, and no command outlasts it. */
   timeLimitSeconds?: number | undefined;
+  /** The agent has the browser tool (off by default). It has a window, opened behind what the person is doing; the agent can close it with the tool\u0027s `window` parameter. */
+  browser?: boolean | undefined;
 }
 
 /** Scheduled wake-ups (`[schedule]` in the config file). */
@@ -92,6 +94,7 @@ export interface Settings {
   autoCompactMinTokens: number;
   autoCompactIdle: boolean;
   timeLimitSeconds: number | undefined;
+  browser: boolean;
   schedule: ScheduleSettings;
   providers: Record<string, ProviderDefinition>;
   mcpServers: Record<string, McpServerDefinition>;
@@ -108,6 +111,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoCompactMinTokens: 20_000,
   autoCompactIdle: false,
   timeLimitSeconds: undefined,
+  browser: false,
   schedule: DEFAULT_SCHEDULE,
   providers: {},
   mcpServers: {},
@@ -152,7 +156,19 @@ function asTable(value: TomlValue | undefined, name: string, label: string): Tom
   return value;
 }
 
-const LAYER_KEYS = new Set(["provider", "model", "thinking", "permissions", "redaction", "max_tokens", "cache_ttl_minutes", "auto_compact_min_tokens", "auto_compact_idle", "time_limit_seconds"]);
+const LAYER_KEYS = new Set([
+  "provider",
+  "model",
+  "thinking",
+  "permissions",
+  "redaction",
+  "max_tokens",
+  "cache_ttl_minutes",
+  "auto_compact_min_tokens",
+  "auto_compact_idle",
+  "time_limit_seconds",
+  "browser",
+]);
 
 function readLayer(table: TomlTable, label: string): SettingsLayer {
   for (const key of Object.keys(table)) if (!LAYER_KEYS.has(key)) throw new ConfigError(`${label}: unknown setting "${key}"`);
@@ -181,6 +197,10 @@ function readLayer(table: TomlTable, label: string): SettingsLayer {
     layer.autoCompactIdle = table.auto_compact_idle;
   }
   if (table.time_limit_seconds !== undefined) layer.timeLimitSeconds = positive(table.time_limit_seconds, "time_limit_seconds", label);
+  if (table.browser !== undefined) {
+    if (typeof table.browser !== "boolean") throw new ConfigError(`${label}: browser must be true or false`);
+    layer.browser = table.browser;
+  }
   return layer;
 }
 
@@ -284,6 +304,7 @@ export function resolveSettings(input: ResolveInput): Settings {
     autoCompactMinTokens: merged.autoCompactMinTokens ?? DEFAULT_SETTINGS.autoCompactMinTokens,
     autoCompactIdle: merged.autoCompactIdle ?? DEFAULT_SETTINGS.autoCompactIdle,
     timeLimitSeconds: merged.timeLimitSeconds,
+    browser: merged.browser ?? DEFAULT_SETTINGS.browser,
     schedule: { ...DEFAULT_SCHEDULE, ...input.file.schedule },
     providers: input.file.providers,
     mcpServers: input.file.mcpServers,

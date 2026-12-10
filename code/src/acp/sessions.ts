@@ -551,6 +551,7 @@ export function createSessions(deps: SessionsDeps): Sessions {
         thinking: entry.session.thinking,
         permissions: entry.session.permissions,
         redaction: entry.session.redaction,
+        browser: entry.session.browser,
         context: { ...context, tokens: measured.tokens, free: Math.max(0, measured.window - measured.tokens) },
         contextEstimated: measured.estimated,
         usage: await agent.usage(),

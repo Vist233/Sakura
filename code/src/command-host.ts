@@ -73,6 +73,7 @@ export function createCommandHost(ctx: HostContext): CommandHost {
         thinking: active.thinking,
         permissions: active.permissions,
         redaction: active.redaction,
+        browser: active.browser,
         ...(await statusContext(active)),
         usage: await active.agent.usage(),
         medianHitRate: medianReplyHitRate(await active.agent.log.branch()),

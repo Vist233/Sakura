@@ -207,11 +207,11 @@ describe("remembering decisions within a run", () => {
     expect(h.executed).toEqual(["npm publish", "npm publish"]);
     expect(h.reviewerLlm.requests).toHaveLength(1);
   });
-  it("a refused call stays refused without asking again", async () => {
-    const h = harness({ reviewer: [answer("critical", "unknown", "deny")], main: [bashCall("x", "a"), bashCall("x", "b"), { text: "done" }] });
+  it("a refusal is not remembered: the same call is judged again and may be allowed", async () => {
+    const h = harness({ reviewer: [answer("high", "unknown", "deny"), answer("low", "high", "allow")], main: [bashCall("npm publish", "a"), bashCall("npm publish", "b"), { text: "done" }] });
     await h.run("go");
-    expect(h.reviewerLlm.requests).toHaveLength(1);
-    expect((await h.log.project()).filter((message) => message.role === "tool").every((message) => message.isError)).toBe(true);
+    expect(h.executed).toEqual(["npm publish"]);
+    expect(h.reviewerLlm.requests).toHaveLength(2);
   });
   it("different arguments are reviewed separately, whatever order the keys are in", async () => {
     const h = harness({

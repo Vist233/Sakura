@@ -38,6 +38,8 @@ export function medianReplyHitRate(entries: readonly LogEntry[]): number | undef
 const percent = (share: number) => `${(share * 100).toFixed(1)}%`;
 
 export interface StatusReportInput {
+  /** The session has the browser tool (asked for, and the permissions leave it in). */
+  browser: boolean;
   timeLimitSeconds?: number | undefined;
   maxTokens?: number | undefined;
   sessionId: string;
@@ -71,6 +73,7 @@ export function statusReport(input: StatusReportInput): string {
     ["Model", `${input.model} via ${input.provider}${input.thinking ? `, thinking ${input.thinking}` : ""}`],
     ["Permissions", `${input.permissions}: ${PERMISSION_PRESETS[input.permissions].summary}`],
     ["Redaction", input.redaction ? "on" : "off"],
+    ["Browser", input.browser ? "on" : "off"],
     [
       "Context",
       `${input.contextEstimated ? "about " : ""}${number(input.context.tokens)} of ${number(input.context.window)} tokens used${input.contextEstimated ? " (estimate until the next reply)" : ""}, ${input.contextEstimated ? "~" : ""}${free}% left${input.context.compactAt ? `, compacts at ${number(input.context.compactAt)}` : ""}`,

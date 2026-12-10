@@ -2,10 +2,12 @@
 // Switching the provider or the permissions means closing this and opening another on the same session file.
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { openBrowser } from "./browser.ts";
+import type { BrowserPackage } from "./browser.ts";
 import { buildGuards } from "./permissions.ts";
 import type { PermissionName } from "./permissions.ts";
 import type { RequestApproval } from "./manual-approval.ts";
-import { configDirectory } from "./config.ts";
+import { ConfigError, configDirectory } from "./config.ts";
 import type { Settings } from "./config.ts";
 import { allProviders, buildModelConfig, providerThinkingLevels } from "./providers.ts";
 import { resolveThinkingLevel } from "./thinking.ts";
@@ -33,6 +35,8 @@ export interface AgentSessionRequest {
   clients?: { agent: LlmClient; reviewer?: LlmClient };
   /** Where the tools run, when it is not this machine. Called each time a session is opened; the environment is closed with the session. */
   makeEnvironment?: (() => Promise<Environment>) | undefined;
+  /** Where the browser tool comes from, when it is not the installed package (tests). */
+  loadBrowser?: () => Promise<BrowserPackage>;
   /** Plugins added after the built-in ones (the ACP front end observes tool calls with one). */
   extraPlugins?: Plugin[];
   /** Told once for every automatic retry of a model request (the reason is the provider's own error text, never the request). */
@@ -47,6 +51,7 @@ export interface AgentSession {
   thinking: ThinkingLevel | undefined;
   permissions: PermissionName;
   redaction: boolean;
+  browser: boolean;
   sessionId: string;
   close(): Promise<void>;
 }
@@ -65,7 +70,14 @@ export async function openAgentSession(request: AgentSessionRequest): Promise<Ag
   const reviewClient = request.clients?.reviewer ?? agentClient;
   const guards = buildGuards({ permissions: request.permissions, redaction: request.redaction, reviewLlm: reviewClient, requestApproval: request.requestApproval });
 
-  const environment = await request.makeEnvironment?.();
+  const browser = guards.tools === undefined ? await browserFor(request) : undefined; // a preset that names its tools has only those
+  let environment: Awaited<ReturnType<NonNullable<AgentSessionRequest["makeEnvironment"]>>> | undefined;
+  try {
+    environment = await request.makeEnvironment?.();
+  } catch (error) {
+    await browser?.close();
+    throw error;
+  }
   const output = createToolOutputObserver();
   const memory = defaultMemoryPlugin(request);
   const skills = defaultSkillsPlugin(request);
@@ -74,7 +86,15 @@ export async function openAgentSession(request: AgentSessionRequest): Promise<Ag
     ...(environment ? { environment } : {}),
     cwd: request.cwd,
     sessionFile: request.sessionFile,
-    plugins: [...withTimeLimit(corePlugins(), request.timeLimitSeconds), ...(memory ? [memory] : []), ...(skills ? [skills] : []), ...guards.plugins, output.plugin, ...(request.extraPlugins ?? [])],
+    plugins: [
+      ...withTimeLimit(corePlugins(), request.timeLimitSeconds),
+      ...(memory ? [memory] : []),
+      ...(skills ? [skills] : []),
+      ...(browser ? [browser.plugin] : []),
+      ...guards.plugins,
+      output.plugin,
+      ...(request.extraPlugins ?? []),
+    ],
     onToolOutput: output.observe,
     bashSoftTimeoutMs: BASH_FOREGROUND_LIMIT_MS,
     rules: [MARKDOWN_RULE],
@@ -88,6 +108,7 @@ export async function openAgentSession(request: AgentSessionRequest): Promise<Ag
     agent = await createAgent(config);
   } catch (error) {
     await environment?.dispose();
+    await browser?.close();
     throw error;
   }
   return {
@@ -98,9 +119,22 @@ export async function openAgentSession(request: AgentSessionRequest): Promise<Ag
     thinking,
     permissions: request.permissions,
     redaction: request.redaction,
+    browser: browser !== undefined,
     sessionId: request.sessionId,
-    close: () => agent.close(),
+    close: async () => {
+      try {
+        await agent.close();
+      } finally {
+        await browser?.close(); // a browser that stays open keeps the profile locked for the next session
+      }
+    },
   };
+}
+
+async function browserFor({ settings, env, sessionFile, makeEnvironment, loadBrowser }: AgentSessionRequest): Promise<Awaited<ReturnType<typeof openBrowser>> | undefined> {
+  if (!settings.browser) return undefined;
+  if (makeEnvironment) throw new ConfigError("the browser runs on this machine, so it does not go with --ssh or --docker: files it saves would not be where the other tools look");
+  return openBrowser({ directory: configDirectory(env, homedir()), sessionFile, ...(loadBrowser ? { load: loadBrowser } : {}) });
 }
 
 function modelForSession({ settings, provider, model, sessionId, env, onRetry }: AgentSessionRequest): ModelConfig {
