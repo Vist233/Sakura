@@ -5,13 +5,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Environment } from "@sakura/kernel";
-import { createLocalEnvironment, createRemoteEnvironment, createSshEnvironment } from "../src/index.ts";
+import { createDockerEnvironment, createLocalEnvironment, createRemoteEnvironment, createSshEnvironment } from "../src/index.ts";
 import type { RemoteRunner } from "../src/index.ts";
 
 const fakeSsh = new URL("./fixtures/fake-ssh.mjs", import.meta.url).pathname;
+const fakeDocker = new URL("./fixtures/fake-docker.mjs", import.meta.url).pathname;
 let bin: string;
 beforeAll(async () => {
   await chmod(fakeSsh, 0o755);
+  await chmod(fakeDocker, 0o755);
   bin = await mkdtemp(join(tmpdir(), "contract-bin-"));
   // macOS has no setsid; the remote environment starts background commands with it
   await writeFile(join(bin, "setsid"), '#!/bin/bash\nexec python3 -c "import os,sys;os.setsid();os.execvp(sys.argv[1],sys.argv[1:])" "$@"\n');
@@ -44,6 +46,10 @@ const implementations: Array<[string, (dir: string) => Environment | Promise<Env
         });
       return createRemoteEnvironment({ cwd: dir, run });
     },
+  ],
+  [
+    "docker environment (a stand-in docker program that runs commands in a scratch directory)",
+    (dir) => createDockerEnvironment({ container: "c1", cwd: dir, docker: fakeDocker, workDir: join(dir, "work") }),
   ],
   [
     "ssh environment (a stand-in ssh program that runs commands in a scratch directory)",
@@ -152,6 +158,52 @@ for (const [name, build] of implementations) {
       handle.kill();
       const result = await Promise.race([handle.wait(), new Promise<"hung">((resolve) => setTimeout(() => resolve("hung"), 15_000))]);
       expect(result).not.toBe("hung");
+    });
+
+    // the rules of the background: the same on every machine (docs/70 sections 9 and 14)
+    it("exec carries the directory, the exported variables and the functions to the next command", async () => {
+      await env.exec("mkdir -p carry/sub && cd carry/sub && export CARRIED=yes && greet() { echo hello-$1; }", {});
+      expect((await env.exec('basename "$PWD"; echo "$CARRIED"; greet you', {})).output).toBe("sub\nyes\nhello-you\n");
+      await env.exec("cd " + dir, {});
+    });
+
+    it("a command that passes its limit moves to the background when asked: it goes on, its handle follows it, and the next command is not in its way", async () => {
+      await env.exec("export STATE_BEFORE=kept", {});
+      const moved = await env.exec("echo first; sleep 1.2; echo second", { timeoutMs: 300, onTimeout: "background" });
+      expect(moved.timedOut).toBe(false);
+      expect(moved.background).toBeDefined();
+      expect(moved.output).toContain("first");
+      const meanwhile = await env.exec('echo "$STATE_BEFORE"', {});
+      expect(meanwhile.output.trim()).toBe("kept");
+      const final = await moved.background!.wait();
+      expect(final.exitCode).toBe(0);
+      expect(final.output).toContain("second");
+    });
+
+    it("without the request the same command is interrupted, as it always was", async () => {
+      const result = await env.exec("sleep 5", { timeoutMs: 300 });
+      expect(result.timedOut).toBe(true);
+      expect(result.background).toBeUndefined();
+    });
+
+    it("a command in the background is left running when the environment is disposed", async () => {
+      const own = await build(dir);
+      const handle = own.spawn("sleep 30", {});
+      for (let waited = 0; waited < 50 && !(handle.pid > 0); waited++) await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(handle.pid).toBeGreaterThan(0);
+      await own.dispose();
+      let alive = true;
+      try {
+        process.kill(handle.pid, 0);
+      } catch {
+        alive = false;
+      }
+      try {
+        process.kill(-handle.pid, "SIGKILL");
+      } catch {
+        // already gone
+      }
+      expect(alive).toBe(true);
     });
   });
 }
