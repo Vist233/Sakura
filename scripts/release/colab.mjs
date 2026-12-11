@@ -35,6 +35,17 @@ function remote(python, timeout = 200) {
 }
 const python = (command) => `import subprocess\nr = subprocess.run(${JSON.stringify(command)}, shell=True, capture_output=True, text=True, timeout=900)\nprint((r.stdout + r.stderr)[-6000:])\n`;
 
+/** A step that may take many minutes: it runs on the Colab machine apart from the call, and the calls that follow are short (the Colab CLI fails on a call that lasts for minutes). */
+function runStep(command) {
+  remote(python("rm -f /content/step.exit /content/step.out"));
+  remote(`import subprocess\nsubprocess.Popen(${JSON.stringify(`(${command}) > /content/step.out 2>&1; echo $? > /content/step.exit`)}, shell=True, start_new_session=True)\nprint("started")\n`);
+  for (let waited = 0; waited < 3000; waited += 15) {
+    spawnSync("sleep", ["15"]);
+    if (/^\d+$/.test(remote(python("cat /content/step.exit 2>/dev/null")).trim())) break;
+  }
+  return remote(python("cat /content/step.out"));
+}
+
 console.log(`session ${session}`);
 const known = clean(sh("colab", ["sessions"]).stdout);
 if (!known.includes(`[${session}]`)) console.log(clean(`${sh("colab", ["new", "-s", session]).stdout}`) || "new session");
@@ -80,7 +91,7 @@ const steps = [
 let failed = false;
 for (const [name, command] of steps) {
   console.log(`\n== ${name}`);
-  const out = remote(python(command), 600);
+  const out = runStep(command);
   console.log(out.trim());
   if (/× |FAIL|Error:|missing\n.*later: cat/.test(out) && !/Tests +\d+ passed/.test(out) && name !== "unpack and install") failed = true;
   if (name.startsWith("the real CLI") && !(out.includes("later: finished-over-ssh") && out.includes("at exit: missing"))) failed = true;
