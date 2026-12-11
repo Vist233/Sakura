@@ -1,4 +1,4 @@
-// What the shell module needs from a machine. Only this machine is built so far (local-target.ts); a container and an ssh host come next, each its own target.
+// What the shell module needs from a machine: this one (local-target.ts), or another one reached through a runner (remote-machine.ts: a container, an ssh host).
 export interface Started {
   pid: number;
   /** The start time of the process as the machine tells it (see `startTime`), taken when it was started. */
