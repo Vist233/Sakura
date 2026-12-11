@@ -1,5 +1,6 @@
 // Many framework sessions in one process, one turn at a time per session.
 import { join } from "node:path";
+import { createBrowserKeeper } from "../browser.ts";
 import { undoLastUserMessage } from "../session-history.ts";
 import type { McpServerDefinition, Settings } from "../config.ts";
 import type { AgentSession, AgentSessionFactory } from "../agent-session.ts";
@@ -150,6 +151,7 @@ interface Entry {
 
 export function createSessions(deps: SessionsDeps): Sessions {
   let closed = false;
+  const browserKeeper = createBrowserKeeper();
   const entries = new Map<string, Entry>();
   const restoring = new Map<string, Promise<void>>();
   /** The session's image folder: prompt pictures and tool previews (see attachments.ts). */
@@ -228,6 +230,7 @@ export function createSessions(deps: SessionsDeps): Sessions {
       },
     };
     return deps.open({
+      browserKeeper,
       settings: Object.keys(mcp).length === 0 ? deps.settings : { ...deps.settings, mcpServers: { ...deps.settings.mcpServers, ...mcp } },
       provider: choice.provider,
       model: choice.model,
@@ -606,6 +609,7 @@ export function createSessions(deps: SessionsDeps): Sessions {
         }),
       );
       for (const entry of all) entry.snapshots.clear();
+      await browserKeeper.close(); // the browser belongs to this process: a session that is reopened or closed does not close it
     },
   };
   return api;

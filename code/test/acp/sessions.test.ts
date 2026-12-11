@@ -73,6 +73,31 @@ describe("sessions (L1, with a scripted agent)", () => {
     await sessions.closeAll();
   });
 
+  it("gives every session of the process the same browser keeper, and closes the browser when the process ends (not when a session is reopened)", async () => {
+    const store = createSessionStore(join(sandbox.directory, "sessions"));
+    const keepers = new Set<unknown>();
+    let closed = 0;
+    const sessions = createSessions({
+      settings: DEFAULT_SETTINGS,
+      store,
+      env: {},
+      permissions: "auto",
+      log: createLogger(() => undefined, "off"),
+      clients: { agent: undefined as never },
+      open: async (request) => {
+        keepers.add(request.browserKeeper);
+        request.browserKeeper!.current ??= { plugin: { name: "browser", setup() {} }, close: async () => void closed++ };
+        return (await openScripted(sandbox, [{ text: "ok" }])).session;
+      },
+    });
+    const first = await sessions.create(sandbox.directory);
+    await sessions.setConfig(first, "mode", "read-only");
+    assert.equal(keepers.size, 1, "the same keeper for the first open and the reopen");
+    assert.equal(closed, 0);
+    await sessions.closeAll();
+    assert.equal(closed, 1);
+  });
+
   it("opens a stored session only once when two restore requests overlap", async () => {
     const store = createSessionStore(join(sandbox.directory, "sessions"));
     const { id } = await store.create({ cwd: sandbox.directory, provider: "scripted", model: "test" });
