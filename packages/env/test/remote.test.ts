@@ -151,3 +151,31 @@ describe("remote environment: when the runner misbehaves", () => {
     await expect(silent.writeFile("a.txt", "x")).rejects.toThrow("command failed with exit code 2");
   });
 });
+
+describe("remote environment: what a command costs in calls to the runner", () => {
+  // every call over docker is a `docker exec` (about 60 ms) and over ssh a round trip: a short command must not cost a dozen of them
+  it("a short command costs at most five calls, and a run of commands costs the same each", async () => {
+    const calls: string[] = [];
+    const dir = await mkdtemp(join(tmpdir(), "calls-"));
+    const run: RemoteRunner = (command, options) =>
+      new Promise((resolve) => {
+        calls.push(command);
+        const child = spawn("/bin/bash", ["-c", command], { cwd: options.cwd ?? dir, env: { ...process.env, PATH: `${process.env.PATH}` } });
+        let output = "";
+        child.stdout.on("data", (chunk) => (output += chunk));
+        child.stderr.on("data", (chunk) => (output += chunk));
+        child.on("error", (error) => resolve({ exitCode: null, output: String(error), timedOut: false }));
+        child.on("close", (code) => resolve({ exitCode: code, output, timedOut: false }));
+      });
+    const env = createRemoteEnvironment({ cwd: dir, run, workDir: join(dir, "work") });
+    await env.exec("echo warm up", {}); // the first command also cleans up old records
+    for (const text of ["one", "two", "three"]) {
+      const before = calls.length;
+      expect((await env.exec(`echo ${text}`, {})).output).toBe(`${text}\n`);
+      expect(calls.length - before, `calls for "echo ${text}": ${calls.slice(before).map((call) => call.slice(0, 50)).join(" | ")}`).toBeLessThanOrEqual(5);
+    }
+    await env.dispose();
+    await rm(dir, { recursive: true, force: true });
+  });
+});
+
