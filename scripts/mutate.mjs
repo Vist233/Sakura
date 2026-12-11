@@ -133,6 +133,20 @@ const MUTATIONS = [
     tests: ["packages/env/test/ssh-docker.test.ts", "packages/env/test/docker-real.test.ts"],
   },
   {
+    id: "CONTEXT-1 every picture of a tool result is sent again, as before the rule",
+    file: "packages/plugins/context/src/index.ts",
+    from: "return ++seen > keep ? laterPicture(part.ref) : part;",
+    to: "return part;",
+    tests: ["packages/plugins/context/test/context.test.ts"],
+  },
+  {
+    id: "CONTEXT-2 the pictures the user attached are counted and cut like those of tools",
+    file: "packages/plugins/context/src/index.ts",
+    from: 'if (message.role !== "tool" || ',
+    to: "if (",
+    tests: ["packages/plugins/context/test/context.test.ts"],
+  },
+  {
     id: "REMOTE-2 on another machine the end of a command is never seen while it runs, so it is taken for ended at once",
     file: "packages/env/src/shell/remote-machine.ts",
     // biome-ignore lint/suspicious/noTemplateCurlyInString: the text of the source that is changed

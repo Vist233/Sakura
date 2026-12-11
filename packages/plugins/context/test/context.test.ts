@@ -313,3 +313,77 @@ describe("context: what happens to the instructions when the file changes", () =
     expect(JSON.stringify(last)).toContain("Use spaces.");
   });
 });
+
+describe("pictures in tool results (a picture costs about width x height / 750 tokens, and every request would send it again)", () => {
+  const image = (ref: string): Message["content"][number] => ({ type: "image", mediaType: "image/png", ref });
+  const tool = (...parts: Message["content"]): Message => ({ role: "tool", content: parts, ts: 0, toolCallId: "c", toolName: "browser" });
+  const user = (...parts: Message["content"]): Message => ({ role: "user", content: parts, ts: 0 });
+  const text = (value: string): Message["content"][number] => ({ type: "text", text: value });
+  /** The messages the plugin's `context` hook gives back for these. */
+  function view(messages: Message[], options: Parameters<typeof contextPlugin>[0] = {}): Message[] {
+    let hook: ((input: { messages: Message[] }) => Message[] | void) | undefined;
+    const on = (name: string, handler: unknown): void => {
+      if (name === "context") hook = handler as typeof hook;
+    };
+    contextPlugin(options).setup({ on } as never);
+    return hook?.({ messages }) ?? messages;
+  }
+  const refs = (messages: Message[]) => messages.flatMap((m) => m.content.flatMap((p) => (p.type === "image" ? [p.ref] : [])));
+  const texts = (messages: Message[]) => messages.map(textOf);
+
+  it("keeps the newest tool picture and turns the older ones into a note with the path", () => {
+    const out = view([tool(text("one"), image("/s/1.png")), tool(text("two"), image("/s/2.png")), tool(text("three"), image("/s/3.png"))]);
+    expect(refs(out)).toEqual(["/s/3.png"]);
+    expect(texts(out)[0]).toContain("/s/1.png");
+    expect(texts(out)[0]).toMatch(/read it with the read tool/);
+    expect(texts(out)[1]).toContain("/s/2.png");
+  });
+
+  it("does not touch pictures the user attached, and does not count them", () => {
+    const messages = [user(text("look"), image("/u/a.png")), tool(image("/s/1.png")), user(image("/u/b.png")), tool(image("/s/2.png"))];
+    expect(refs(view(messages))).toEqual(["/u/a.png", "/u/b.png", "/s/2.png"]);
+  });
+
+  it("keeps as many as the option says", () => {
+    const messages = [tool(image("/s/1.png")), tool(image("/s/2.png")), tool(image("/s/3.png"))];
+    expect(refs(view(messages, { toolPictures: 2 }))).toEqual(["/s/2.png", "/s/3.png"]);
+    expect(refs(view(messages, { toolPictures: 0 }))).toEqual([]);
+    expect(refs(view(messages, { toolPictures: Number.POSITIVE_INFINITY }))).toEqual(["/s/1.png", "/s/2.png", "/s/3.png"]);
+  });
+
+  it("changes nothing when there is nothing to change, and never changes its input", () => {
+    const only = [tool(image("/s/1.png"))];
+    expect(view(only)).toBe(only);
+    const none = [user(text("hi"))];
+    expect(view(none)).toBe(none);
+    const many = [tool(image("/s/1.png")), tool(image("/s/2.png"))];
+    const before = JSON.stringify(many);
+    view(many);
+    expect(JSON.stringify(many)).toBe(before);
+  });
+
+  it("gives the same text for the same history", () => {
+    const messages = [tool(image("/s/1.png")), tool(image("/s/2.png"))];
+    expect(JSON.stringify(view(messages))).toBe(JSON.stringify(view(messages)));
+  });
+
+  for (const seed of range(30)) {
+    it(`at most N tool pictures, every text kept, order kept (seed ${seed})`, () => {
+      const rng = createRng(seed);
+      const messages: Message[] = [];
+      for (let i = 0; i < rng.int(1, 12); i++) {
+        const parts: Message["content"] = [text(`t${i}`)];
+        for (let k = 0; k < rng.int(0, 3); k++) parts.push(image(`/p/${i}-${k}.png`));
+        messages.push(rng.int(0, 2) === 0 ? user(...parts) : tool(...parts));
+      }
+      const keep = rng.int(0, 3);
+      const out = view(messages, { toolPictures: keep });
+      const toolRefs = refs(out.filter((m) => m.role === "tool"));
+      expect(toolRefs.length).toBeLessThanOrEqual(keep);
+      expect(refs(out.filter((m) => m.role === "user"))).toEqual(refs(messages.filter((m) => m.role === "user")));
+      for (const [i, m] of messages.entries()) expect(texts(out)[i]).toContain(textOf(m));
+      const wanted = refs(messages.filter((m) => m.role === "tool")).slice(-keep || undefined);
+      expect(toolRefs).toEqual(keep === 0 ? [] : wanted);
+    });
+  }
+});

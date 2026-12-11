@@ -1,4 +1,4 @@
-import type { Environment, Log, Plugin } from "@sakura/kernel";
+import type { Content, Environment, Log, Message, Plugin } from "@sakura/kernel";
 
 export interface ContextOptions {
   /** Load the AGENTS.md in the working directory. Default true. */
@@ -8,6 +8,8 @@ export interface ContextOptions {
   fileName?: string;
   /** Longer files are cut with a note. Default 32 KB. */
   maxBytes?: number;
+  /** How many pictures in tool results (browser screenshots, image files that were read) are sent; the older ones become a note with their path. Default 1. Pictures the user attached are always sent. */
+  toolPictures?: number;
 }
 
 export interface ContextPlugin extends Plugin {
@@ -19,6 +21,32 @@ export interface ContextPlugin extends Plugin {
 }
 
 const CUSTOM_TYPE = "agents_md";
+
+/** The sentence for a picture that is not sent again. The same path always gives the same sentence. */
+const laterPicture = (ref: string): Content => ({ type: "text", text: `[screenshot saved: ${ref}; read it with the read tool if you need to see it again]` });
+
+/** The messages with only the newest `keep` tool pictures as pictures; what is not changed is the same array. */
+function limitToolPictures(messages: Message[], keep: number): Message[] {
+  let seen = 0;
+  let changed = false;
+  const out = [...messages];
+  for (let i = out.length - 1; i >= 0; i--) {
+    const message = out[i]!;
+    if (message.role !== "tool" || !message.content.some((part) => part.type === "image")) continue;
+    const content = [...message.content]
+      .reverse()
+      .map((part) => {
+        if (part.type !== "image") return part;
+        return ++seen > keep ? laterPicture(part.ref) : part;
+      })
+      .reverse();
+    if (content.some((part, k) => part !== message.content[k])) {
+      out[i] = { ...message, content };
+      changed = true;
+    }
+  }
+  return changed ? out : messages;
+}
 
 interface Source {
   label: string;
@@ -79,7 +107,10 @@ export function contextPlugin(options: ContextOptions = {}): ContextPlugin {
   return {
     name: "context",
     compensates: "models start every session knowing nothing about the project's rules",
-    setup: () => undefined,
+    setup(api) {
+      const keep = options.toolPictures ?? 1;
+      if (keep !== Number.POSITIVE_INFINITY) api.on("context", ({ messages }) => limitToolPictures(messages, keep));
+    },
     async prepare({ log, env }) {
       if ((await pinnedTexts(log)).length > 0) return;
       const text = await load(env);
