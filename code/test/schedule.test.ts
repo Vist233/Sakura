@@ -486,3 +486,62 @@ describe("persistence", () => {
     assert.deepEqual(written, [2]);
   });
 });
+
+describe("exact edges of the scheduler", () => {
+  it("a session holds exactly the number of jobs that is set: the one after it is refused with the number in the words", () => {
+    const { scheduler } = rig({ maxJobs: 2 });
+    added(scheduler, "one", 5 * MIN);
+    added(scheduler, "two", 5 * MIN);
+    const third = scheduler.add({ prompt: "three", everyMs: 5 * MIN, kind: "interval" });
+    assert.deepEqual(third, { error: "A session can hold 2 scheduled jobs. Stop one first (/loop stop <id>)." });
+    assert.equal(scheduler.list().length, 2);
+  });
+
+  it("a wake-up takes the place of an earlier wake-up even when the session is full, but a full session of other jobs has no room for one", () => {
+    const full = rig({ maxJobs: 2 });
+    added(full.scheduler, "one", 5 * MIN);
+    added(full.scheduler, "two", 5 * MIN);
+    assert.deepEqual(full.scheduler.wakeup(5, "look"), { error: "A session can hold 2 scheduled jobs; no room for a wake-up." });
+    const room = rig({ maxJobs: 2 });
+    added(room.scheduler, "one", 5 * MIN);
+    assert.ok("job" in room.scheduler.wakeup(5, "first"));
+    const again = room.scheduler.wakeup(10, "second");
+    assert.ok("job" in again && again.replaced === true);
+    assert.equal(room.scheduler.list().length, 2);
+  });
+
+  it("the next job is the one that is due first, and a paused one is not counted", () => {
+    const { scheduler } = rig();
+    const later = added(scheduler, "later", 30 * MIN);
+    const sooner = added(scheduler, "sooner", 5 * MIN);
+    assert.equal(scheduler.next()?.id, sooner.id);
+    scheduler.stop(sooner.id);
+    assert.equal(scheduler.next()?.id, later.id);
+  });
+
+  it("a stop of one job saves once; a stop of a job that is not there saves nothing", () => {
+    const { scheduler, saved } = rig();
+    const job = added(scheduler, "x", 5 * MIN);
+    const before = saved.length;
+    scheduler.stop("no-such-job");
+    assert.equal(saved.length, before);
+    scheduler.stop(job.id);
+    assert.equal(saved.length, before + 1);
+  });
+
+  it("the summary line shows 40 characters of a prompt: exactly 40 whole, 41 cut with a mark; the table of jobs shows 50", () => {
+    const { scheduler } = rig();
+    added(scheduler, "p".repeat(40), 5 * MIN);
+    assert.ok(scheduleSummary(scheduler).includes("p".repeat(40)));
+    assert.ok(!scheduleSummary(scheduler).includes("…"));
+    const second = rig();
+    added(second.scheduler, "p".repeat(41), 5 * MIN);
+    assert.ok(scheduleSummary(second.scheduler).includes(`${"p".repeat(39)}…`));
+    const third = rig();
+    added(third.scheduler, "q".repeat(50), 5 * MIN);
+    assert.ok(scheduleCommand(third.scheduler, "loop", "").text.includes(`| ${"q".repeat(50)} |`));
+    const fourth = rig();
+    added(fourth.scheduler, "q".repeat(51), 5 * MIN);
+    assert.ok(scheduleCommand(fourth.scheduler, "loop", "").text.includes(`| ${"q".repeat(49)}… |`));
+  });
+});
