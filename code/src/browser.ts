@@ -61,3 +61,20 @@ export async function openBrowser({ directory, sessionFile, load = loadPackage }
   });
   return { plugin: { name: "browser", setup: (api) => api.registerTool(tool) }, close: () => tool.close() };
 }
+
+/** Keeps one opened browser across the sessions of one conversation: a change of model or permissions closes the session, but the person's tabs stay. */
+export interface BrowserKeeper {
+  current?: Awaited<ReturnType<typeof openBrowser>> | undefined;
+  close(): Promise<void>;
+}
+
+export function createBrowserKeeper(): BrowserKeeper {
+  const keeper: BrowserKeeper = {
+    async close() {
+      const open = keeper.current;
+      keeper.current = undefined;
+      await open?.close();
+    },
+  };
+  return keeper;
+}

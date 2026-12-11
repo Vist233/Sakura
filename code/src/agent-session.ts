@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { openBrowser } from "./browser.ts";
 import { BrowserPackageMissing } from "./browser.ts";
-import type { BrowserPackage } from "./browser.ts";
+import type { BrowserKeeper, BrowserPackage } from "./browser.ts";
 import { buildGuards } from "./permissions.ts";
 import type { PermissionName } from "./permissions.ts";
 import type { RequestApproval } from "./manual-approval.ts";
@@ -38,6 +38,8 @@ export interface AgentSessionRequest {
   makeEnvironment?: (() => Promise<Environment>) | undefined;
   /** Where the browser tool comes from, when it is not the installed package (tests). */
   loadBrowser?: () => Promise<BrowserPackage>;
+  /** Holds the browser between sessions: it is opened once and stays open until the keeper closes it (the session then does not). */
+  browserKeeper?: BrowserKeeper | undefined;
   /** Plugins added after the built-in ones (the ACP front end observes tool calls with one). */
   extraPlugins?: Plugin[];
   /** Told once for every automatic retry of a model request (the reason is the provider's own error text, never the request). */
@@ -74,11 +76,15 @@ export async function openAgentSession(request: AgentSessionRequest): Promise<Ag
   if (guards.tools !== undefined && request.settings.browserAsked)
     throw new ConfigError("the browser is not in this permission preset (it names its own tools); use another preset or leave out --browser");
   const browser = guards.tools === undefined ? await browserFor(request) : undefined; // a preset that names its tools has only those
+  const kept = request.browserKeeper !== undefined; // a kept browser is not the session's to close
+  const letGo = async () => {
+    if (!kept) await browser?.close();
+  };
   let environment: Awaited<ReturnType<NonNullable<AgentSessionRequest["makeEnvironment"]>>> | undefined;
   try {
     environment = await request.makeEnvironment?.();
   } catch (error) {
-    await browser?.close();
+    await letGo();
     throw error;
   }
   const output = createToolOutputObserver();
@@ -89,7 +95,7 @@ export async function openAgentSession(request: AgentSessionRequest): Promise<Ag
     skills = defaultSkillsPlugin(request);
   } catch (error) {
     await environment?.dispose();
-    await browser?.close();
+    await letGo();
     throw error;
   }
   const config: AgentConfig = {
@@ -119,7 +125,7 @@ export async function openAgentSession(request: AgentSessionRequest): Promise<Ag
     agent = await createAgent(config);
   } catch (error) {
     await environment?.dispose();
-    await browser?.close();
+    await letGo();
     throw error;
   }
   return {
@@ -136,21 +142,24 @@ export async function openAgentSession(request: AgentSessionRequest): Promise<Ag
       try {
         await agent.close();
       } finally {
-        await browser?.close(); // a browser that stays open keeps the profile locked for the next session
+        await letGo(); // a browser that stays open keeps the profile locked for the next session
       }
     },
   };
 }
 
-async function browserFor({ settings, env, sessionFile, makeEnvironment, loadBrowser }: AgentSessionRequest): Promise<Awaited<ReturnType<typeof openBrowser>> | undefined> {
+async function browserFor({ settings, env, sessionFile, makeEnvironment, loadBrowser, browserKeeper }: AgentSessionRequest): Promise<Awaited<ReturnType<typeof openBrowser>> | undefined> {
   if (!settings.browser) return undefined;
   // on by default means "when it can be": asked for with a flag or in the file, it is an error that it cannot be
   if (makeEnvironment) {
     if (!settings.browserAsked) return undefined;
     throw new ConfigError("the browser runs on this machine, so it does not go with --ssh or --docker: files it saves would not be where the other tools look");
   }
+  if (browserKeeper?.current) return browserKeeper.current;
   try {
-    return await openBrowser({ directory: configDirectory(env, homedir()), sessionFile, ...(loadBrowser ? { load: loadBrowser } : {}) });
+    const opened = await openBrowser({ directory: configDirectory(env, homedir()), sessionFile, ...(loadBrowser ? { load: loadBrowser } : {}) });
+    if (browserKeeper) browserKeeper.current = opened;
+    return opened;
   } catch (error) {
     if (error instanceof BrowserPackageMissing && !settings.browserAsked) return undefined;
     throw error;

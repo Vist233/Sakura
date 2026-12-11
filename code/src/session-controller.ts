@@ -3,6 +3,7 @@
 // through the Transcript (what to show) and the Surface (what only a screen can do).
 import { forgetTasks, runningTasks } from "./background-tasks.ts";
 import { openAgentSession } from "./agent-session.ts";
+import { createBrowserKeeper } from "./browser.ts";
 import type { AgentSession, AgentSessionFactory, AgentSessionRequest } from "./agent-session.ts";
 import type { Settings } from "./config.ts";
 import { expandMentions } from "./mentions.ts";
@@ -100,6 +101,8 @@ export function createController(deps: ControllerDeps): Controller {
   const openSession = deps.openSession ?? openAgentSession;
   const shell = deps.runShell ?? runShell;
   const driver = createRunDriver(transcript);
+  // the browser belongs to the conversation: a change of model or permissions keeps it open; another session (its pictures are kept with it) or leaving closes it
+  const browserKeeper = createBrowserKeeper();
   let session: AgentSession | undefined;
   let meta: SessionMeta | undefined;
   let contextPercent: number | undefined;
@@ -156,6 +159,7 @@ export function createController(deps: ControllerDeps): Controller {
       env: deps.env,
       onRetry: (message) => notice("warn", message),
       extraPlugins: [schedulePlugin(scheduler)],
+      browserKeeper,
       ...(deps.makeEnvironment ? { makeEnvironment: deps.makeEnvironment } : {}),
       ...(deps.clients ? { clients: deps.clients } : {}),
     });
@@ -177,11 +181,12 @@ export function createController(deps: ControllerDeps): Controller {
     surface.changed();
   }
 
-  async function closeCurrent(options: { discardIfEmpty: boolean }): Promise<void> {
+  async function closeCurrent(options: { discardIfEmpty: boolean; keepBrowser?: boolean }): Promise<void> {
     if (!session || !meta) return;
     const closing = meta;
     await session.close();
     session = undefined;
+    if (!options.keepBrowser) await browserKeeper.close();
     if (options.discardIfEmpty && closing.title === undefined) await store.remove(closing.id);
   }
 
@@ -190,7 +195,7 @@ export function createController(deps: ControllerDeps): Controller {
     if (!meta) return false;
     const previous = choice;
     const target = meta;
-    await closeCurrent({ discardIfEmpty: false });
+    await closeCurrent({ discardIfEmpty: false, keepBrowser: true });
     try {
       await open(target, { ...previous, ...patch });
       return true;

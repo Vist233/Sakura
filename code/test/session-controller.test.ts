@@ -61,7 +61,7 @@ async function rig(
     settings: { ...DEFAULT_SETTINGS, browser: false, permissions: "full-access", ...options.settings }, // the optional browser package may or may not be installed here
     cwd: sandbox.directory,
     home: undefined,
-    env: {},
+    env: { SAKURA_DISABLE_MEMORY: "1", SAKURA_DISABLE_SKILLS: "1" }, // the memory and the skills of the real home must not reach a test
     store,
     transcript,
     surface,
@@ -437,6 +437,25 @@ describe("session controller", () => {
     const messages = JSON.stringify(await r.controller.current()!.agent.log.project());
     assert.ok(messages.includes("hello") && messages.includes("again"));
     await r.controller.close();
+  });
+
+  it("keeps one browser keeper through /permissions and /model, and closes it when the controller closes", async () => {
+    const keepers = new Set<unknown>();
+    let closed = 0;
+    const r = await rig(sandbox, [], {
+      openSession: (request) => {
+        keepers.add(request.browserKeeper);
+        const keeper = request.browserKeeper!;
+        keeper.current ??= { plugin: { name: "browser", setup() {} }, close: async () => void closed++ };
+        return openAgentSession(request);
+      },
+    });
+    await r.controller.submit("/permissions read-only");
+    await r.controller.submit("/model deepseek");
+    assert.equal(keepers.size, 1, "the same keeper for every reopen");
+    assert.equal(closed, 0, "the browser stays open while the session is reopened");
+    await r.controller.close();
+    assert.equal(closed, 1);
   });
 
   it("changes thinking in the same conversation and restores it on resume unless startup overrides it", async () => {

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { openAgentSession } from "../src/agent-session.ts";
 import { BrowserPackageMissing, loadFailure, wantsWindow } from "../src/browser.ts";
+import { createBrowserKeeper } from "../src/browser.ts";
 import type { BrowserPackage } from "../src/browser.ts";
 import { ConfigError, DEFAULT_SETTINGS, parseConfig, resolveSettings } from "../src/config.ts";
 import { createLocalEnvironment } from "../src/framework.ts";
@@ -87,6 +88,21 @@ describe("the browser", () => {
     assert.equal(session.browser, true);
     assert.equal(seen.closed, 0);
     await session.close();
+    assert.equal(seen.closed, 1);
+  });
+
+  it("stays open when the session is reopened with another model or permissions: the keeper closes it, once", async () => {
+    const { seen, load } = fakePackage();
+    const keeper = createBrowserKeeper();
+    const first = await open(scriptedClient([{ text: "a" }]), { loadBrowser: load, browserKeeper: keeper });
+    await first.close();
+    assert.equal(seen.closed, 0, "closing a session does not close the browser it shares with the next one");
+    const second = await open(scriptedClient([{ text: "b" }]), { loadBrowser: load, browserKeeper: keeper, permissions: "auto" });
+    assert.equal(seen.made.length, 1, "the same browser, not a new one");
+    assert.equal(second.browser, true);
+    await second.close();
+    await keeper.close();
+    await keeper.close();
     assert.equal(seen.closed, 1);
   });
 
