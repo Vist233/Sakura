@@ -158,3 +158,13 @@ describe("write", () => {
     expect((await box.env.stat("empty"))?.size).toBe(0);
   });
 });
+
+describe("what the read tool takes for a binary file: a zero byte in the first 8,000 bytes", () => {
+  it("at the last of them it is binary, one place later it is text", async () => {
+    const withZeroAt = (position: number) => Buffer.concat([Buffer.from("a".repeat(position)), Buffer.from([0]), Buffer.from("b".repeat(20))]);
+    await writeFile(join(box.dir, "edge-in.bin"), withZeroAt(7999));
+    await writeFile(join(box.dir, "edge-out.bin"), withZeroAt(8000));
+    expect((await run(readTool, box.env, { path: "edge-in.bin" })).text).toContain("binary");
+    expect((await run(readTool, box.env, { path: "edge-out.bin" })).text).not.toContain("binary");
+  });
+});

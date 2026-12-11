@@ -113,3 +113,24 @@ describe("a placeholder protects only itself", () => {
     expect(apart.startsWith(placeholder)).toBe(true);
   });
 });
+
+describe("the restorer holds back what could be the start of a placeholder, and no more than 80 characters of it", () => {
+  const push = async (delta: string) => {
+    const { createRestorer } = await import("../src/restore.ts");
+    const restorer = createRestorer((text) => text);
+    return restorer.push({ type: "text_delta", delta });
+  };
+  const shown = (events: Array<{ type: string; delta?: string }>) => events.map((event) => event.delta ?? "").join("");
+  it("one opening brace at the very start is held back too (index 0)", async () => {
+    expect(shown(await push("{"))).toBe("");
+    expect(shown(await push("{{"))).toBe("");
+    expect(shown(await push("a{"))).toBe("a");
+  });
+  it("a possible start of exactly 80 characters is held back, one of 81 is let through", async () => {
+    const at80 = `{{${"A".repeat(78)}`;
+    const at81 = `{{${"A".repeat(79)}`;
+    expect(at80.length).toBe(80);
+    expect(shown(await push(`x${at80}`))).toBe("x");
+    expect(shown(await push(`x${at81}`))).toBe(`x${at81}`);
+  });
+});
