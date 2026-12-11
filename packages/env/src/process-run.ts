@@ -51,28 +51,3 @@ export function runProgram(program: string, args: string[], options: { timeoutMs
     );
   });
 }
-
-/** Runs a program (ssh, docker) on this machine and passes on what it prints as it prints it. What the program itself says (its stderr) is kept apart from the command's output. */
-export function streamProgram(program: string, args: string[], options: { signal?: AbortSignal | undefined; onData(text: string): void }): Promise<{ exitCode: number | null; stderr: string }> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(program, args, { stdio: ["ignore", "pipe", "pipe"] });
-    let stderr = "";
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (text: string) => options.onData(text));
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderr = (stderr + chunk.toString("utf8")).slice(-4000);
-    });
-    const stop = () => {
-      child.kill("SIGTERM");
-      setTimeout(() => child.kill("SIGKILL"), 1000).unref();
-    };
-    if (options.signal?.aborted) stop();
-    options.signal?.addEventListener("abort", stop, { once: true });
-    child.on("error", (error) => reject(new RemoteConnectionError(`could not run ${program}: ${error.message}`)));
-    // "close" comes after the last byte of both pipes was read, so nothing the command printed is lost
-    child.on("close", (code) => {
-      options.signal?.removeEventListener("abort", stop);
-      resolve({ exitCode: code, stderr });
-    });
-  });
-}

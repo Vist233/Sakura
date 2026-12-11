@@ -124,6 +124,20 @@ const MUTATIONS = [
     tests: ["packages/env/test/shell/shell.test.ts"],
   },
   {
+    id: "REMOTE-1 on another machine a stopped command is stopped without what it started (the leader only, not the group)",
+    file: "packages/env/src/shell/remote-machine.ts",
+    from: "await here(`kill -${signal} -- -${pid} 2>/dev/null; true`);",
+    to: "await here(`kill -${signal} ${pid} 2>/dev/null; true`);",
+    tests: ["packages/env/test/ssh-docker.test.ts", "packages/env/test/docker-real.test.ts"],
+  },
+  {
+    id: "REMOTE-2 on another machine the end of a command is never seen while it runs, so it is taken for ended at once",
+    file: "packages/env/src/shell/remote-machine.ts",
+    from: "elif kill -0 ${pid} 2>/dev/null; then echo running;",
+    to: "elif false; then echo running;",
+    tests: ["packages/env/test/environment.contract.test.ts"],
+  },
+  {
     id: "BUG-B1 next() runs the inner chain again on every call",
     file: "packages/kernel/src/hooks.ts",
     from: "const next = () => (started ??= inner());",

@@ -1,4 +1,4 @@
-// The new shell against two references that are not our new code: the persistent shell it replaces, and one bash running the whole script. For the things both
+// The new shell against a reference that is not our code: one bash running the whole script (the persistent shell it replaced was the second reference until it was removed). For the things both
 // carry (directory, exported variables, functions) every command must give the same exit code and the same output.
 // Kind of test: simulated world (real bash). Seeded: FUZZ_SEED, FUZZ_ROUNDS, FUZZ_STEPS.
 import { execFileSync } from "node:child_process";
@@ -6,8 +6,6 @@ import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { localShellTransport } from "../../src/shell-child.ts";
-import { createShellSession } from "../../src/shell-session.ts";
 import { generate, MACHINES, makeShell, random } from "./support.ts";
 
 const SEED = Number(process.env.FUZZ_SEED ?? 1);
@@ -51,26 +49,20 @@ describe.each(MACHINES)("the new shell carries state as the references do, on th
   for (let round = 0; round < ROUNDS; round++) {
     it(`seed ${SEED}, round ${round}`, async () => {
       const commands = generate(random(SEED * 1000 + round), STEPS);
-      const [mineDir, oldDir, wholeDir] = [await world(), await world(), await world()] as [string, string, string];
+      const [mineDir, wholeDir] = [await world(), await world()] as [string, string];
       const shell = makeShell(kind, { cwd: mineDir, jobsDir: join(mineDir, ".jobs") });
-      const old = createShellSession(localShellTransport(), { cwd: oldDir });
       const mine: Array<{ exitCode: number | null; output: string }> = [];
-      const before: Array<{ exitCode: number | null; output: string }> = [];
       try {
         for (const command of commands) {
           const result = await shell.exec(command, {});
           mine.push({ exitCode: result.exitCode, output: result.output });
-          const reference = await old.run(command, {});
-          before.push({ exitCode: reference.exitCode, output: reference.output });
         }
       } finally {
         await shell.dispose();
-        await old.close();
       }
       const whole = oneBash(commands, wholeDir);
       for (let i = 0; i < commands.length; i++) {
         const where = `command ${i}: ${JSON.stringify(commands[i])}`;
-        expect(same(mine[i]!), `against the persistent shell, ${where}`).toEqual(same(before[i]!));
         expect(same(mine[i]!), `against one bash, ${where}`).toEqual(same(whole[i]!));
       }
     }, 60_000);
