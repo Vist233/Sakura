@@ -131,7 +131,7 @@ const MUTATIONS = [
     from: "await here(`kill -${signal} -- -${pid} 2>/dev/null; true`);",
     // biome-ignore lint/suspicious/noTemplateCurlyInString: the text of the source that is changed
     to: "await here(`kill -${signal} ${pid} 2>/dev/null; true`);",
-    tests: ["packages/env/test/ssh-docker.test.ts", "packages/env/test/docker-real.test.ts"],
+    tests: ["packages/env/test/shell/shell.test.ts", "packages/env/test/shell/faults.test.ts", "packages/env/test/ssh-docker.test.ts", "packages/env/test/docker-real.test.ts"],
   },
   {
     id: "CONTEXT-1 every picture of a tool result is sent again, as before the rule",

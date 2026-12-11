@@ -189,3 +189,20 @@ describe("the state file of a command that moved to the background", () => {
     await rm(dir, { recursive: true, force: true });
   });
 });
+
+describe("the signal that stops a command over a runner goes to its whole group", () => {
+  it("is `kill -SIGNAL -- -PID` (a negative number: the group, so what the command started stops too), once for each signal asked", async () => {
+    const seen: string[] = [];
+    const machine = createRemoteMachine(async (command) => {
+      seen.push(command);
+      return { exitCode: 0, output: "", timedOut: false };
+    }, "/");
+    await machine.signalGroup(4321, "TERM");
+    await machine.signalGroup(4321, "KILL");
+    expect(seen).toEqual(["kill -TERM -- -4321 2>/dev/null; true", "kill -KILL -- -4321 2>/dev/null; true"]);
+    await machine.signalGroup(1, "TERM"); // the number 1 and below are never signalled
+    await machine.signalGroup(0, "TERM");
+    expect(seen.length).toBe(2);
+    machine.dispose?.();
+  });
+});
