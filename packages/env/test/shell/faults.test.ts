@@ -160,8 +160,9 @@ describe("a cancel while the start has not been answered", () => {
     expect(result).not.toBe("stuck");
     expect(Date.now() - started).toBeLessThan(2500);
     release?.();
+    await new Promise((resolve) => setTimeout(resolve, 800)); // the start answers now, and the command that was cancelled is stopped: its files are not written any more
     await shell.dispose();
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 });
 
