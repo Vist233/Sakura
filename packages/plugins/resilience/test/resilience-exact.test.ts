@@ -58,3 +58,38 @@ describe("what is taken for the plugin's own message", () => {
     expect(adjust([user("hi"), nudge("cut-empty"), nudge("cut-empty")])?.maxTokens).toBe(16384);
   });
 });
+
+describe("how many times each reply is asked for again (the defaults)", () => {
+  const cutReply = (stop: "length" | "stop", text = ""): Message => ({ role: "assistant", content: text ? [{ type: "text", text }] : [], ts: 1, stop });
+  /** What the plugin does at the end of a turn whose last reply is `reply`, after `rounds` earlier askings of `id`. */
+  function atTurnEnd(reply: Message, id: string, rounds: number, options = {}): { asked: boolean; emitted: unknown[] } {
+    const handlers = new Map<string, (input: never) => unknown>();
+    const emitted: unknown[] = [];
+    resiliencePlugin(options).setup({ on: (name: string, handler: (input: never) => unknown) => void handlers.set(name, handler), emit: (data: unknown) => void emitted.push(data) } as never);
+    const history: Message[] = [user("hi")];
+    for (let round = 0; round < rounds; round++) history.push(reply, nudge(id));
+    history.push(reply);
+    const result = handlers.get("turn.end")!({ messages: history } as never);
+    return { asked: result !== undefined, emitted };
+  }
+
+  it("a reply cut off before it wrote anything is asked for again twice, and then given up", () => {
+    expect(atTurnEnd(cutReply("length"), "cut-empty", 1).asked).toBe(true);
+    expect(atTurnEnd(cutReply("length"), "cut-empty", 2).asked).toBe(false);
+    expect(atTurnEnd(cutReply("length"), "cut-empty", 2).emitted).toEqual([{ fix: "cut-empty", action: "gave up", attempts: 2 }]);
+  });
+  it("an empty reply is asked for again once", () => {
+    expect(atTurnEnd(cutReply("stop"), "empty", 0).asked).toBe(true);
+    expect(atTurnEnd(cutReply("stop"), "empty", 1).asked).toBe(false);
+  });
+  it("a reply cut off in its text is not asked for again unless that fix is switched on, and then twice", () => {
+    expect(atTurnEnd(cutReply("length", "half a sentence"), "cut-text", 0).asked).toBe(false);
+    expect(atTurnEnd(cutReply("length", "half a sentence"), "cut-text", 0, { cutText: {} }).asked).toBe(true);
+    expect(atTurnEnd(cutReply("length", "half a sentence"), "cut-text", 1, { cutText: {} }).asked).toBe(true);
+    expect(atTurnEnd(cutReply("length", "half a sentence"), "cut-text", 2, { cutText: {} }).asked).toBe(false);
+  });
+  it("the number of retries can be given, and a fix can be switched off", () => {
+    expect(atTurnEnd(cutReply("stop"), "empty", 1, { empty: { retries: 3 } }).asked).toBe(true);
+    expect(atTurnEnd(cutReply("stop"), "empty", 0, { empty: false }).asked).toBe(false);
+  });
+});
