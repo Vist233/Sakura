@@ -68,7 +68,9 @@ describe("faults", () => {
 
   it("a command that prints a great deal returns the end of it in a bounded time, and leaves no process", async () => {
     const started = Date.now();
-    const result = await shell.exec("yes line | head -c 40000000; echo done", {});
+    const big = createShell({ cwd: dir, jobsDir: join(dir, "big-jobs") }); // the default size limit: this command is long, not endless
+    const result = await big.exec("yes line | head -c 40000000; echo done", {});
+    await big.dispose();
     expect(result.exitCode).toBe(0);
     expect(result.output.endsWith("done\n")).toBe(true);
     expect(Date.now() - started).toBeLessThan(20_000);

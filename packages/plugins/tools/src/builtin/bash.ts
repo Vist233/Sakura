@@ -85,7 +85,7 @@ export function createBashTool(options: BashOptions = {}): Tool {
               ? capped
                 ? `${body}\n\nThe command was interrupted after ${Math.round(limitMs / 1000)} seconds because that is all the time left for this run.`
                 : `${body}\n\nCommand timed out after ${timeout} seconds.`
-              : `${body}\n\nThe command was still running after ${Math.round(limitMs / 1000)} seconds${capped ? " (all the time left for this run)" : ""} and was interrupted; the shell is as it was. ` +
+              : `${body}\n\nThe command was still running after ${Math.round(limitMs / 1000)} seconds${capped ? " (all the time left for this run)" : ""} and was interrupted; what it changed in the shell before it was stopped (cd, export) is kept. ` +
                   "For a long job use `background: true` (you are told when it ends), or give a `timeout` that is long enough.",
             true,
           );
@@ -131,10 +131,20 @@ export function createBashTool(options: BashOptions = {}): Tool {
       return quick.result.exitCode === 0 ? text(body) : text(`${body}\n\nCommand exited with code ${quick.result.exitCode ?? "unknown (killed)"}.`, true);
     }
     watchEnd(handle, wake, { signal, watch }, () => timedOut);
-    const seen = await env.readFile(handle.outputFile).then(
-      (bytes) => new TextDecoder().decode(bytes),
-      () => "",
-    );
+    // a command that has written a great deal in its first second is not read whole into memory to show the end of it
+    const size = await Promise.resolve()
+      .then(() => env.stat(handle.outputFile))
+      .then(
+        (info) => info?.size ?? 0,
+        () => 0,
+      );
+    const seen =
+      size > 2_000_000
+        ? ""
+        : await env.readFile(handle.outputFile).then(
+            (bytes) => new TextDecoder().decode(bytes),
+            () => "",
+          );
     const tail = foldTail(seen, { maxLines: 20, maxBytes: 4000 }).text;
     return text(
       "The command was started in the background and is still running.\n" +
@@ -151,7 +161,7 @@ export function createBashTool(options: BashOptions = {}): Tool {
       `The command was still running after ${seconds} seconds and was moved to the background; it was not stopped.\n` +
       `pid: ${handle.pid}\nOutput is being written to: ${handle.outputFile}\n` +
       `You are told when it ends. To check progress use read on that file; to stop it run \`kill -- -${handle.pid}\`. ` +
-      "The next command runs in a new shell in the same directory with your exported variables and functions; variables you did not export are not in it."
+      "The next command starts from the state this command started from: the directory, exported variables and functions as they were before it. Nothing this command changes in the shell (cd, export, source, functions) is kept; variables you did not export are not in it either."
     );
   }
 

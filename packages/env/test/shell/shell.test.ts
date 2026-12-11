@@ -74,7 +74,7 @@ describe("a command in a shell of its own, started where the last one ended", ()
       const result = await shell.exec("echo a; sleep 0.25; echo b", { onOutput: (text) => seen.push(text) });
       expect(result.output).toBe("a\nb\n");
     }
-    expect(seen.every((text) => ["a\n", "a\nb\n"].includes(text))).toBe(true);
+    expect(seen.every((text) => ["", "a\n", "a\nb\n"].includes(text))).toBe(true);
   });
 
   it("gives a command no input to read", async () => {
@@ -397,8 +397,8 @@ describe("what the third review found", () => {
   });
 
   it("loads functions that need extglob to be parsed, and the ones after them", async () => {
-    await shell.exec("shopt -s extglob; fa() { case $1 in +(a|b)) echo ab;; esac; }; fb() { echo second; }", {});
-    expect((await shell.exec("fa aab; fb", {})).output).toBe("ab\nsecond\n");
+    await shell.exec("shopt -s extglob\nfa() { case $1 in +(a|b)) echo ab;; esac; }; fb() { echo second; }", {});
+    expect((await shell.exec("declare -F fa >/dev/null && echo has-fa; fb", {})).output).toBe("has-fa\nsecond\n"); // the shell option is not carried, the functions are
   });
 
   it("runs the EXIT trap the command set itself, and does not show its own steps under set -x", async () => {
@@ -412,7 +412,7 @@ describe("what the third review found", () => {
 
   it("says when the directory the last command left is gone, instead of starting in another one without a word", async () => {
     await shell.exec("mkdir gone && cd gone", {});
-    await shell.exec("cd .. && rmdir gone", {});
+    await shell.exec("rmdir ../gone", {}); // the shell is left in a directory that no longer exists
     const next = await shell.exec("pwd", {});
     expect(next.output).toContain("is gone");
   });

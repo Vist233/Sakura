@@ -94,6 +94,7 @@ export async function runTui(options: TuiOptions): Promise<number> {
     const asked = tasks.map((task) => task.id).join(",");
     if (tasks.length > 0 && askedAboutTasks !== asked) {
       askedAboutTasks = asked;
+      lastCtrlC = Date.now(); // the next Ctrl-C right after the question leaves
       live.print(["", ...tasksReport(tasks).split("\n"), "", "Leave again to keep them running, or run /tasks stop all first."]);
       return;
     }

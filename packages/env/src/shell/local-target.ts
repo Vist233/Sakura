@@ -5,6 +5,11 @@ import { open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/pr
 import { join } from "node:path";
 import type { Machine, MachineStart, Started } from "./contract.ts";
 
+/** A process that starts clean has only what the saved state gives it, and the entries of the host whose names no shell can export (`a.b`, `1x`), which no state can hold. */
+function withoutIdentifiers(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)));
+}
+
 export function createLocalMachine(): Machine {
   return {
     start({ jobDir, script, command, cwd, clean, meta }: MachineStart): Started {
@@ -14,7 +19,7 @@ export function createLocalMachine(): Machine {
       const out = openSync(join(jobDir, "out"), "a", 0o600);
       try {
         // its own session: closing the terminal of whoever started it does not reach it; its output is a file, so it does not depend on this process either
-        const child = spawn("/bin/bash", [join(jobDir, "script.sh")], { cwd, detached: true, stdio: ["ignore", out, out], env: clean ? {} : process.env });
+        const child = spawn("/bin/bash", [join(jobDir, "script.sh")], { cwd, detached: true, stdio: ["ignore", out, out], env: clean ? withoutIdentifiers(process.env) : process.env });
         const exited = new Promise<{ code: number | null }>((resolve) => {
           child.once("error", () => resolve({ code: null }));
           child.once("exit", (code) => resolve({ code }));
@@ -56,7 +61,8 @@ export function createLocalMachine(): Machine {
     startTime(pid) {
       if (!(pid > 1)) return undefined;
       try {
-        return execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || undefined;
+        // the text of `lstart` follows the time zone and the language of whoever asks: every session must read the same one
+        return execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, TZ: "UTC", LC_ALL: "C" } }).trim() || undefined;
       } catch {
         return undefined;
       }

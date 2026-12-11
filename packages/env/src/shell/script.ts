@@ -12,17 +12,17 @@ export interface ScriptOptions {
 }
 
 /**
- * Load the state, go to the directory, run the command text as part of this shell (so that `cd`, `export` and functions it makes are kept), and on the way out,
- * however it ends (also `exit 3` and a stop signal), save the state and then write the exit code. The end file is the fact "this command is over": written
- * last, and by renaming, so that nobody reads half of it.
+ * Load the state, go to the directory, run the command text as part of this shell (so that `cd`, `export` and functions it makes are kept), and at the end,
+ * however it ends (also `exit 3` and a stop signal), run the trap the command set on EXIT, save the state and then write the exit code. The end file is the
+ * fact "this command is over": written last, and by renaming, so that nobody reads half of it.
  */
 export function commandScript({ jobDir, stateIn, stateOut, cwd }: ScriptOptions): string {
   const end = quote(`${jobDir}/end`);
   const save = stateOut
     ? [
         // the names of the helpers are the shell's own, however the command redefined them (a function called mv or printf is the user's, not ours)
-        `  unset -f mv grep printf cat export declare 2>/dev/null; unset -f __sakura_done; umask 077`,
-        `  { builtin printf 'cd -- %q\\n' "$PWD"; builtin export -p | LC_ALL=C command -p grep -a -v -E '^declare -x (SHELLOPTS|BASHOPTS|PPID|UID|EUID|_|BASH_[A-Z_]*|OLDPWD)=' ; builtin declare -f; } > ${quote(`${stateOut}.tmp`)} 2>/dev/null && command -p mv -f ${quote(`${stateOut}.tmp`)} ${quote(stateOut)} || builtin printf '\\n[The directory, variables and functions of this command could not be saved.]\\n'`,
+        "  unset -f mv grep printf cat export declare 2>/dev/null; unset -f __sakura_done; umask 077",
+        `  { builtin printf 'cd -- %q 2>/dev/null || builtin printf "\\\\n[The directory %%s is gone.]\\\\n" %q\\n' "$PWD" "$PWD"; builtin export -p | LC_ALL=C command -p grep -a -v -E '^declare -x (SHELLOPTS|BASHOPTS|PPID|UID|EUID|_|BASH_[A-Z_]*|OLDPWD)=' ; builtin printf 'shopt -s extglob\\n'; builtin declare -f; builtin printf 'shopt -u extglob\\n'; } > ${quote(`${stateOut}.tmp`)} 2>/dev/null && command -p mv -f ${quote(`${stateOut}.tmp`)} ${quote(stateOut)} || builtin printf '\\n[The directory, variables and functions of this command could not be saved.]\\n'`,
       ]
     : [];
   const lines = [
@@ -31,7 +31,11 @@ export function commandScript({ jobDir, stateIn, stateOut, cwd }: ScriptOptions)
     // defined after the state is loaded: the state holds the functions of the commands before, and this one must stay this command's own
     "__sakura_done() {",
     "  __sakura_code=$?",
+    "  { set +x; set +v; } 2>/dev/null", // what this does is not part of the command's trace
+    // a command that set a trap of its own on EXIT would lose it to ours: it is run here first, as the shell would have
+    "  __sakura_trap=$(trap -p EXIT)",
     "  trap - EXIT",
+    '  case $__sakura_trap in ""|*__sakura_done*) ;; *) eval "set -- $__sakura_trap"; eval "$3" ;; esac',
     ...save,
     `  builtin printf '%s' "$__sakura_code" > ${quote(`${jobDir}/end.tmp`)} && command -p mv -f ${quote(`${jobDir}/end.tmp`)} ${end}`,
     "}",
@@ -41,7 +45,7 @@ export function commandScript({ jobDir, stateIn, stateOut, cwd }: ScriptOptions)
     ...(cwd !== undefined ? [`cd -- ${quote(cwd)} || exit 1`] : []),
     `. ${quote(`${jobDir}/cmd.sh`)}`,
     // the end is run here too, not only by the trap: a command that sets a trap of its own on EXIT would otherwise take ours away
-    "__sakura_done",
+    "{ __sakura_done; } 2>/dev/null", // its own steps are not part of what set -x shows of the command
     'exit "$__sakura_code"',
   ];
   return `${lines.join("\n")}\n`;

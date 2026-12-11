@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { isInside, OutsideDirectoryError, realLocation } from "./confine.ts";
-import { createShell, defaultJobsDir } from "./shell/index.ts";
+import { createShell } from "./shell/index.ts";
 import type { Environment, FileInfo } from "@sakura/kernel";
 
 function killGroup(pid: number | undefined, signal: NodeJS.Signals): void {
@@ -93,14 +93,13 @@ export function createLocalEnvironment(cwd: string, options: LocalOptions = {}):
     return absolute;
   };
   // Every command is a process of its own, started where the last one ended (src/shell). Commands in the background are left running when the session ends.
-  const jobsDir = options.jobsDir ?? defaultJobsDir();
   const shell = createShell({
     cwd: root,
-    jobsDir,
+    ...(options.jobsDir !== undefined ? { jobsDir: options.jobsDir } : {}),
     carryState: options.persistentShell !== false,
     foreground: { started: trackGroup, ended: untrackGroup },
   });
-  outputRoot = resolve(jobsDir); // the output files of the commands: the model reads them, also in a confined environment
+  outputRoot = resolve(shell.jobsDirectory); // the output files of the commands: the model reads them, also in a confined environment
 
   return {
     cwd: root,

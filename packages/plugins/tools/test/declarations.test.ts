@@ -230,6 +230,7 @@ describe("bash: declaration and the wording of what it reports", () => {
     expect(result.text).toMatch(/^early\n\nThe command was still running after 1 seconds and was moved to the background; it was not stopped\.\npid: \d+\nOutput is being written to: \S+\n/);
     expect(result.text).toContain("You are told when it ends");
     expect(result.text).toContain("variables you did not export are not in it");
+    expect(result.text).toContain("Nothing this command changes in the shell (cd, export, source, functions) is kept");
     process.kill(-Number(result.text.match(/pid: (\d+)/)![1]), "SIGKILL");
   });
 

@@ -35,6 +35,8 @@ export interface ShellExecOptions {
 }
 
 export interface Shell {
+  /** The directory where the files of the commands are, as it was made (a given one, or the shared one, or one of this session's own). */
+  readonly jobsDirectory: string;
   exec(command: string, options: ShellExecOptions): Promise<ExecResult>;
   /** A command that runs apart: it does not use or change the state the foreground commands carry. */
   spawn(command: string, options: { cwd?: string; signal?: AbortSignal }): ProcessHandle;
@@ -55,6 +57,8 @@ interface Running {
   output: string;
   size: number;
   stopped: boolean;
+  /** Its output passed the size limit and it was stopped for that. */
+  capped: boolean;
   /** The command went to the background: the state it saves at its end is not the state of the shell any more. */
   moved: boolean;
   release(): void;
@@ -102,6 +106,7 @@ export function createShell(options: ShellOptions): Shell {
       output: "",
       size: 0,
       stopped: false,
+      capped: false,
       moved: false,
       release: () => started.release(),
       done: false,
@@ -134,7 +139,8 @@ export function createShell(options: ShellOptions): Shell {
         }
         // bash names the files of the script in its errors ("…/script.sh: line 3: …"): the person's command is what the model knows, so only its line stays
         const named = new RegExp(`${dir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/(?:script|cmd)\\.sh: line (\\d+): `, "g");
-        return { exitCode, output: lastChars(running.output).replace(named, "line $1: "), timedOut: false };
+        const note = running.capped ? "\n[The output passed its size limit: the command was stopped.]" : "";
+        return { exitCode, output: lastChars(running.output).replace(named, "line $1: ") + note, timedOut: false };
       },
       kill() {
         if (running.done && !machine.groupAlive(started.pid)) return; // nothing is left of it: the number may belong to another process now
@@ -170,7 +176,7 @@ export function createShell(options: ShellOptions): Shell {
     const timer = setInterval(() => {
       void running.look().then(() => {
         if (running.size > cap && !running.stopped) {
-          running.output += "\n[The output passed its size limit: the command was stopped.]";
+          running.capped = true;
           running.kill();
         }
       });
@@ -205,7 +211,14 @@ export function createShell(options: ShellOptions): Shell {
       const onAbort = () => resolve("abort");
       opts.signal?.addEventListener("abort", onAbort, { once: true });
       interval = setInterval(() => {
-        void running.look().then((text) => opts.onOutput?.(lastChars(text, 20_000)));
+        void running.look().then((text) => {
+          opts.onOutput?.(lastChars(text, 20_000));
+          // a command in the foreground that prints without end would fill the disk for the whole of its limit
+          if (running.size > cap && !running.stopped) {
+            running.capped = true;
+            running.kill();
+          }
+        });
       }, POLL_MS);
       void running.exited.then(() => {
         clearTimeout(timer);
@@ -245,6 +258,7 @@ export function createShell(options: ShellOptions): Shell {
   }
 
   return {
+    jobsDirectory: jobsDir,
     exec(command, opts = {}) {
       const result = queue.then(() => execute(command, opts));
       queue = result.catch(() => undefined);
