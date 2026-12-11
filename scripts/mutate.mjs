@@ -61,10 +61,11 @@ const MUTATIONS = [
     tests: ["packages/env/test/shell/shell.test.ts", "packages/env/test/shell/interleaving.test.ts"],
   },
   {
-    id: "SHELL-2 what a moved command saves at its end becomes the state of the shell",
+    id: "SHELL-2 a command that moved is not marked, so its script saves a state file that nobody removes when the host is gone",
     file: "packages/env/src/shell/run.ts",
-    from: "      running.moved = true;",
-    to: "      running.moved = false;",
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the text of the source that is changed
+    from: 'await machine.writeText(`${running.dir}/moved`, "")',
+    to: "await Promise.resolve(`${running.dir}/moved`)",
     tests: ["packages/env/test/shell/shell.test.ts"],
   },
   {
@@ -150,8 +151,8 @@ const MUTATIONS = [
     id: "REMOTE-2 on another machine the end of a command is never seen while it runs, so it is taken for ended at once",
     file: "packages/env/src/shell/remote-machine.ts",
     // biome-ignore lint/suspicious/noTemplateCurlyInString: the text of the source that is changed
-    from: "elif kill -0 ${pid} 2>/dev/null; then echo running;",
-    to: "elif false; then echo running;",
+    from: "elif ${ALIVE(pid)} || ${ALIVE_GROUP(pid)}; then echo S:running",
+    to: "elif false; then echo S:running",
     tests: ["packages/env/test/environment.contract.test.ts"],
   },
   {

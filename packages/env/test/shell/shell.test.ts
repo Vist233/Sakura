@@ -130,6 +130,14 @@ describe("a command that runs past its limit", () => {
     expect(next.output).toBe(`second\n${await realDir(dir)}\n`);
   });
 
+  it("a command that moved is marked in its directory, so its script does not save a state that this host may not be there to remove", async () => {
+    const moved = await shell.exec("sleep 1.2", { timeoutMs: 200, onTimeout: "background" });
+    const [job] = listJobs(jobsDir);
+    expect(job).toBeDefined();
+    expect((await readdir(join(jobsDir, job!.id))).includes("moved")).toBe(true);
+    await moved.background!.wait();
+  });
+
   it("what a moved command prints later never shows in the output of a later command", async () => {
     const moved = await shell.exec("sleep 0.5; echo LATE", { timeoutMs: 150, onTimeout: "background" });
     const during = await shell.exec("sleep 1; echo mine", {});
