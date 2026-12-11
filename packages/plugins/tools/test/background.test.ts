@@ -101,6 +101,18 @@ describe("a command started in the background", () => {
     expect(alive(pid)).toBe(false);
   });
 
+  it("does not tell a pid it does not know yet: a slow start on another machine must not give 'kill -- -0' (the group of the agent itself)", async () => {
+    const slow = {
+      ...box.env,
+      spawn: () => ({ pid: 0, outputFile: "/tmp/nowhere/out", wait: () => new Promise<never>(() => undefined), kill() {}, finished: false }),
+      stat: async () => undefined,
+      readFile: async () => new Uint8Array(),
+    } as unknown as typeof box.env;
+    const result = await run(quick(100), slow, { command: "sleep 30", background: true });
+    expect(result.text).not.toMatch(/pid: 0|kill -- -0/);
+    expect(result.text).toContain("/tmp/nowhere/out");
+  });
+
   it("dispose leaves a command in the background running (it is stopped by name, with its pid)", async () => {
     const result = await run(quick(200), box.env, { command: "true; sleep 30", background: true });
     const pid = Number(field(result.text, "pid"));

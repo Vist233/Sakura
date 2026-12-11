@@ -148,8 +148,10 @@ export function createBashTool(options: BashOptions = {}): Tool {
     const tail = foldTail(seen, { maxLines: 20, maxBytes: 4000 }).text;
     return text(
       "The command was started in the background and is still running.\n" +
-        `pid: ${handle.pid}\nOutput is being written to: ${handle.outputFile}\n` +
-        `To check progress use read on that file; to wait run \`sleep N\`; to stop it run \`kill -- -${handle.pid}\`.` +
+        (handle.pid > 1 ? `pid: ${handle.pid}\n` : "") + // a start that is not finished yet on another machine has none: `kill -- -0` would stop the agent's own group
+        `Output is being written to: ${handle.outputFile}\n` +
+        `To check progress use read on that file; to wait run \`sleep N\`; ` +
+        (handle.pid > 1 ? `to stop it run \`kill -- -${handle.pid}\`.` : "it can be stopped from /tasks once it has started.") +
         (tail ? `\n\nOutput so far (last lines):\n${tail}` : ""),
     );
   }
