@@ -22,30 +22,25 @@ export interface ContextPlugin extends Plugin {
 
 const CUSTOM_TYPE = "agents_md";
 
-/** The sentence for a picture that is not sent again. The same path always gives the same sentence. */
-const laterPicture = (ref: string): Content => ({ type: "text", text: `[screenshot saved: ${ref}; read it with the read tool if you need to see it again]` });
+/** The sentence for a picture that is not sent again. The same ref always gives the same sentence; a ref that is the data itself is not repeated. */
+const laterPicture = (ref: string): Content => ({
+  type: "text",
+  text: ref.startsWith("data:") ? "[an earlier picture is not sent again]" : `[an earlier picture is not sent again: ${ref}; open it with the read tool if you need to see it]`,
+});
 
-/** The messages with only the newest `keep` tool pictures as pictures; what is not changed is the same array. */
+/** The messages with only the newest `keep` pictures of tool results as pictures; when nothing changes it is the same array. */
 function limitToolPictures(messages: Message[], keep: number): Message[] {
   let seen = 0;
-  let changed = false;
   const out = [...messages];
   for (let i = out.length - 1; i >= 0; i--) {
     const message = out[i]!;
-    if (message.role !== "tool" || !message.content.some((part) => part.type === "image")) continue;
-    const content = [...message.content]
-      .reverse()
-      .map((part) => {
-        if (part.type !== "image") return part;
-        return ++seen > keep ? laterPicture(part.ref) : part;
-      })
-      .reverse();
-    if (content.some((part, k) => part !== message.content[k])) {
-      out[i] = { ...message, content };
-      changed = true;
-    }
+    if (message.role !== "tool") continue;
+    const content: Content[] = [];
+    for (const part of [...message.content].reverse()) content.push(part.type === "image" && ++seen > keep ? laterPicture(part.ref) : part);
+    content.reverse();
+    if (content.some((part, k) => part !== message.content[k])) out[i] = { ...message, content };
   }
-  return changed ? out : messages;
+  return out.some((message, i) => message !== messages[i]) ? out : messages;
 }
 
 interface Source {
@@ -108,8 +103,9 @@ export function contextPlugin(options: ContextOptions = {}): ContextPlugin {
     name: "context",
     compensates: "models start every session knowing nothing about the project's rules",
     setup(api) {
-      const keep = options.toolPictures ?? 1;
-      if (keep !== Number.POSITIVE_INFINITY) api.on("context", ({ messages }) => limitToolPictures(messages, keep));
+      const asked = options.toolPictures ?? 1;
+      const keep = Number.isNaN(asked) ? 1 : Math.max(0, Math.floor(asked));
+      api.on("context", ({ messages }) => limitToolPictures(messages, keep));
     },
     async prepare({ log, env }) {
       if ((await pinnedTexts(log)).length > 0) return;

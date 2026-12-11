@@ -335,7 +335,7 @@ describe("pictures in tool results (a picture costs about width x height / 750 t
     const out = view([tool(text("one"), image("/s/1.png")), tool(text("two"), image("/s/2.png")), tool(text("three"), image("/s/3.png"))]);
     expect(refs(out)).toEqual(["/s/3.png"]);
     expect(texts(out)[0]).toContain("/s/1.png");
-    expect(texts(out)[0]).toMatch(/read it with the read tool/);
+    expect(texts(out)[0]).toMatch(/open it with the read tool/);
     expect(texts(out)[1]).toContain("/s/2.png");
   });
 
@@ -360,6 +360,22 @@ describe("pictures in tool results (a picture costs about width x height / 750 t
     const before = JSON.stringify(many);
     view(many);
     expect(JSON.stringify(many)).toBe(before);
+  });
+
+  it("never puts a picture that is the data itself into the note, and does not call a read picture a screenshot", () => {
+    const big = `data:image/png;base64,${"A".repeat(5000)}`;
+    const out = view([tool(image(big)), tool(image("/work/photo.png")), tool(image("/s/3.png"))]);
+    expect(texts(out)[0].length).toBeLessThan(200);
+    expect(texts(out)[0]).not.toContain("AAAA");
+    expect(texts(out)[1]).toContain("/work/photo.png");
+    expect(texts(out)[1]).not.toMatch(/screenshot/);
+  });
+
+  it("takes a number that is not a whole count as the nearest count that makes sense", () => {
+    const messages = [tool(image("/s/1.png")), tool(image("/s/2.png")), tool(image("/s/3.png"))];
+    expect(refs(view(messages, { toolPictures: -4 }))).toEqual([]);
+    expect(refs(view(messages, { toolPictures: 1.9 }))).toEqual(["/s/3.png"]);
+    expect(refs(view(messages, { toolPictures: Number.NaN }))).toEqual(["/s/3.png"]);
   });
 
   it("gives the same text for the same history", () => {

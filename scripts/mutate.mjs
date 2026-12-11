@@ -135,15 +135,15 @@ const MUTATIONS = [
   {
     id: "CONTEXT-1 every picture of a tool result is sent again, as before the rule",
     file: "packages/plugins/context/src/index.ts",
-    from: "return ++seen > keep ? laterPicture(part.ref) : part;",
-    to: "return part;",
+    from: "part.type === \"image\" && ++seen > keep ? laterPicture(part.ref) : part",
+    to: "part",
     tests: ["packages/plugins/context/test/context.test.ts"],
   },
   {
     id: "CONTEXT-2 the pictures the user attached are counted and cut like those of tools",
     file: "packages/plugins/context/src/index.ts",
-    from: 'if (message.role !== "tool" || ',
-    to: "if (",
+    from: 'if (message.role !== "tool") continue;',
+    to: "",
     tests: ["packages/plugins/context/test/context.test.ts"],
   },
   {
