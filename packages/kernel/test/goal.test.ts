@@ -266,3 +266,21 @@ describe("parseChecklist: items without evidence", () => {
     expect(parseChecklist("[DONE] item :: seen in output")).toEqual([{ status: "done", text: "item", note: "seen in output" }]);
   });
 });
+
+describe("starting a goal takes the earlier goal messages out of the context, and only those", () => {
+  it("each earlier goal message is withdrawn once, the newest is not, and the other pinned messages (the project instructions) are never touched", async () => {
+    const { createMemoryLog } = await import("@sakura/session");
+    const { startGoal } = await import("../src/goal.ts");
+    const log = createMemoryLog();
+    const instructions = await log.append({ type: "custom_message", customType: "agents_md", pinned: true, content: [{ type: "text", text: "rules" }] });
+    await startGoal(log, { objective: "one" }, "goal one");
+    await startGoal(log, { objective: "two" }, "goal two");
+    await startGoal(log, { objective: "three" }, "goal three");
+    const branch = await log.branch();
+    const goalMessages = branch.filter((entry) => entry.type === "custom_message" && entry.customType === "goal");
+    const edits = branch.filter((entry) => entry.type === "context_edit");
+    expect(goalMessages.length).toBe(3);
+    expect(edits.map((entry) => (entry.type === "context_edit" ? entry.targetId : "")).sort()).toEqual([goalMessages[0]!.id, goalMessages[1]!.id].sort());
+    expect(edits.some((entry) => entry.type === "context_edit" && entry.targetId === instructions.id)).toBe(false);
+  });
+});
