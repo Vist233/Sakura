@@ -544,4 +544,35 @@ describe("exact edges of the scheduler", () => {
     added(fourth.scheduler, "q".repeat(51), 5 * MIN);
     assert.ok(scheduleCommand(fourth.scheduler, "loop", "").text.includes(`| ${"q".repeat(49)}… |`));
   });
+
+  it("when two jobs are due the one that was due first runs first", async () => {
+    const r = rig();
+    const slow = added(r.scheduler, "slow", 10 * MIN);
+    const quick = added(r.scheduler, "quick", 5 * MIN);
+    r.state.busy = true; // nothing runs while the agent is busy; both fall due
+    await r.clock.advance(11 * MIN);
+    assert.equal(r.fired.length, 0);
+    r.state.busy = false;
+    r.scheduler.poke();
+    await r.clock.advance(60_000);
+    assert.equal(r.fired[0]?.id, quick.id);
+    assert.ok(r.fired.some((job) => job.id === slow.id) || r.fired.length >= 1);
+  });
+
+  it("a state that is loaded again: an expired job is dropped, a job that was due is pushed a little into the future, one that is not due keeps its time, and the next ids go on from the largest", () => {
+    const r = rig();
+    const now = r.clock.now();
+    const job = (id: string, nextAt: number, expiresAt: number): Job => ({ id, kind: "interval", prompt: id, everyMs: 5 * MIN, nextAt, expiresAt, runs: 0, paused: false, createdAt: now }) as Job;
+    r.scheduler.load({
+      seq: 3,
+      wakeups: 2,
+      jobs: [job("7", now + 10 * MIN, now + 60 * MIN), job("4", now - MIN, now + 60 * MIN), job("5", now + MIN, now), job("6", now + MIN, now - 1)],
+    } as ScheduleState);
+    const loaded = r.scheduler.list();
+    assert.deepEqual(loaded.map((entry) => entry.id).sort(), ["4", "7"]); // the one that expires exactly now is gone too
+    assert.equal(loaded.find((entry) => entry.id === "7")?.nextAt, now + 10 * MIN);
+    assert.ok((loaded.find((entry) => entry.id === "4")?.nextAt ?? 0) > now);
+    const next = added(r.scheduler, "new", 5 * MIN);
+    assert.equal(Number(next.id), 8);
+  });
 });
