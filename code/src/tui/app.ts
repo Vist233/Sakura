@@ -1,6 +1,6 @@
 // The interactive session: connects the terminal (keys in, painted lines out) to the session controller.
 // Everything that decides what a line means lives in the controller; everything about how it looks lives in the views.
-import { ownTasks, runningTasks, tasksReport } from "../background-tasks.ts";
+import { runningTasks, tasksReport } from "../background-tasks.ts";
 import { pastedImagePath } from "../images.ts";
 import { complete } from "../slash-commands.ts";
 import type { SlashCommand } from "../slash-commands.ts";
@@ -90,7 +90,7 @@ export async function runTui(options: TuiOptions): Promise<number> {
 
   /** Leaving with background tasks running says so once, and the second try leaves: they keep running, and /tasks stop all stops them first. */
   function leave() {
-    const tasks = ownTasks(runningTasks());
+    const tasks = runningTasks(controller.tasksDir());
     const asked = tasks.map((task) => task.id).join(",");
     if (tasks.length > 0 && askedAboutTasks !== asked) {
       askedAboutTasks = asked;

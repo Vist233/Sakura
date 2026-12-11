@@ -4,8 +4,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { forgetTasks, leavingNote, ownTasks, runningTasks, tasksCommand, tasksReport } from "../src/background-tasks.ts";
-import { createLocalEnvironment, stopJob } from "../src/framework.ts";
+import { forgetTasks, leavingNote, runningTasks, tasksCommand, tasksDirectory, tasksReport } from "../src/background-tasks.ts";
+import { createLocalEnvironment, defaultJobsDir, stopJob } from "../src/framework.ts";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const NOT_ENGLISH = /[^ -~\n]/; // anything but printable ASCII and a newline
@@ -90,21 +90,38 @@ describe("background tasks", () => {
     assert.match(await tasksCommand("stop 9", jobs), /^There is no task 9 in the list you were shown\./);
   });
 
-  it("names the tasks of this session as the ones that are left when it ends, and says so for those of an earlier session", async () => {
-    const jobs = join(directory, "jobs");
-    const env = createLocalEnvironment(directory, { jobsDir: jobs });
-    env.spawn("sleep 30", {});
-    env.spawn("sleep 31", {});
+  it("the tasks of a conversation are in the directory of that conversation, and its directory is named by its session id", () => {
+    assert.equal(tasksDirectory("0b1c"), join(defaultJobsDir(), "0b1c"));
+  });
+
+  it("`/tasks all` lists what runs in every conversation (and in the root, where older versions put them), and a stop by number reaches the right directory", async () => {
+    const root = join(directory, "root");
+    const a = join(root, "conversation-aaaaaaaa");
+    const b = join(root, "conversation-bbbbbbbb");
+    createLocalEnvironment(directory, { jobsDir: a }).spawn("sleep 30", {});
+    createLocalEnvironment(directory, { jobsDir: b }).spawn("sleep 31", {});
+    createLocalEnvironment(directory, { jobsDir: root }).spawn("sleep 32", {}); // a task of an older version: directly in the root
     forgetTasks();
-    const both = runningTasks(jobs);
-    const [, second] = both;
-    const { writeFile } = await import("node:fs/promises");
-    await writeFile(join(jobs, second!.id, "meta.json"), JSON.stringify({ ...second, owner: "999999" }));
+    assert.equal(runningTasks(a).length, 1, "a conversation reads only its own directory");
+    const all = await tasksCommand("all", a, false, root);
+    assert.match(all, /`sleep 30`/);
+    assert.match(all, /`sleep 31`.*conversation-/s);
+    assert.match(all, /`sleep 32`/);
+    assert.equal(await tasksCommand("stop 2", a, false, root), "Stopped 1 background task.");
+    await sleep(500);
     forgetTasks();
-    const now = runningTasks(jobs);
-    assert.equal(ownTasks(now).length, 1);
-    assert.equal(ownTasks(now)[0]!.command, "sleep 30");
-    assert.match(tasksReport(now), /sleep 31`.*\(pid \d+, from an earlier session\)/);
+    assert.equal(runningTasks(b).length + runningTasks(a).length + runningTasks(root).length, 2, "one of the three was stopped, in its own directory");
+    await tasksCommand("stop all", root);
+    await tasksCommand("stop all", b);
+  });
+
+  it("asks nothing of the other conversations unless `all` is asked", async () => {
+    const root = join(directory, "root");
+    createLocalEnvironment(directory, { jobsDir: join(root, "other") }).spawn("sleep 30", {});
+    forgetTasks();
+    assert.equal(await tasksCommand("", join(root, "mine"), false, root), "No background tasks are running.");
+    assert.equal(leavingNote(runningTasks(join(root, "mine"))), "");
+    await tasksCommand("stop all", join(root, "other"));
   });
 
   it("copes with a directory that is not there, and with a record that is not what it should be", async () => {
@@ -177,6 +194,7 @@ describe("background tasks", () => {
       output: "/o",
       owner: String(process.pid),
       running: true,
+      directory: "/jobs/conversation",
     });
     const now = Date.parse("2026-12-11T12:00:00Z");
     const ago = (seconds: number) => new Date(now - seconds * 1000).toISOString();

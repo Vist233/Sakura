@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { readdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { openAgentSession } from "../src/agent-session.ts";
 import { DEFAULT_SETTINGS } from "../src/config.ts";
+import { listJobs } from "../src/framework.ts";
 import { exitCodeFor, runExec } from "../src/exec-mode.ts";
 import type { ExecOptions } from "../src/exec-mode.ts";
 import { createSessionStore } from "../src/session-store.ts";
@@ -11,6 +13,13 @@ import { makeSandbox } from "./support/harness.ts";
 import type { Sandbox } from "./support/harness.ts";
 import { scriptedClient } from "./support/scripted-client.ts";
 import type { Script } from "./support/scripted-client.ts";
+
+/** The running tasks of every conversation under a root (what the test left behind). */
+function runningIn(root: string): Array<{ id: string; directory: string }> {
+  return readdirSync(root, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .flatMap((entry) => listJobs(join(root, entry.name)).filter((job) => job.running).map((job) => ({ id: job.id, directory: join(root, entry.name) })));
+}
 
 function capture() {
   const out: string[] = [];
@@ -64,34 +73,29 @@ describe("exec mode", () => {
     try {
       const { io } = await run([{ toolCalls: [{ name: "bash", args: { command: "sleep 31", background: true } }] }, { text: "started" }]);
       assert.match(io.err(), /1 background task is still running \(pid \d+\)\. They keep running after you leave; stop one with kill -- -PID\.\n/);
-      const { listJobs, stopJob } = await import("../src/framework.ts");
-      const running = listJobs(jobs).filter((job) => job.running);
+      const { stopJob } = await import("../src/framework.ts");
+      const running = runningIn(jobs);
       assert.equal(running.length, 1);
-      for (const job of running) await stopJob(jobs, job.id);
+      for (const job of running) await stopJob(job.directory, job.id);
     } finally {
       delete process.env.SAKURA_JOBS_DIR;
     }
   });
 
-  it("with --json the note about tasks goes to stderr and stdout stays JSON lines; a task of another session is not named", async () => {
+  it("with --json the note about tasks goes to stderr and stdout stays JSON lines; a task of another conversation is not named", async () => {
     const jobs = join(sandbox.directory, "jobs2");
     process.env.SAKURA_JOBS_DIR = jobs;
-    const { listJobs, stopJob } = await import("../src/framework.ts");
+    const { stopJob, createLocalEnvironment } = await import("../src/framework.ts");
     try {
       const { io } = await run([{ toolCalls: [{ name: "bash", args: { command: "sleep 32", background: true } }] }, { text: "started" }], { json: true });
       for (const line of io.out().trim().split("\n")) JSON.parse(line); // every line of stdout is JSON
       assert.match(io.err(), /1 background task is still running/);
-      for (const job of listJobs(jobs).filter((entry) => entry.running)) await stopJob(jobs, job.id);
-      // the same task, recorded as started by another session: it is not what this run leaves behind
-      const { createLocalEnvironment } = await import("../src/framework.ts");
-      const other = createLocalEnvironment(sandbox.directory, { jobsDir: jobs });
-      other.spawn("sleep 33", {});
-      const [task] = listJobs(jobs).filter((entry) => entry.running);
-      const { writeFile } = await import("node:fs/promises");
-      await writeFile(join(jobs, task!.id, "meta.json"), JSON.stringify({ ...task, owner: "999999" }));
+      for (const job of runningIn(jobs)) await stopJob(job.directory, job.id);
+      // a task that runs in another conversation: it is not what this run leaves behind
+      createLocalEnvironment(sandbox.directory, { jobsDir: join(jobs, "another-conversation") }).spawn("sleep 33", {});
       const second = await run([{ text: "nothing started" }]);
       assert.doesNotMatch(second.io.err(), /background task/);
-      await stopJob(jobs, task!.id);
+      for (const job of runningIn(jobs)) await stopJob(job.directory, job.id);
     } finally {
       delete process.env.SAKURA_JOBS_DIR;
     }

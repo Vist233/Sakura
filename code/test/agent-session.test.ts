@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { openAgentSession } from "../src/agent-session.ts";
 import { DEFAULT_SETTINGS } from "../src/config.ts";
+import { tasksDirectory } from "../src/background-tasks.ts";
 import { projectMemoryKey } from "../src/framework.ts";
 import { createRunDriver } from "../src/run-driver.ts";
 import { createTranscript } from "../src/transcript.ts";
@@ -33,6 +34,20 @@ describe("agent session", () => {
       env: {},
       clients: { agent: client },
     });
+
+  it("keeps the background commands of a conversation in the directory of that conversation, and a resumed session of the same id finds them there", async () => {
+    const client = scriptedClient([{ toolCalls: [{ name: "bash", args: { command: "sleep 31", background: true } }] }, { text: "started" }]);
+    const session = await open(client, false, "conv-0001");
+    await createRunDriver(createTranscript()).run(session.agent, "start it");
+    const { listJobs } = await import("../src/framework.ts");
+    const mine = tasksDirectory("conv-0001");
+    assert.equal(listJobs(mine).filter((job) => job.running).length, 1);
+    assert.equal(listJobs(tasksDirectory("conv-0002")).length, 0, "another conversation has none");
+    await session.close(); // the command is left running
+    assert.equal(listJobs(mine).filter((job) => job.running).length, 1, "still there, in the same directory, for the session that is opened again");
+    const { tasksCommand } = await import("../src/background-tasks.ts");
+    assert.match(await tasksCommand("stop all", mine), /^Stopped 1 background task\.$/);
+  });
 
   it("redaction is off by default: the model sees the text as typed", async () => {
     const client = scriptedClient([{ text: "ok" }]);

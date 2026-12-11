@@ -1,7 +1,7 @@
 // The application core. It owns the current agent session and decides what a submitted line means: a prompt, a slash command,
 // a shell command, or a steering/queued message while the agent works. It has no terminal I/O; it talks to the outside only
 // through the Transcript (what to show) and the Surface (what only a screen can do).
-import { forgetTasks, runningTasks } from "./background-tasks.ts";
+import { forgetTasks, runningTasks, tasksDirectory } from "./background-tasks.ts";
 import { openAgentSession } from "./agent-session.ts";
 import { createBrowserKeeper } from "./browser.ts";
 import type { AgentSession, AgentSessionFactory, AgentSessionRequest } from "./agent-session.ts";
@@ -88,6 +88,8 @@ export interface Controller {
   cyclePermissions(): Promise<void>;
   readonly driver: RunDriver;
   statusInfo(): StatusInfo;
+  /** Where the background tasks of this conversation are. */
+  tasksDir(): string;
   pending(): readonly PendingMessage[];
   current(): AgentSession | undefined;
   currentMeta(): SessionMeta | undefined;
@@ -134,6 +136,7 @@ export function createController(deps: ControllerDeps): Controller {
     }
   });
 
+  const tasksDir = (): string => tasksDirectory(meta?.id ?? "none"); // before a session is open there is none: an empty place
   const notice = (level: "info" | "warn" | "error", text: string) => transcript.add({ kind: "notice", level, text });
   const requireSession = (): AgentSession => {
     if (!session) throw new Error("no session is open");
@@ -356,6 +359,7 @@ export function createController(deps: ControllerDeps): Controller {
     scheduler,
     notice,
     requireSession,
+    tasksDir,
     meta: () => meta,
     setMeta: (next) => {
       meta = next;
@@ -451,6 +455,7 @@ export function createController(deps: ControllerDeps): Controller {
       if (await reopen({ permissions: next })) notice("info", `Permissions: ${next} (Shift+Tab to change)`);
       surface.changed();
     },
+    tasksDir,
     statusInfo: () => ({
       provider: choice.provider,
       model: choice.model ?? "",
@@ -465,7 +470,7 @@ export function createController(deps: ControllerDeps): Controller {
       working: driver.working,
       queued: driver.pending().length,
       scheduled: scheduler.active(),
-      background: backgroundCount(driver.working),
+      background: backgroundCount(driver.working, tasksDir()),
     }),
     pending: () => driver.pending(),
     current: () => session,
@@ -483,8 +488,8 @@ export function createController(deps: ControllerDeps): Controller {
 
 let wasWorking = false;
 /** The count for the status line. It is read afresh once when a run has ended (a task that the turn started shows then); otherwise the answer of a moment ago will do. */
-function backgroundCount(working: boolean): number {
+function backgroundCount(working: boolean, directory: string): number {
   if (wasWorking && !working) forgetTasks();
   wasWorking = working;
-  return runningTasks().length;
+  return runningTasks(directory).length;
 }

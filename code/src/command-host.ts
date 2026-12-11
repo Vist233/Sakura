@@ -37,6 +37,8 @@ export interface HostContext {
   notice(level: "info" | "warn" | "error", text: string): void;
   requireSession(): AgentSession;
   meta(): SessionMeta | undefined;
+  /** Where the background tasks of this conversation are. */
+  tasksDir(): string;
   setMeta(meta: SessionMeta): void;
   choice(): Choice;
   clearPendingPermissions(): void;
@@ -81,7 +83,7 @@ export function createCommandHost(ctx: HostContext): CommandHost {
         goal: await active.agent.goal(),
         working: driver.working,
         scheduled: scheduleSummary(scheduler),
-        background: runningTasks().length,
+        background: runningTasks(ctx.tasksDir()).length,
         idleCompaction: idleCompactionReport(deps.settings),
         timeLimitSeconds: deps.settings.timeLimitSeconds,
         maxTokens: deps.settings.maxTokens,
@@ -200,7 +202,7 @@ export function createCommandHost(ctx: HostContext): CommandHost {
       await startPrompt(argument);
     },
     mcp: () => mcpReport(requireSession().agent.mcp),
-    tasks: (args) => tasksCommand(args, undefined, deps.makeEnvironment !== undefined),
+    tasks: (args) => tasksCommand(args, ctx.tasksDir(), deps.makeEnvironment !== undefined),
     schedule(name, args) {
       const reply = scheduleCommand(scheduler, name, args);
       if (reply.error) notice("error", reply.text);

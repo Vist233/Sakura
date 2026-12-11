@@ -2,6 +2,7 @@
 // Switching the provider or the permissions means closing this and opening another on the same session file.
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { tasksDirectory } from "./background-tasks.ts";
 import { openBrowser } from "./browser.ts";
 import { BrowserPackageMissing } from "./browser.ts";
 import type { BrowserKeeper, BrowserPackage } from "./browser.ts";
@@ -13,7 +14,7 @@ import type { Settings } from "./config.ts";
 import { allProviders, buildModelConfig, providerThinkingLevels } from "./providers.ts";
 import { resolveThinkingLevel } from "./thinking.ts";
 import { createToolOutputObserver } from "./tool-output.ts";
-import { corePlugins, createAgent, createChatClient, limitsPlugin, memoryPlugin, projectMemoryKey, skillsPlugin } from "./framework.ts";
+import { corePlugins, createAgent, createChatClient, createLocalEnvironment, limitsPlugin, memoryPlugin, projectMemoryKey, skillsPlugin } from "./framework.ts";
 import type { Agent, AgentConfig, Environment, LlmClient, ModelConfig, Plugin, ThinkingLevel } from "./framework.ts";
 
 export interface AgentSessionRequest {
@@ -82,7 +83,8 @@ export async function openAgentSession(request: AgentSessionRequest): Promise<Ag
   };
   let environment: Awaited<ReturnType<NonNullable<AgentSessionRequest["makeEnvironment"]>>> | undefined;
   try {
-    environment = await request.makeEnvironment?.();
+    // the commands of this machine keep their files, and their tasks that outlive the session, in the directory of the conversation
+    environment = request.makeEnvironment ? await request.makeEnvironment() : createLocalEnvironment(request.cwd, { jobsDir: tasksDirectory(request.sessionId) });
   } catch (error) {
     await letGo();
     throw error;
