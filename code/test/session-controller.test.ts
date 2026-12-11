@@ -458,6 +458,19 @@ describe("session controller", () => {
     assert.equal(closed, 1);
   });
 
+  it("closes the kept browser even when closing the session fails", async () => {
+    let closed = 0;
+    const r = await rig(sandbox, [], {
+      openSession: async (request) => {
+        request.browserKeeper!.current = { plugin: { name: "browser", setup() {} }, close: async () => void closed++ };
+        const opened = await openAgentSession(request);
+        return { ...opened, close: async () => { await opened.close(); throw new Error("a plugin failed to close"); } };
+      },
+    });
+    await assert.rejects(r.controller.close(), /a plugin failed to close/);
+    assert.equal(closed, 1);
+  });
+
   it("changes thinking in the same conversation and restores it on resume unless startup overrides it", async () => {
     const providers = { scripted: { baseUrl: "https://example.test", model: "initial-model", keyEnv: "TEST_KEY", contextWindow: 100_000, compat: "commandcode-deepseek" } };
     const client = scriptedClient([{ text: "first" }, { text: "second" }]);

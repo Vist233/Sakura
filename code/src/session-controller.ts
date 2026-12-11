@@ -101,7 +101,7 @@ export function createController(deps: ControllerDeps): Controller {
   const openSession = deps.openSession ?? openAgentSession;
   const shell = deps.runShell ?? runShell;
   const driver = createRunDriver(transcript);
-  // the browser belongs to the conversation: a change of model or permissions keeps it open; leaving closes it
+  // the browser belongs to this run of Sakura Code: a change of model, permissions or session keeps it open; leaving closes it
   const browserKeeper = createBrowserKeeper();
   let session: AgentSession | undefined;
   let meta: SessionMeta | undefined;
@@ -472,8 +472,11 @@ export function createController(deps: ControllerDeps): Controller {
     currentMeta: () => meta,
     async close() {
       scheduler.close();
-      await closeCurrent({ discardIfEmpty: true });
-      await browserKeeper.close();
+      try {
+        await closeCurrent({ discardIfEmpty: true });
+      } finally {
+        await browserKeeper.close(); // a browser that stays open keeps the profile locked, and nobody else closes it
+      }
     },
   };
 }

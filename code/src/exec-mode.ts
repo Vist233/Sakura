@@ -113,19 +113,22 @@ export async function runExec(options: ExecOptions, deps: ExecDeps): Promise<num
     result = { reason: "error", error: (error as Error).message };
   }
 
-  if (options.json) deps.stdout.write(`${JSON.stringify({ type: "result", ...result, finalMessage, usage })}\n`);
-  else if (finalMessage !== "") {
-    const text = options.render ? renderMarkdown(finalMessage, { width: Math.min(deps.stdout.columns ?? 100, 120), color: options.color }).join("\n") : finalMessage;
-    deps.stdout.write(`${text}\n`);
+  try {
+    if (options.json) deps.stdout.write(`${JSON.stringify({ type: "result", ...result, finalMessage, usage })}\n`);
+    else if (finalMessage !== "") {
+      const text = options.render ? renderMarkdown(finalMessage, { width: Math.min(deps.stdout.columns ?? 100, 120), color: options.color }).join("\n") : finalMessage;
+      deps.stdout.write(`${text}\n`);
+    }
+    if (result.reason === "error") deps.stderr.write(`Error: ${result.error ?? "unknown"}\n`);
+    else if (result.reason === "paused" && result.pause === "budget") deps.stderr.write("The run stopped at its limit (--time-limit).\n");
+    else if (result.reason === "paused") deps.stderr.write(`The run was paused (${result.pause ?? "unknown"}).\n`);
+    else if (result.reason === "cancelled") deps.stderr.write("Cancelled.\n");
+    if (options.outputLastMessage) await writeFile(options.outputLastMessage, `${finalMessage}\n`);
+    forgetTasks(); // the list is read once at the end, not the one of a moment ago
+    const staying = leavingNote(ownTasks(runningTasks()));
+    if (staying !== "") deps.stderr.write(`${staying}\n`);
+  } finally {
+    await controller.close(); // also when writing the answer failed: the browser and the session are closed
   }
-  if (result.reason === "error") deps.stderr.write(`Error: ${result.error ?? "unknown"}\n`);
-  else if (result.reason === "paused" && result.pause === "budget") deps.stderr.write("The run stopped at its limit (--time-limit).\n");
-  else if (result.reason === "paused") deps.stderr.write(`The run was paused (${result.pause ?? "unknown"}).\n`);
-  else if (result.reason === "cancelled") deps.stderr.write("Cancelled.\n");
-  if (options.outputLastMessage) await writeFile(options.outputLastMessage, `${finalMessage}\n`);
-  forgetTasks(); // the list is read once at the end, not the one of a moment ago
-  const staying = leavingNote(ownTasks(runningTasks()));
-  if (staying !== "") deps.stderr.write(`${staying}\n`);
-  await controller.close();
   return exitCodeFor(result);
 }

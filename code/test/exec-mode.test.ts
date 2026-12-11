@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { openAgentSession } from "../src/agent-session.ts";
 import { DEFAULT_SETTINGS } from "../src/config.ts";
 import { exitCodeFor, runExec } from "../src/exec-mode.ts";
 import type { ExecOptions } from "../src/exec-mode.ts";
@@ -126,6 +127,36 @@ describe("exec mode", () => {
     const file = join(sandbox.directory, "last.md");
     await run([{ text: "final words" }], { outputLastMessage: file });
     assert.equal(await readFile(file, "utf8"), "final words\n");
+  });
+
+  it("closes the session and the browser when the answer cannot be written", async () => {
+    let closed = 0;
+    const io = capture();
+    const keeperSeen: Array<{ current?: unknown }> = [];
+    await assert.rejects(
+      runExec(
+        { prompt: "do it", json: false, render: false, quiet: false, color: false, outputLastMessage: join(sandbox.directory, "no", "such", "dir", "last.md") },
+        {
+          controller: {
+            settings: { ...DEFAULT_SETTINGS, permissions: "full-access" },
+            cwd: sandbox.directory,
+            home: undefined,
+            env: {},
+            store: createSessionStore(join(sandbox.directory, "s")),
+            clients: { agent: scriptedClient([{ text: "words" }]) },
+            openSession: async (request) => {
+              keeperSeen.push(request.browserKeeper!);
+              request.browserKeeper!.current = { plugin: { name: "browser", setup() {} }, close: async () => void closed++ };
+              return openAgentSession(request);
+            },
+          },
+          stdout: io.stdout,
+          stderr: io.stderr,
+        },
+      ),
+      /ENOENT/,
+    );
+    assert.equal(closed, 1);
   });
 
   it("--quiet leaves stderr empty", async () => {
