@@ -4,6 +4,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createLocalMachine } from "../../src/shell/local-target.ts";
 import { createShell, listJobs, stopJob } from "../../src/shell/index.ts";
 import type { Shell } from "../../src/shell/index.ts";
 
@@ -364,6 +365,92 @@ describe("what a review of the first version found", () => {
     expect(spawned.finished).toBe(true);
   });
 });
+
+describe("what the third review found", () => {
+  it("stops a foreground command that writes past the size limit, and says so, instead of filling the disk for the length of the limit", async () => {
+    const small = createShell({ cwd: dir, jobsDir: join(dir, "cap-jobs"), outputCapBytes: 300_000, killGraceMs: 200 });
+    const started = Date.now();
+    const result = await small.exec("yes", { timeoutMs: 60_000 });
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(result.output).toContain("passed its size limit");
+    await small.dispose();
+  });
+
+  it("the shell of the local environment starts when the shared name in the temporary directory is taken by a file", async () => {
+    const { createLocalEnvironment } = await import("../../src/local.ts");
+    const taken = join(dir, "tmp-taken");
+    await mkdir(taken);
+    await writeFile(join(taken, `sakura-jobs-${process.getuid?.() ?? "user"}`), "a file, not a directory");
+    const before = process.env.TMPDIR;
+    process.env.TMPDIR = taken;
+    try {
+      const env = createLocalEnvironment(dir, { confine: true });
+      const result = await env.exec("echo hi", {});
+      expect(result.output).toBe("hi\n");
+      const moved = await env.exec("echo kept > marker.txt; sleep 5", { timeoutMs: 150, onTimeout: "background" });
+      expect(new TextDecoder().decode(await env.readFile(moved.background!.outputFile))).toBeDefined(); // a confined environment reads the output file it names
+      await env.dispose();
+    } finally {
+      if (before === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = before;
+    }
+  });
+
+  it("loads functions that need extglob to be parsed, and the ones after them", async () => {
+    await shell.exec("shopt -s extglob; fa() { case $1 in +(a|b)) echo ab;; esac; }; fb() { echo second; }", {});
+    expect((await shell.exec("fa aab; fb", {})).output).toBe("ab\nsecond\n");
+  });
+
+  it("runs the EXIT trap the command set itself, and does not show its own steps under set -x", async () => {
+    const marker = join(dir, "cleaned.txt");
+    await shell.exec(`trap 'echo cleaned > ${marker}' EXIT; echo work`, {});
+    expect(await readFile(marker, "utf8")).toBe("cleaned\n");
+    const traced = await shell.exec("set -x; echo traced", {});
+    expect(traced.output).not.toContain("__sakura");
+    expect(traced.output).not.toContain("command -p mv");
+  });
+
+  it("says when the directory the last command left is gone, instead of starting in another one without a word", async () => {
+    await shell.exec("mkdir gone && cd gone", {});
+    await shell.exec("cd .. && rmdir gone", {});
+    const next = await shell.exec("pwd", {});
+    expect(next.output).toContain("is gone");
+  });
+
+  it("keeps the process start time the same under another time zone or language, so a task is still found", async () => {
+    const spawned = shell.spawn("sleep 30", {});
+    const recorded = listJobs(jobsDir).find((job) => job.pid === spawned.pid)!.startTime;
+    const before = { TZ: process.env.TZ, LC_ALL: process.env.LC_ALL };
+    process.env.TZ = "Asia/Tokyo";
+    process.env.LC_ALL = "de_DE.UTF-8";
+    try {
+      expect(listJobs(jobsDir).find((job) => job.pid === spawned.pid)!.running).toBe(true);
+      expect(createLocalMachineForTest().startTime(spawned.pid)).toBe(recorded);
+    } finally {
+      for (const [key, value] of Object.entries(before)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+    spawned.kill();
+  });
+
+  it("keeps an environment variable whose name is not a shell identifier", async () => {
+    process.env["SHELL.TEST-ODD"] = "odd";
+    try {
+      const own = createShell({ cwd: dir, jobsDir: join(dir, "odd-jobs") });
+      await own.exec("export FIRST=1", {});
+      expect((await own.exec("env | grep -c '^SHELL.TEST-ODD=odd$'", {})).output).toBe("1\n");
+      await own.dispose();
+    } finally {
+      delete process.env["SHELL.TEST-ODD"];
+    }
+  });
+});
+
+function createLocalMachineForTest() {
+  return createLocalMachine();
+}
 
 function shellQuote(text: string): string {
   return `'${text.replace(/'/g, `'\\''`)}'`;
