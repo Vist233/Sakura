@@ -27,6 +27,9 @@ const HAS_NEW_SESSION =
   "{ command -v setsid >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1 || command -v perl >/dev/null 2>&1; } || { echo 'NOTSTARTED: there is no setsid, python3 or perl on this machine, so a command cannot be started in a session of its own (it could not be stopped with what it starts)'; exit 1; }";
 /** How often the end of a command is looked for: quickly at first, then once a second. */
 const pollDelay = (attempt: number): number => (attempt < 8 ? 250 : 1000);
+/** The looks of all commands fall on the same beat, so one call asks about all of them (a pool of a few places over ssh would otherwise be used up by polling). */
+const BEAT_MS = 250;
+const onBeat = (delayMs: number): number => Math.ceil((Date.now() + delayMs) / BEAT_MS) * BEAT_MS - Date.now();
 
 export function createRemoteMachine(run: RemoteRunner, root: string): Machine {
   let closed = false;
@@ -50,7 +53,7 @@ export function createRemoteMachine(run: RemoteRunner, root: string): Machine {
   const here = (command: string): Promise<string> =>
     new Promise((resolve, reject) => {
       queue.push({ command, resolve, reject });
-      if (queue.length === 1) setImmediate(() => void flush());
+      if (queue.length === 1) setTimeout(() => void flush(), 3); // looks of different commands, set for the same beat, come a moment apart
     });
   const yes = async (command: string): Promise<boolean> => (await here(`${command} 2>/dev/null && echo y || echo n`)).trim().endsWith("y");
   /** A lost connection is said with what is known: where the output of the command is, and that it may or may not be running. */
@@ -116,17 +119,17 @@ export function createRemoteMachine(run: RemoteRunner, root: string): Machine {
           const look = () => {
             if (closed) return resolve({ code: null }); // the session is over: nobody is waiting, and nothing is asked of the other machine any more
             // the end file says it is over; a command that was killed has none, and neither it nor its group is there (in the first moments the process is there before its group is)
-            run(`if [ -f ${end} ]; then echo S:ended; elif ${ALIVE(pid)} || ${ALIVE_GROUP(pid)}; then echo S:running; else echo S:gone; fi`, { cwd: root }).then(
-              (result) => {
-                const word = /^S:(ended|running|gone)$/m.exec(result.output)?.[1];
+            here(`if [ -f ${end} ]; then echo S:ended; elif ${ALIVE(pid)} || ${ALIVE_GROUP(pid)}; then echo S:running; else echo S:gone; fi`).then(
+              (output) => {
+                const word = /^S:(ended|running|gone)$/m.exec(output)?.[1];
                 if (word === "running") {
-                  timer = setTimeout(look, pollDelay(attempt++));
+                  timer = setTimeout(look, onBeat(pollDelay(attempt++)));
                   if (released) timer.unref();
                 } else if (word) resolve({ code: null });
                 else
                   reject(
                     lost(
-                      new RemoteConnectionError(`the other machine did not answer as expected: ${result.output.trim().slice(-200) || "nothing"}`),
+                      new RemoteConnectionError(`the other machine did not answer as expected: ${output.trim().slice(-200) || "nothing"}`),
                       "The other machine could not be asked about the command",
                       `${jobDir}/out`,
                     ),
@@ -135,7 +138,7 @@ export function createRemoteMachine(run: RemoteRunner, root: string): Machine {
               (error: unknown) => reject(lost(error, "The connection to the other machine was lost while waiting for the command", `${jobDir}/out`)),
             );
           };
-          timer = setTimeout(look, pollDelay(0));
+          timer = setTimeout(look, onBeat(pollDelay(0)));
         });
     return {
       pid,

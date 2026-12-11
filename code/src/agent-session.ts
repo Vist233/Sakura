@@ -148,7 +148,7 @@ export async function openAgentSession(request: AgentSessionRequest): Promise<Ag
   };
 }
 
-async function browserFor({ settings, env, sessionFile, makeEnvironment, loadBrowser, browserKeeper }: AgentSessionRequest): Promise<Awaited<ReturnType<typeof openBrowser>> | undefined> {
+async function browserFor({ settings, env, makeEnvironment, loadBrowser, browserKeeper }: AgentSessionRequest): Promise<Awaited<ReturnType<typeof openBrowser>> | undefined> {
   if (!settings.browser) return undefined;
   // on by default means "when it can be": asked for with a flag or in the file, it is an error that it cannot be
   if (makeEnvironment) {
@@ -157,7 +157,7 @@ async function browserFor({ settings, env, sessionFile, makeEnvironment, loadBro
   }
   if (browserKeeper?.current) return browserKeeper.current;
   try {
-    const opened = await openBrowser({ directory: configDirectory(env, homedir()), sessionFile, ...(loadBrowser ? { load: loadBrowser } : {}) });
+    const opened = await openBrowser({ directory: configDirectory(env, homedir()), ...(loadBrowser ? { load: loadBrowser } : {}) });
     if (browserKeeper) browserKeeper.current = opened;
     return opened;
   } catch (error) {

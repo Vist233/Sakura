@@ -78,7 +78,7 @@ describe("the browser", () => {
     assert.match(JSON.stringify(client.requests[1]!.messages), /the page says hello/);
     assert.deepEqual(seen.made, [
       {
-        shots: join(sandbox.directory, "s", "shots"),
+        shots: join(sandbox.directory, "home", "browser", "shots"),
         chrome: {
           profile: join(sandbox.directory, "home", "browser"),
           ...(wantsWindow(process.platform, process.env, {}) ? { headless: false } : {}),

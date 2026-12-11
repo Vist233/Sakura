@@ -184,4 +184,29 @@ describe("remote environment: what a command costs in calls to the runner", () =
     await env.dispose();
     await rm(dir, { recursive: true, force: true });
   });
+
+  // each live command looks at its end and its output; a call for each of them would be dozens a second over ssh (a pool of eight places)
+  it("many commands in the background are looked at together: the calls do not grow with their number", async () => {
+    const calls: string[] = [];
+    const dir = await mkdtemp(join(tmpdir(), "many-"));
+    const run: RemoteRunner = (command, options) =>
+      new Promise((resolve) => {
+        calls.push(command);
+        const child = spawn("/bin/bash", ["-c", command], { cwd: options.cwd ?? dir });
+        let output = "";
+        child.stdout.on("data", (chunk) => (output += chunk));
+        child.stderr.on("data", (chunk) => (output += chunk));
+        child.on("error", (error) => resolve({ exitCode: null, output: String(error), timedOut: false }));
+        child.on("close", (code) => resolve({ exitCode: code, output, timedOut: false }));
+      });
+    const env = createRemoteEnvironment({ cwd: dir, run, workDir: join(dir, "work") });
+    await env.exec("echo warm up", {});
+    const before = calls.length;
+    const handles = Array.from({ length: 12 }, (_, i) => env.spawn(`sleep 2.2; echo done${i}`, {}));
+    const results = await Promise.all(handles.map((handle) => handle.wait()));
+    expect(results.map((r) => r.output)).toEqual(Array.from({ length: 12 }, (_, i) => `done${i}\n`));
+    expect(calls.length - before, `${calls.length - before} calls for 12 commands of 2.2 s`).toBeLessThanOrEqual(30); // one command alone costs about ten
+    await env.dispose();
+    await rm(dir, { recursive: true, force: true });
+  }, 30_000);
 });
