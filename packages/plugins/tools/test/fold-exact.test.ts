@@ -172,3 +172,30 @@ describe("the default limits: 2,000 lines and 50 KB (what the model is shown of 
     expect(foldHead(text(51_201)).text.length).toBe(51_200);
   });
 });
+
+describe("the preview that keeps both ends: each end gets half of the lines and half of the bytes", () => {
+  const lines = (count: number) => Array.from({ length: count }, (_, i) => `l${i + 1}`).join("\n");
+  it("50 lines under a rule of 10 lines: the first 5, a note of how many were left out, the last 5", () => {
+    const shown = preview(lines(50), { keep: "both", maxLines: 10, maxBytes: 100_000 })!;
+    expect(shown.totalLines).toBe(50);
+    expect(shown.text).toBe(`${lines(5)}\n[... 40 lines left out ...]\nl46\nl47\nl48\nl49\nl50`);
+  });
+  it("an odd limit is halved downwards, and never below one line or one byte", () => {
+    expect(preview(lines(50), { keep: "both", maxLines: 7, maxBytes: 100_000 })!.text).toBe(`l1\nl2\nl3\n[... 44 lines left out ...]\nl48\nl49\nl50`);
+    expect(preview(lines(50), { keep: "both", maxLines: 1, maxBytes: 100_000 })!.text).toBe("l1\n[... 48 lines left out ...]\nl50");
+  });
+  it("a limit of one byte gives one byte at each end (never zero)", () => {
+    const shown = preview(`${"a".repeat(10)}\n${"b".repeat(10)}`, { keep: "both", maxLines: 100, maxBytes: 1 })!;
+    expect(shown.text.startsWith("a")).toBe(true);
+    expect(shown.text.startsWith("aa")).toBe(false);
+    expect(shown.text.endsWith("b")).toBe(true);
+    expect(shown.text.endsWith("bb")).toBe(false);
+  });
+  it("the bytes are halved too: a long line is cut at half the byte limit at each end", () => {
+    const shown = preview(`${"a".repeat(100)}\n${"b".repeat(100)}`, { keep: "both", maxLines: 100, maxBytes: 40 })!;
+    expect(shown.text.startsWith("a".repeat(20))).toBe(true);
+    expect(shown.text.startsWith("a".repeat(21))).toBe(false);
+    expect(shown.text.endsWith("b".repeat(20))).toBe(true);
+    expect(shown.text.endsWith("b".repeat(21))).toBe(false);
+  });
+});
