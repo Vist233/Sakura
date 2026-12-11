@@ -99,3 +99,42 @@ describe("remainingMs", () => {
     expect(plugin.remainingMs()).toBe(0);
   });
 });
+
+describe("exact edges of the notes", () => {
+  it("the turn limit asks to finish at the turn that is 80 percent of it: turn 4 of 5, not turn 3", async () => {
+    const { lastOf } = await runWith({ maxTurns: 5 }, 4);
+    expect(lastOf(2)).toBe("[Limits: turn 3 of 5.]");
+    expect(lastOf(3)).toContain("turn 4 of 5");
+    expect(lastOf(3)).toContain("close to a limit");
+  });
+
+  it("money is shown only when there is a limit for it and prices to count it with", async () => {
+    const noPrices = await runWith({ maxTokens: 1000, maxCostUsd: 1 }, 1);
+    expect(noPrices.lastOf(1)).toMatch(/^\[Limits: \d+ of 1000 tokens used\.\]$/);
+    const noLimit = await runWith({ maxTokens: 1000, prices: { input: 1, output: 1 } }, 1);
+    expect(noLimit.lastOf(1)).toMatch(/^\[Limits: \d+ of 1000 tokens used\.\]$/);
+  });
+
+  it("the time left is counted from the start of the run, not from the start of the clock", async () => {
+    let clock = 5_000_000;
+    const plugin = limitsPlugin({ maxRunSeconds: 100, now: () => clock });
+    const left: number[] = [];
+    const tick = {
+      name: "tick",
+      description: "",
+      parameters: { type: "object" as const, properties: {} },
+      effect: "read" as const,
+      async execute() {
+        clock += 30_000;
+        left.push(plugin.remainingMs()!);
+        return { content: [{ type: "text" as const, text: "ok" }] };
+      },
+    };
+    const llm = createFauxClient([{ toolCalls: [{ name: "tick", args: {}, id: "a" }] }, { toolCalls: [{ name: "tick", args: {}, id: "b" }] }, { text: "done" }]);
+    const kernel = createKernel({ llm, env, system: "s", plugins: [plugin], tools: [tick], compaction: false, now: () => clock });
+    const handle = kernel.run(createMemoryLog(), "go");
+    for await (const _event of handle.events) void _event;
+    await handle.result;
+    expect(left).toEqual([70_000, 40_000]);
+  });
+});
