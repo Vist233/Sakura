@@ -11,7 +11,7 @@ const only = args.includes("--only") ? args[args.indexOf("--only") + 1] : undefi
 const tree = args.includes("--tree") ? args[args.indexOf("--tree") + 1] : ".";
 const directory = args[0] && !args[0].startsWith("--") ? args[0] : "/tmp/mutation-report";
 mkdirSync(directory, { recursive: true });
-const targets = JSON.parse(readFileSync(new URL("./mutation-targets.json", import.meta.url), "utf8")).filter((target) => !only || target.file.includes(only));
+const targets = JSON.parse(readFileSync(new URL("./mutation-targets.json", import.meta.url), "utf8")).filter((target) => !only || new RegExp(only).test(target.file));
 const summary = [];
 for (const target of targets) {
   const started = Date.now();
