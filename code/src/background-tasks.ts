@@ -40,7 +40,10 @@ export function tasksReport(jobs: readonly JobInfo[], now: number = Date.now()):
 }
 
 /** `/tasks`, `/tasks stop N`, `/tasks stop all`. Returns the text to show. */
-export async function tasksCommand(args: string, directory: string = defaultJobsDir()): Promise<string> {
+export async function tasksCommand(args: string, directory: string = defaultJobsDir(), remote = false): Promise<string> {
+  // with --ssh or --docker the commands run on the other machine and so do its tasks: they keep running there, and the agent can list and stop them with its own tools
+  if (remote)
+    return "This session runs its commands on another machine, so its background tasks are on the other machine, not in this list. Ask the agent to list them (ps) or stop them (kill), or do it there yourself.";
   forgetTasks();
   const words = args.trim().split(/\s+/).filter(Boolean);
   if (words[0] !== "stop") return tasksReport(runningTasks(directory));

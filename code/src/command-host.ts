@@ -200,7 +200,7 @@ export function createCommandHost(ctx: HostContext): CommandHost {
       await startPrompt(argument);
     },
     mcp: () => mcpReport(requireSession().agent.mcp),
-    tasks: (args) => tasksCommand(args),
+    tasks: (args) => tasksCommand(args, undefined, deps.makeEnvironment !== undefined),
     schedule(name, args) {
       const reply = scheduleCommand(scheduler, name, args);
       if (reply.error) notice("error", reply.text);

@@ -118,4 +118,14 @@ describe("background tasks", () => {
     forgetTasks();
     assert.deepEqual(runningTasks(jobs), []);
   });
+
+  it("says that the tasks of a session on another machine are on that machine, and does not list the ones of this machine as if they were", async () => {
+    const jobs = join(directory, "jobs");
+    createLocalEnvironment(directory, { jobsDir: jobs }).spawn("sleep 30", {});
+    forgetTasks();
+    const text = await tasksCommand("", jobs, true);
+    assert.match(text, /on the other machine/);
+    assert.doesNotMatch(text, /sleep 30/);
+    assert.doesNotMatch(text, /[^ -~\n]/); // English only
+  });
 });
