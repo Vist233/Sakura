@@ -82,10 +82,15 @@ export function createRemoteMachine(run: RemoteRunner, root: string): Machine {
   const ownDirectory = (dir: string): Promise<void> => {
     let done = checked.get(dir);
     if (!done) {
-      done = here(`mkdir -p -m 700 ${quote(dir)} 2>/dev/null; if [ -d ${quote(dir)} ] && [ ! -L ${quote(dir)} ] && [ -O ${quote(dir)} ]; then chmod 700 ${quote(dir)}; echo y; else echo n; fi`).then((answer) => {
-        if (!answer.trim().endsWith("y"))
-          throw Object.assign(new Error(`the command could not be started on the other machine: ${dir} is not a directory of this user there (a link, or made by somebody else); give another place for the files`), { name: "StartFailed" });
-      });
+      done = here(`mkdir -p -m 700 ${quote(dir)} 2>/dev/null; if [ -d ${quote(dir)} ] && [ ! -L ${quote(dir)} ] && [ -O ${quote(dir)} ]; then chmod 700 ${quote(dir)}; echo y; else echo n; fi`).then(
+        (answer) => {
+          if (!answer.trim().endsWith("y"))
+            throw Object.assign(
+              new Error(`the command could not be started on the other machine: ${dir} is not a directory of this user there (a link, or made by somebody else); give another place for the files`),
+              { name: "StartFailed" },
+            );
+        },
+      );
       checked.set(dir, done);
       done.catch(() => checked.delete(dir));
     }

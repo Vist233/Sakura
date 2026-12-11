@@ -464,7 +464,13 @@ describe("session controller", () => {
       openSession: async (request) => {
         request.browserKeeper!.current = { plugin: { name: "browser", setup() {} }, close: async () => void closed++ };
         const opened = await openAgentSession(request);
-        return { ...opened, close: async () => { await opened.close(); throw new Error("a plugin failed to close"); } };
+        return {
+          ...opened,
+          close: async () => {
+            await opened.close();
+            throw new Error("a plugin failed to close");
+          },
+        };
       },
     });
     await assert.rejects(r.controller.close(), /a plugin failed to close/);

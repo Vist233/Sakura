@@ -5,7 +5,7 @@
 #   sh scripts/release/e2e-real.sh s1 s5 s9   some of them
 # Scenarios: s1 state between commands; s2 the model's own timeout; s3 big output and an exit code; s4 the end of a background command is told; s5/s6/s10/s11
 # TERM/KILL/INT/HUP to the CLI (the foreground command stops, the background one stays); s7 the time left for the run; s8 --docker; s12 --docker background;
-# s9 the terminal screen (status bar, /tasks, stop, the question on leaving, a later session finds the tasks).
+# s13 pictures (a model that reads pictures, the real browser: one picture on the wire); s9 the terminal screen (status bar, /tasks, stop, the question on leaving, a later session finds the tasks).
 cd "$(dirname "$0")/../.." || exit 1
 REPO=$(pwd)
 [ -n "$OPENCODE_API_KEY" ] || { echo "OPENCODE_API_KEY is not set: the real model cannot be reached" >&2; exit 2; }
@@ -118,6 +118,21 @@ if [ $code = 0 ] && ! alive "sleep 94"; then res PASS s9c "a new session found t
 pkill -f "sleep 93"; pkill -f "sleep 94"
 
 }
-if [ $# -eq 0 ]; then set -- s1 s2 s3 s4 s5 s6 s7 s8 s10 s11 s12 s9; fi
+# S13: pictures: a model that reads pictures and the real browser; on the wire only the newest picture of a tool result is a picture (scripts/release/e2e-pictures.mjs)
+s13() { setup s13-pictures
+  if E2E_DIR=$E node scripts/release/e2e-pictures.mjs > $E/out.txt 2>&1; then res PASS s13 "$(tail -1 $E/out.txt | cut -c1-200)"; else res FAIL s13 "$(tail -1 $E/out.txt | cut -c1-200)"; fi; }
+# S14: the browser stays open when the permissions are switched: a tab opened before the switch is there after it, and no Chrome is left when the CLI is left
+s14() { setup s14-browser-kept
+  cat > $E/steps.json <<'J'
+[{"expect":"sakuracode","timeout":15},
+ {"send":"Use your browser tool, one call: await page.goto('data:text/html,<title>KEEPME</title>'); return await page.title(). Reply with the title.\r"},{"expect":"KEEPME","timeout":120},{"sleep":10},
+ {"send":"/permissions auto\r"},{"expect":"Permissions: auto","timeout":20},{"sleep":1},
+ {"send":"Use your browser tool, one call: return context.pages().map(p => p.url()).join(' ; '). Reply in the form TABS: followed by what it returned.\r"},{"expect":"TABS:.*KEEPME","timeout":120},{"sleep":8},
+ {"send":"/exit\r"},{"sleep":3}]
+J
+  python3 -I $DRIVER $E/steps.json $E/screen.bin 120 40 $W -- node $CLI --provider ds-flash --yolo > $E/drive.txt 2>&1; code=$?
+  sleep 2
+  if [ $code = 0 ] && ! pgrep -f "$R/sh/browser" > /dev/null; then res PASS s14 "the tab opened before /permissions was there after it; no Chrome left after leaving"; else res FAIL s14 "drive exit $code, chrome=$(pgrep -f "$R/sh/browser" | head -1); see $E/screen.bin"; fi; pkill -f "$R/sh/browser" 2>/dev/null; }
+if [ $# -eq 0 ]; then set -- s1 s2 s3 s4 s5 s6 s7 s8 s10 s11 s12 s13 s14 s9; fi
 for s in "$@"; do $s; done
 echo; echo "results: $R/results.txt"; ! grep -q '^FAIL' "$R/results.txt" 2>/dev/null

@@ -135,7 +135,7 @@ const MUTATIONS = [
   {
     id: "CONTEXT-1 every picture of a tool result is sent again, as before the rule",
     file: "packages/plugins/context/src/index.ts",
-    from: "part.type === \"image\" && ++seen > keep ? laterPicture(part.ref) : part",
+    from: 'part.type === "image" && ++seen > keep ? laterPicture(part.ref) : part',
     to: "part",
     tests: ["packages/plugins/context/test/context.test.ts"],
   },
