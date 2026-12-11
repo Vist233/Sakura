@@ -83,8 +83,11 @@ export function createRemoteEnvironment(options: {
     async dispose() {
       if (disposed) return;
       disposed = true;
-      await shell.dispose(); // what the session waits for is stopped; commands in the background are left running there
-      await options.close?.();
+      try {
+        await shell.dispose(); // what the session waits for is stopped; commands in the background are left running there
+      } finally {
+        await options.close?.(); // the connection is closed whatever happened to the commands
+      }
     },
   };
 }

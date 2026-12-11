@@ -71,7 +71,7 @@ export async function stopJobOn(machine: Machine, jobsDir: string, id: string, o
   return true;
 }
 
-/** Removes what nobody can use any more: the records of ended commands after seven days, the state files and half-written files after a day. */
+/** Removes what nobody can use any more: the records of ended commands after seven days, the state files and half-written files after a week (a session that is idle for a day still has its state). */
 export async function pruneJobs(machine: Machine, jobsDir: string, stopped: () => boolean = () => false): Promise<void> {
   for (const id of await machine.listDirectories(jobsDir)) {
     if (stopped()) return; // the session ended: nothing more is asked of the machine
@@ -84,7 +84,7 @@ export async function pruneJobs(machine: Machine, jobsDir: string, stopped: () =
     else if (record?.kind === "foreground" && !running && age > ONE_DAY) await machine.remove(dir);
   }
   for (const name of await machine.listFiles(jobsDir)) {
-    if (/^state-.*\.(sh|tmp)$/.test(name) && (await machine.ageSeconds(join(jobsDir, name))) > ONE_DAY) await machine.remove(join(jobsDir, name));
+    if (/^state-.*\.(sh|tmp)$/.test(name) && (await machine.ageSeconds(join(jobsDir, name))) > SEVEN_DAYS) await machine.remove(join(jobsDir, name));
   }
 }
 

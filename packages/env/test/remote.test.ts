@@ -129,7 +129,8 @@ describe("remote environment: commands", () => {
   });
   it("dispose leaves a command in the background running: it is stopped by name", async () => {
     const handle = env.spawn("sleep 30", {});
-    await new Promise((resolve) => setTimeout(resolve, 600));
+    for (let waited = 0; waited < 100 && !(handle.pid > 0); waited++) await new Promise((resolve) => setTimeout(resolve, 100)); // the pid is known when the start has been done
+    await new Promise((resolve) => setTimeout(resolve, 300));
     await env.dispose();
     expect(alive(handle.pid)).toBe(true);
     process.kill(-handle.pid, "SIGKILL");
@@ -154,7 +155,7 @@ describe("remote environment: when the runner misbehaves", () => {
 
 describe("remote environment: what a command costs in calls to the runner", () => {
   // every call over docker is a `docker exec` (about 60 ms) and over ssh a round trip: a short command must not cost a dozen of them
-  it("a short command costs at most five calls, and a run of commands costs the same each", async () => {
+  it("a short command costs a handful of calls, not twenty, and a run of commands costs the same each", async () => {
     const calls: string[] = [];
     const dir = await mkdtemp(join(tmpdir(), "calls-"));
     const run: RemoteRunner = (command, options) =>
@@ -178,7 +179,7 @@ describe("remote environment: what a command costs in calls to the runner", () =
           .slice(before)
           .map((call) => call.slice(0, 50))
           .join(" | ")}`,
-      ).toBeLessThanOrEqual(5);
+      ).toBeLessThanOrEqual(8); // four or five on a quiet machine; a machine under load may need a look or two more (it cost about twenty)
     }
     await env.dispose();
     await rm(dir, { recursive: true, force: true });

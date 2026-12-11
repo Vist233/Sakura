@@ -8,6 +8,13 @@ import type { Machine, MachineStart, Started } from "./contract.ts";
 /** Stand-ins for the pid and the start time in the text of the record: the other machine puts the real ones in. */
 const PID_MARK = 1234567890123;
 const START_MARK = "@@START@@";
+/**
+ * Whether a process, or anything in its group, is alive. A process that has ended but has not been waited for (a zombie: a container whose first process does not
+ * reap what it adopts) still answers `kill -0`, so where there is a /proc the state in it is read; elsewhere `kill -0` is all there is.
+ */
+const ALIVE = (pid: number): string => `{ if [ -r /proc/${pid}/stat ]; then read -r l < /proc/${pid}/stat; r=\${l##*) }; [ "\${r%% *}" != Z ]; else kill -0 ${pid}; fi; }`;
+const ALIVE_GROUP = (pid: number): string =>
+  `( if [ -r /proc/self/stat ]; then for f in /proc/[0-9]*/stat; do read -r l < "$f" 2>/dev/null || continue; r=\${l##*) }; set -- $r; [ "$3" = ${pid} ] && [ "$1" != Z ] && exit 0; done; exit 1; else kill -0 -- -${pid}; fi )`;
 const SEPARATOR = "__SK_SEP_7f3a9c__";
 const quote = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`;
 const encode = (text: string): string => Buffer.from(text, "utf8").toString("base64");
@@ -15,6 +22,9 @@ const CHUNK = 48_000; // characters of base64 in one call: command lines have li
 /** A new session for what is started: `setsid` where there is one (Linux), else python3 or perl (macOS has no `setsid`), else none. `exec` keeps the pid that `$!` gives. */
 const NEW_SESSION =
   'new_session() { if command -v setsid >/dev/null 2>&1; then exec setsid "$@"; elif command -v python3 >/dev/null 2>&1; then exec python3 -c \'import os,sys;os.setsid();os.execvp(sys.argv[1],sys.argv[1:])\' "$@"; elif command -v perl >/dev/null 2>&1; then exec perl -MPOSIX -e \'POSIX::setsid();exec @ARGV\' "$@"; else exec "$@"; fi; }';
+/** Checked before a command is started: without a tool for a new session the group of a command could not be stopped. */
+const HAS_NEW_SESSION =
+  "{ command -v setsid >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1 || command -v perl >/dev/null 2>&1; } || { echo 'NOTSTARTED: there is no setsid, python3 or perl on this machine, so a command cannot be started in a session of its own (it could not be stopped with what it starts)'; exit 1; }";
 /** How often the end of a command is looked for: quickly at first, then once a second. */
 const pollDelay = (attempt: number): number => (attempt < 8 ? 250 : 1000);
 
@@ -32,7 +42,7 @@ export function createRemoteMachine(run: RemoteRunner, root: string): Machine {
       }
       const script = batch.map((item) => `(\n${item.command}\n) 2>&1`).join(`\nprintf '\\n%s\\n' ${SEPARATOR}\n`);
       const parts = (await run(script, { cwd: root })).output.split(`\n${SEPARATOR}\n`);
-      batch.forEach((item, index) => item.resolve(parts[index] ?? ""));
+      for (const [index, item] of batch.entries()) item.resolve(parts[index] ?? "");
     } catch (error) {
       for (const item of batch) item.reject(error);
     }
@@ -85,15 +95,16 @@ export function createRemoteMachine(run: RemoteRunner, root: string): Machine {
     // for a short command to end, so that one call tells the start and the end of it.
     const launched = (
       await run(
-        `${files}: > ${quote(`${jobDir}/out`)} && chmod 600 ${quote(`${jobDir}/out`)} && ${NEW_SESSION}; cd ${quote(cwd)} && { new_session ${clean ? 'env -i "$(command -v bash)"' : "bash"} ${quote(`${jobDir}/script.sh`)} >> ${quote(`${jobDir}/out`)} 2>&1 < /dev/null & pid=$!; } ; ` +
+        `{ ${files}: > ${quote(`${jobDir}/out`)} && chmod 600 ${quote(`${jobDir}/out`)}; } || { echo 'NOTSTARTED: the files of the command could not be written on this machine'; exit 1; }; ${HAS_NEW_SESSION}; ${NEW_SESSION}; cd ${quote(cwd)} || { echo "NOTSTARTED: the directory ${cwd} is not there"; exit 1; }; { new_session ${clean ? 'env -i "$(command -v bash)"' : "bash"} ${quote(`${jobDir}/script.sh`)} >> ${quote(`${jobDir}/out`)} 2>&1 < /dev/null & pid=$!; } ; ` +
           `echo "PID $pid"; i=0; while [ "$i" -lt 6 ] && [ ! -f ${end} ]; do sleep 0.05 2>/dev/null || sleep 1; i=$((i + 1)); done; ` +
           `if [ -r /proc/$pid/stat ]; then st=$(sed 's/^.*) //' /proc/$pid/stat 2>/dev/null | cut -d' ' -f20); else st=$(TZ=UTC LC_ALL=C ps -o lstart= -p $pid 2>/dev/null); fi; ` +
           `echo "START $st"; [ -f ${end} ] && echo ENDED; printf '%s%s%s%s%s' ${quote(beforePid)} "$pid" ${quote(beforeStart)} "$st" ${quote(afterStart)} > ${quote(`${jobDir}/meta.json`)}`,
         { cwd: root },
       )
     ).output;
+    const notStarted = /^NOTSTARTED: (.*)$/m.exec(launched)?.[1];
     const pid = Number.parseInt(/^PID (\d+)/m.exec(launched)?.[1] ?? "", 10);
-    if (!(pid > 1)) throw Object.assign(new Error(`the command could not be started on the other machine${launched.trim() ? `: ${launched.trim().slice(-300)}` : ""}`), { name: "StartFailed" });
+    if (notStarted || !(pid > 1)) throw Object.assign(new Error(`the command could not be started on the other machine: ${launched.trim().slice(-300) || "no answer"}`), { name: "StartFailed" });
     const started = /^START (.*)$/m.exec(launched)?.[1]?.trim() || undefined;
     const endedAlready = /^ENDED$/m.test(launched);
     let released = false;
@@ -104,13 +115,22 @@ export function createRemoteMachine(run: RemoteRunner, root: string): Machine {
           let attempt = 0;
           const look = () => {
             if (closed) return resolve({ code: null }); // the session is over: nobody is waiting, and nothing is asked of the other machine any more
-            // the end file says it is over; a command that was killed has none, and its group is gone
-            run(`if [ -f ${end} ]; then echo ended; elif kill -0 ${pid} 2>/dev/null; then echo running; else echo gone; fi`, { cwd: root }).then(
+            // the end file says it is over; a command that was killed has none, and neither it nor its group is there (in the first moments the process is there before its group is)
+            run(`if [ -f ${end} ]; then echo S:ended; elif ${ALIVE(pid)} || ${ALIVE_GROUP(pid)}; then echo S:running; else echo S:gone; fi`, { cwd: root }).then(
               (result) => {
-                if (result.output.trim().endsWith("running")) {
+                const word = /^S:(ended|running|gone)$/m.exec(result.output)?.[1];
+                if (word === "running") {
                   timer = setTimeout(look, pollDelay(attempt++));
                   if (released) timer.unref();
-                } else resolve({ code: null });
+                } else if (word) resolve({ code: null });
+                else
+                  reject(
+                    lost(
+                      new RemoteConnectionError(`the other machine did not answer as expected: ${result.output.trim().slice(-200) || "nothing"}`),
+                      "The other machine could not be asked about the command",
+                      `${jobDir}/out`,
+                    ),
+                  );
               },
               (error: unknown) => reject(lost(error, "The connection to the other machine was lost while waiting for the command", `${jobDir}/out`)),
             );
@@ -143,8 +163,9 @@ export function createRemoteMachine(run: RemoteRunner, root: string): Machine {
       if (!(pid > 1)) return;
       await here(`kill -${signal} -- -${pid} 2>/dev/null; true`);
     },
-    isAlive: async (pid) => (pid > 1 ? yes(`kill -0 ${pid}`) : false),
-    groupAlive: async (pid) => (pid > 1 ? yes(`kill -0 -- -${pid}`) : false),
+    readIntervalMs: 400,
+    isAlive: async (pid) => (pid > 1 ? yes(ALIVE(pid)) : false),
+    groupAlive: async (pid) => (pid > 1 ? yes(ALIVE_GROUP(pid)) : false),
     startTime,
     async readFrom(path, offset, maxBytes) {
       const f = quote(path);

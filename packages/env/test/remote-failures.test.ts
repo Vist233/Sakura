@@ -40,7 +40,7 @@ describe("a call to the other machine that fails once", () => {
     const listener = (reason: unknown) => unhandled.push(reason);
     process.on("unhandledRejection", listener);
     let polls = 0;
-    const { run } = runner({ fail: (_call, command) => command.includes("echo ended") && ++polls === 2 });
+    const { run } = runner({ fail: (_call, command) => command.includes("S:running") && ++polls === 2 });
     const env = make(run);
     const started = Date.now();
     const error = await env.exec("sleep 3; echo done", {}).catch((caught) => caught);
@@ -55,7 +55,7 @@ describe("a call to the other machine that fails once", () => {
   it("dispose after such a loss still ends, stops what it should and calls close once", async () => {
     let closed = 0;
     let polls = 0;
-    const { run } = runner({ fail: (_call, command) => command.includes("echo ended") && ++polls === 1 });
+    const { run } = runner({ fail: (_call, command) => command.includes("S:running") && ++polls === 1 });
     const env = make(run, { close: async () => void closed++ });
     await env.exec("sleep 2", {}).catch(() => undefined);
     await expect(env.dispose()).resolves.toBeUndefined();

@@ -51,7 +51,7 @@ async function appears(path: string, ms = 15_000): Promise<string> {
 
 describe("remote: a connection that is lost while a command runs", () => {
   it("is not reported as the command ending or being killed: the wait is refused, and says where the output is", async () => {
-    const { run } = flaky((_call, command) => command.includes("echo ended")); // the look at whether the command has finished
+    const { run } = flaky((_call, command) => command.includes("S:running")); // the look at whether the command has finished
     const env = createRemoteEnvironment({ cwd: dir, run });
     const handle = env.spawn("sleep 1; echo finished > evidence.txt", {});
     const error = await handle.wait().catch((caught) => caught);
@@ -65,7 +65,7 @@ describe("remote: a connection that is lost while a command runs", () => {
   });
 
   it("and the command goes on and finishes, so what the message says is true", async () => {
-    const { run } = flaky((_call, command) => command.includes("echo ended"));
+    const { run } = flaky((_call, command) => command.includes("S:running"));
     const env = createRemoteEnvironment({ cwd: dir, run });
     const handle = env.spawn("sleep 0.5; echo finished > evidence.txt; echo said-so", {});
     await handle.wait().catch(() => undefined);
@@ -74,7 +74,7 @@ describe("remote: a connection that is lost while a command runs", () => {
   });
 
   it("when the connection comes back, the output can be read in the ordinary way", async () => {
-    const { run } = flaky((_call, command) => command.includes("echo ended"));
+    const { run } = flaky((_call, command) => command.includes("S:running"));
     const env = createRemoteEnvironment({ cwd: dir, run });
     const handle = env.spawn("echo kept", {});
     await handle.wait().catch(() => undefined);

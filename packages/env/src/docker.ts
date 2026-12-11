@@ -25,7 +25,7 @@ export function describeDocker(container: string, cwd: string): string {
 
 const DOCKER_FAILED = 125; // docker's own code for "the daemon could not do it", as opposed to the command's code
 
-/** An environment whose tools run in a container, through `docker exec`. Dispose of it to stop the shell and the commands (the container is left as it is). */
+/** An environment whose tools run in a container, through `docker exec`. Dispose of it to stop the commands it is waiting for (the container is left as it is, and so are the commands in the background). */
 export function createDockerEnvironment(options: DockerOptions): Environment {
   const program = options.docker ?? "docker";
   const lost = (detail: string) => new RemoteConnectionError(`the container ${options.container} could not be reached: ${detail || "docker exec failed"}. The command may or may not have run.`);
@@ -33,7 +33,9 @@ export function createDockerEnvironment(options: DockerOptions): Environment {
 
   const run: RemoteRunner = async (command, runOptions) => {
     const result = await runProgram(program, execArgs([], runOptions.cwd, ["bash", "-c", command]), { timeoutMs: runOptions.timeoutMs, signal: runOptions.signal });
-    if (result.exitCode === DOCKER_FAILED && !result.timedOut && !runOptions.signal?.aborted) throw lost(result.stderr.trim());
+    // docker exits with 125 when the daemon could not do it, but with 1 for a container that is not running: its own words say so
+    const daemonSaid = /Error response from daemon: .*(is not running|No such container|is restarting|is paused)|Cannot connect to the Docker daemon/.test(`${result.stderr}${result.output}`);
+    if ((result.exitCode === DOCKER_FAILED || daemonSaid) && !result.timedOut && !runOptions.signal?.aborted) throw lost((result.stderr || result.output).trim());
     return { exitCode: result.exitCode, output: result.output, timedOut: result.timedOut };
   };
   return createRemoteEnvironment({

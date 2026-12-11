@@ -15,7 +15,7 @@ export interface SshOptions {
   /** The ssh program to run (default "ssh"). */
   ssh?: string;
   /**
-   * How many commands may be running over the connection at once (default 8). A server accepts only so many sessions on one connection (sshd's
+   * How many calls may be going over the connection at once (default 8): the starts, the looks at whether a command has ended, the reads of its output. A server accepts only so many sessions on one connection (sshd's
    * MaxSessions is 10 unless changed) and refuses the rest, so the others wait here for a free place. Every call is short: the commands run apart on the other machine.
    */
   maxSessions?: number;
@@ -132,7 +132,7 @@ export async function connectSsh(options: SshOptions): Promise<SshConnection> {
       SESSION_WAIT_MS,
       () =>
         new RemoteConnectionError(
-          `too many commands are running at once over the connection to ${options.host} (at most ${limit}); none ended within ${SESSION_WAIT_MS / 1000} seconds. Wait for one to finish or stop one, then try again.`,
+          `too many commands are running at once over the connection to ${options.host} (at most ${limit}); none ended within ${SESSION_WAIT_MS / 1000} seconds. Wait a moment, then try again.`,
         ),
     );
 

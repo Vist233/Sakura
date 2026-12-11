@@ -46,4 +46,16 @@ describe.skipIf(!image)("docker environment (real container): the background", (
     expect(inside(name, "for p in /proc/[0-9]*; do tr '\\0' ' ' < $p/cmdline 2>/dev/null; echo; done | grep -a -c 'sleep 9[23]' || true")).toBe("0");
     await env.dispose();
   }, 60_000);
+
+  it("in a container whose first process does not reap (docker without --init), an ended command is not taken for a live one, and a stopped one that ignored TERM ends the call", async () => {
+    const env = createDockerEnvironment({ container: name, cwd: "/tmp", workDir: "/tmp/.sakura-test-zombie" });
+    await env.exec("echo one", {});
+    await env.exec("echo two", {});
+    expect(inside(name, "ls -d /tmp/.sakura-test-zombie/*/ 2>/dev/null | wc -l")).toBe("0"); // a zombie leader is not a living group: nothing is kept as a task
+    const started = Date.now();
+    const result = await env.exec("trap '' TERM; while true; do :; done", { timeoutMs: 1500 });
+    expect(result.timedOut).toBe(true);
+    expect(Date.now() - started).toBeLessThan(12_000);
+    await env.dispose();
+  }, 60_000);
 });

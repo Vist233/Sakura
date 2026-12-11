@@ -127,13 +127,17 @@ export function createShell(options: ShellOptions): Shell {
       done: false,
       // one look at a time: two that read from the same place would both add what they read
       look() {
-        reading = reading.then(async () => {
-          const { bytes, size, skipped } = await machine.readFrom(running.record.output, running.size, MAX_READ_BYTES);
-          running.size = size;
-          if (skipped) decoder = new StringDecoder("utf8"); // the start of what came is left out, so a character may be cut
-          if (bytes.length > 0) running.output = appendTail(running.output, decoder.write(bytes));
-        });
-        return reading.then(() => running.output);
+        // a read that fails is the failure of that look only: the next one starts again from the same place
+        const mine = reading
+          .catch(() => undefined)
+          .then(async () => {
+            const { bytes, size, skipped } = await machine.readFrom(running.record.output, running.size, MAX_READ_BYTES);
+            running.size = size;
+            if (skipped) decoder = new StringDecoder("utf8"); // the start of what came is left out, so a character may be cut
+            if (bytes.length > 0) running.output = appendTail(running.output, decoder.write(bytes));
+          });
+        reading = mine;
+        return mine.then(() => running.output);
       },
       async finish() {
         let code: number | null;
@@ -263,30 +267,39 @@ export function createShell(options: ShellOptions): Shell {
     };
     let reason: "timeout" | "abort" | "end" = "end";
     let interval: NodeJS.Timeout | undefined;
-    const outcome = await new Promise<"end" | "timeout" | "abort">((resolve) => {
-      void running.exited.then(() => resolve("end"));
-      const timer = opts.timeoutMs !== undefined ? setTimeout(() => resolve("timeout"), opts.timeoutMs) : undefined;
-      const onAbort = () => resolve("abort");
-      opts.signal?.addEventListener("abort", onAbort, { once: true });
-      if (opts.signal?.aborted) onAbort(); // it was aborted while the start was being done
-      interval = setInterval(() => {
-        void running
-          .look()
-          .then((text) => {
-            opts.onOutput?.(lastChars(text, 20_000));
-            // a command in the foreground that prints without end would fill the disk for the whole of its limit
-            if (running.size > cap && !running.stopped) {
-              running.capped = true;
-              running.kill();
-            }
-          })
-          .catch(() => undefined); // a read that fails is said by the end of the command
-      }, POLL_MS);
-      void running.exited.then(() => {
-        clearTimeout(timer);
-        opts.signal?.removeEventListener("abort", onAbort);
+    let outcome: "end" | "timeout" | "abort";
+    try {
+      outcome = await new Promise<"end" | "timeout" | "abort">((resolve, reject) => {
+        running.exited.then(() => resolve("end"), reject); // the machine lost contact: the call ends with that
+        const timer = opts.timeoutMs !== undefined ? setTimeout(() => resolve("timeout"), opts.timeoutMs) : undefined;
+        const onAbort = () => resolve("abort");
+        opts.signal?.addEventListener("abort", onAbort, { once: true });
+        if (opts.signal?.aborted) onAbort(); // it was aborted while the start was being done
+        interval = setInterval(() => {
+          void running
+            .look()
+            .then((text) => {
+              opts.onOutput?.(lastChars(text, 20_000));
+              // a command in the foreground that prints without end would fill the disk for the whole of its limit
+              if (running.size > cap && !running.stopped) {
+                running.capped = true;
+                running.kill();
+              }
+            })
+            .catch(() => undefined); // a read that fails is said by the end of the command
+        }, machine.readIntervalMs ?? POLL_MS);
+        const cleanUp = () => {
+          clearTimeout(timer);
+          opts.signal?.removeEventListener("abort", onAbort);
+        };
+        running.exited.then(cleanUp, cleanUp);
       });
-    });
+    } catch (error) {
+      clearInterval(interval);
+      foreground.delete(running);
+      options.foreground?.ended(running.pid);
+      throw error;
+    }
     reason = outcome;
     clearInterval(interval);
     if (reason === "end") {
@@ -343,7 +356,7 @@ export function createShell(options: ShellOptions): Shell {
     async dispose() {
       closed = true;
       for (const running of [...foreground]) running.kill();
-      await Promise.all([...foreground].map((running) => running.exited));
+      await Promise.allSettled([...foreground].map((running) => running.exited)); // one that was lost is not a reason to keep the session open
       await Promise.allSettled([...inflight]); // each one removes what it made
       if (state) await machine.remove(state);
       state = undefined;

@@ -25,6 +25,8 @@ export interface MachineStart {
 }
 
 export interface Machine {
+  /** How often the output of a command in the foreground is looked at (default 100 ms). A machine that costs a round trip for each look asks for less. */
+  readonly readIntervalMs?: number;
   /** The session is over: stop what this machine does by itself (looking for the end of commands). Commands in the background are not touched. */
   dispose?(): void;
   /** Starts `bash script` in a session of its own, with input from /dev/null and standard output and error appended to `<jobDir>/out`. It does not wait. */
