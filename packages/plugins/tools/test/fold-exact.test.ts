@@ -154,3 +154,21 @@ describe("the output-saving plugin", () => {
     expect(result.content[0]!.text.endsWith("\n\n[The output was too long to show in full.]")).toBe(true);
   });
 });
+
+describe("the default limits: 2,000 lines and 50 KB (what the model is shown of an output)", () => {
+  it("2,000 lines are shown whole, 2,001 are cut", () => {
+    const lines = (count: number) => Array.from({ length: count }, (_, i) => `l${i}`).join("\n");
+    expect(foldTail(lines(2000)).truncated).toBe(false);
+    expect(foldTail(lines(2001))).toMatchObject({ truncated: true, shownLines: 2000, totalLines: 2001 });
+    expect(foldHead(lines(2000)).truncated).toBe(false);
+    expect(foldHead(lines(2001))).toMatchObject({ truncated: true, shownLines: 2000 });
+  });
+
+  it("50 KB (51,200 bytes) of one line are shown whole, one byte more is cut", () => {
+    const text = (bytes: number) => "x".repeat(bytes);
+    expect(foldTail(text(51_200)).text.length).toBe(51_200);
+    expect(foldTail(text(51_201)).text.length).toBe(51_200);
+    expect(foldHead(text(51_200)).text.length).toBe(51_200);
+    expect(foldHead(text(51_201)).text.length).toBe(51_200);
+  });
+});
