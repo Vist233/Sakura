@@ -100,6 +100,23 @@ describe("the one rule of deletion: more than 200 of them and older than 7 days"
     expect((await prune(dir)).length).toBe(230);
   });
 
+  it("a task that is still running is never deleted, however old and however many there are", async () => {
+    const dir = join(root, "g");
+    await records(dir, 260, 260);
+    // the oldest record is a process that is alive (this one), with no start time recorded
+    const oldest = join(dir, "job0000", "meta.json");
+    const { readFile } = await import("node:fs/promises");
+    await writeFile(oldest, JSON.stringify({ ...JSON.parse(await readFile(oldest, "utf8")), pid: process.pid }));
+    await rm(join(dir, "job0000", "end"));
+    const { utimes } = await import("node:fs/promises");
+    const longAgo = new Date(Date.now() - 30 * DAY);
+    await utimes(join(dir, "job0000"), longAgo, longAgo); // taking the end file away changed the time of the directory: it is the oldest again
+    const left = await prune(dir);
+    expect(left).toContain("job0000");
+    expect(left.filter((name) => name !== "job0000").length, left.slice(0, 3).join()).toBe(200);
+    expect(left.length).toBe(201); // the 200 newest and the running one
+  });
+
   it("the same for the state files, and nothing else is touched", async () => {
     const { utimes, readdir } = await import("node:fs/promises");
     const dir = join(root, "e");

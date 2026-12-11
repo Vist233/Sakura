@@ -8,7 +8,10 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 
-const { positionals, values } = parseArgs({ allowPositionals: true, options: { limit: { type: "string", default: "60" }, seed: { type: "string", default: "1" }, runner: { type: "string", default: "vitest" }, cwd: { type: "string", default: "." } } });
+const { positionals, values } = parseArgs({
+  allowPositionals: true,
+  options: { limit: { type: "string", default: "60" }, seed: { type: "string", default: "1" }, runner: { type: "string", default: "vitest" }, cwd: { type: "string", default: "." } },
+});
 const [file, tests] = positionals;
 if (!file || !tests) {
   console.error('usage: node scripts/auto-mutate.mjs <source file> "<test files>" [--limit N] [--seed S] [--runner vitest|node] [--cwd DIR]');
@@ -47,7 +50,8 @@ for (const [index, line] of lines.entries()) {
     for (const match of code.matchAll(operator.find)) {
       const at = match.index ?? 0;
       const replacement = typeof operator.put === "function" ? operator.put(match[1] ?? match[0]) : operator.put;
-      const text = typeof operator.put === "function" ? line.slice(0, at) + replacement + line.slice(at + (match[1] ?? match[0]).length) : line.slice(0, at) + replacement + line.slice(at + match[0].length);
+      const text =
+        typeof operator.put === "function" ? line.slice(0, at) + replacement + line.slice(at + (match[1] ?? match[0]).length) : line.slice(0, at) + replacement + line.slice(at + match[0].length);
       candidates.push({ line: index + 1, name: operator.name, text });
     }
   }
@@ -61,10 +65,16 @@ const next = () => {
   t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 };
-const chosen = [...candidates].sort(() => next() - 0.5).slice(0, Number(values.limit)).sort((a, b) => a.line - b.line);
+const chosen = [...candidates]
+  .sort(() => next() - 0.5)
+  .slice(0, Number(values.limit))
+  .sort((a, b) => a.line - b.line);
 
 const runTests = () => {
-  const command = values.runner === "node" ? ["node", ["--disable-warning=ExperimentalWarning", "--import", "./test/support/isolate-home.ts", "--test", "--test-timeout=120000", ...tests.split(" ")]] : ["npx", ["vitest", "run", "--bail", "1", ...tests.split(" ")]];
+  const command =
+    values.runner === "node"
+      ? ["node", ["--disable-warning=ExperimentalWarning", "--import", "./test/support/isolate-home.ts", "--test", "--test-timeout=120000", ...tests.split(" ")]]
+      : ["npx", ["vitest", "run", "--bail", "1", ...tests.split(" ")]];
   return spawnSync(command[0], command[1], { cwd, encoding: "utf8", timeout: 300_000, env: { ...process.env, FUZZ_ROUNDS: "2", FUZZ_STEPS: "8" } }).status;
 };
 

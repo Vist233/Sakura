@@ -155,6 +155,27 @@ const MUTATIONS = [
     tests: ["packages/plugins/context/test/context.test.ts"],
   },
   {
+    id: "SHELL-14 the records of a conversation pile up without a limit (the one rule of deletion has no number)",
+    file: "packages/env/src/shell/jobs.ts",
+    from: "const KEEP = 200;",
+    to: "const KEEP = 1_000_000;",
+    tests: ["packages/env/test/shell/jobs-dir.test.ts"],
+  },
+  {
+    id: "SHELL-15 the one rule of deletion deletes what is young (beyond 200, but not older than seven days)",
+    file: "packages/env/src/shell/jobs.ts",
+    from: ".filter((entry) => entry.age > SEVEN_DAYS);",
+    to: ".filter((entry) => entry.age > 0);",
+    tests: ["packages/env/test/shell/jobs-dir.test.ts"],
+  },
+  {
+    id: "SHELL-16 a task that is running is deleted by the clean-up",
+    file: "packages/env/src/shell/jobs.ts",
+    from: "if (record && (await stillRunning(machine, record))) continue; // a running task is never deleted",
+    to: "",
+    tests: ["packages/env/test/shell/jobs-dir.test.ts"],
+  },
+  {
     id: "REMOTE-2 on another machine the end of a command is never seen while it runs, so it is taken for ended at once",
     file: "packages/env/src/shell/remote-machine.ts",
     // biome-ignore lint/suspicious/noTemplateCurlyInString: the text of the source that is changed
