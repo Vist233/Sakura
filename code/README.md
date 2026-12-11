@@ -28,7 +28,7 @@ sakuracode "explain this repository"
 | Redaction | **Off.** Turn it on with `--redact`, `redaction = true` in the config, or `/redaction on`. It hides secrets from the model provider; the session file on disk keeps the real values. |
 | Memory | **On.** Loads the project's bounded `MEMORY.md` index (up to 200 lines / 25 KB) from `~/.sakura/projects/<key>/memory/` when present. Set `SAKURA_DISABLE_MEMORY=1` to turn it off. |
 | Skills | **On.** Loads a compact `name + description` index from `.agents/skills/`, `~/.sakura/skills/`, and `~/.agents/skills/` (`SKILL.md` frontmatter); full skill files are read on demand. Set `SAKURA_DISABLE_SKILLS=1` to turn it off. |
-| Browser | **On when the package `sakura-agent-tools` is installed** (nothing happens when it is not): the agent gets a Chrome it drives, with a window that opens behind your work. `--no-browser` or `browser = false` turns it off (see [Browser](#browser)). |
+| Browser | **On when the package `sakura-agent-tools` is installed** (it is a dependency: `npm install -g sakuracode` brings it): the agent gets a Chrome it drives, with a window that opens behind your work. `--no-browser` or `browser = false` turns it off (see [Browser](#browser)). |
 | Output | Markdown. |
 | Thinking | **Medium** when the selected compatibility preset supports reasoning; otherwise no effort setting is sent. Use `--thinking off` to request no reasoning on a supported model. |
 | Idle compaction | **Off.** Turn it on with `auto_compact_idle = true`: after 15 minutes without activity, contexts of at least 20,000 tokens are compacted. Activity resets the timer; running work and a nonempty prompt defer it. Compaction when the context fills is always on. |
@@ -289,7 +289,7 @@ args = ["-y", "some-mcp-server"]
 
 ### Browser
 
-The browser is on by default when `sakura-agent-tools` is installed (`npm install -g sakura-agent-tools`); without it, or with `--ssh` or `--docker`, sakuracode simply has no browser and says nothing. Ask for it with `--browser` (or `browser = true`) and a missing package or a remote machine becomes an error. `--no-browser` turns it off. If Chrome or Chromium is not installed, the tool says so and the agent asks you; it never installs one. The agent gets one tool, `browser`, whose input is Playwright code; names and tabs stay between calls.
+The browser is on by default when `sakura-agent-tools` is installed (a dependency of sakuracode, so a normal install has it); without it, or with `--ssh` or `--docker`, sakuracode simply has no browser and says nothing. Ask for it with `--browser` (or `browser = true`) and a missing package or a remote machine becomes an error. `--no-browser` turns it off. If Chrome or Chromium is not installed, the tool says so and the agent asks you; it never installs one. The agent gets one tool, `browser`, whose input is Playwright code; names and tabs stay between calls.
 
 * It has a window by default, so you can watch and sign in; on macOS it opens behind what you are doing and never takes your keyboard (on Linux a window needs a display or Xvfb; without either there is none; on Windows the window is also shown). Say "close the window" and the agent works without one (the tool's `window` parameter); `BROWSER_USE_HEADLESS=1` in the environment means no window at all (scripts and tests).
 * Chrome (or Chromium) must be installed. macOS and Linux are supported.

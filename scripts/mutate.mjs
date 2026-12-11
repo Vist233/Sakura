@@ -155,6 +155,20 @@ const MUTATIONS = [
     tests: ["packages/plugins/context/test/context.test.ts"],
   },
   {
+    id: "SHELL-14 the state files (the whole environment) of killed sessions pile up without a limit",
+    file: "packages/env/src/shell/jobs.ts",
+    from: "const KEEP_STATES = 20;",
+    to: "const KEEP_STATES = 1_000_000;",
+    tests: ["packages/env/test/shell/jobs-dir.test.ts"],
+  },
+  {
+    id: "SHELL-15 the records of ended commands pile up without a limit (the status bar reads them all)",
+    file: "packages/env/src/shell/jobs.ts",
+    from: "const KEEP_ENDED = 200;",
+    to: "const KEEP_ENDED = 1_000_000;",
+    tests: ["packages/env/test/shell/jobs-dir.test.ts"],
+  },
+  {
     id: "REMOTE-2 on another machine the end of a command is never seen while it runs, so it is taken for ended at once",
     file: "packages/env/src/shell/remote-machine.ts",
     // biome-ignore lint/suspicious/noTemplateCurlyInString: the text of the source that is changed

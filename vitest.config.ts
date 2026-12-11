@@ -4,7 +4,7 @@ import { defineConfig } from "vitest/config";
 //   unit      one package at a time, in packages/<name>/test
 //   contract  one suite run against every implementation of an interface (*.contract.test.ts)
 //   tools     dev tooling: repo-wide checks (scripts/test)
-const shared = { testTimeout: 20_000 };
+const shared = { testTimeout: 20_000, setupFiles: ["scripts/test/isolate-jobs.ts"] };
 export default defineConfig({
   test: {
     projects: [

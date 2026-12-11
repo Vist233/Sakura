@@ -71,8 +71,13 @@ export async function stopJobOn(machine: Machine, jobsDir: string, id: string, o
   return true;
 }
 
-/** Removes what nobody can use any more: the records of ended commands after seven days, the state files and half-written files after a week (a session that is idle for a day still has its state). */
+/** The records of ended commands that are kept (their output is what the agent was told to read); older ones go, however young they are, so the directory never grows without end. */
+const KEEP_ENDED = 200;
+const KEEP_STATES = 20;
+
+/** Removes what nobody can use any more: the records of ended commands after seven days or beyond the newest 200, the state files and half-written files after a week (a session that is idle for a day still has its state). */
 export async function pruneJobs(machine: Machine, jobsDir: string, stopped: () => boolean = () => false): Promise<void> {
+  const ended: Array<{ dir: string; age: number }> = [];
   for (const id of await machine.listDirectories(jobsDir)) {
     if (stopped()) return; // the session ended: nothing more is asked of the machine
     const dir = join(jobsDir, id);
@@ -82,9 +87,20 @@ export async function pruneJobs(machine: Machine, jobsDir: string, stopped: () =
     if (record && !running && age > SEVEN_DAYS) await machine.remove(dir);
     else if (!record && age > 3600) await machine.remove(dir);
     else if (record?.kind === "foreground" && !running && age > ONE_DAY) await machine.remove(dir);
+    else if (record && !running) ended.push({ dir, age });
   }
+  for (const { dir } of ended.sort((a, b) => a.age - b.age).slice(KEEP_ENDED)) {
+    if (stopped()) return;
+    await machine.remove(dir);
+  }
+  // a state file holds the whole environment: only the newest few stay (a shell that is closed removes its own; these are what a killed session left)
+  const states: Array<{ path: string; age: number }> = [];
   for (const name of await machine.listFiles(jobsDir)) {
-    if (/^state-.*\.(sh|tmp)$/.test(name) && (await machine.ageSeconds(join(jobsDir, name))) > SEVEN_DAYS) await machine.remove(join(jobsDir, name));
+    if (/^state-.*\.(sh|tmp)$/.test(name)) states.push({ path: join(jobsDir, name), age: await machine.ageSeconds(join(jobsDir, name)) });
+  }
+  for (const { path, age } of states.sort((a, b) => a.age - b.age).filter((state, index) => index >= KEEP_STATES || state.age > SEVEN_DAYS)) {
+    if (stopped()) return;
+    await machine.remove(path);
   }
 }
 
@@ -93,10 +109,11 @@ export function listJobs(jobsDir: string): JobInfo[] {
   // synchronous on purpose: a status bar must not wait; a directory of a few small files is read
   const jobs: JobInfo[] = [];
   let ids: string[] = [];
+  let entries = 0;
   try {
-    ids = readdirSync(jobsDir, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name);
+    const all = readdirSync(jobsDir, { withFileTypes: true });
+    entries = all.length;
+    ids = all.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
   } catch {
     return [];
   }
@@ -116,8 +133,16 @@ export function listJobs(jobsDir: string): JobInfo[] {
     }
     jobs.push({ ...record, owner: record.owner ?? "", running: stillRunningHere(record), ...(exitCode !== undefined ? { exitCode } : {}) });
   }
+  if (entries > PILE && Date.now() - lastCleanUp > 60_000) {
+    // a pile makes every look slower (this runs for the status bar): clean it up in the background, once a minute at most
+    lastCleanUp = Date.now();
+    void pruneJobs(localMachine, jobsDir).catch(() => undefined);
+  }
   return jobs.sort((a, b) => a.startedAt.localeCompare(b.startedAt));
 }
+
+const PILE = 2 * KEEP_ENDED;
+let lastCleanUp = 0;
 
 export async function stopJob(jobsDir: string, id: string, options: { expectedStart?: string; killGraceMs?: number } = {}): Promise<boolean> {
   return stopJobOn(localMachine, jobsDir, id, options);

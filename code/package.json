@@ -1,6 +1,6 @@
 {
   "name": "sakuracode",
-  "version": "0.5.12",
+  "version": "0.5.13",
   "license": "MIT",
   "type": "module",
   "description": "sakuracode: an open-source terminal coding agent (command-line AI coding assistant) with automatic or manual tool approval. Works with DeepSeek, OpenCode Go and any OpenAI-compatible endpoint.",
@@ -31,6 +31,7 @@
   "dependencies": {
     "@agentclientprotocol/sdk": "2.4.0",
     "quickjs-emscripten": "^0.32.0",
+    "sakura-agent-tools": "^0.2.0",
     "zod": "4.6.7"
   },
   "publishConfig": {

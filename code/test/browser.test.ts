@@ -198,3 +198,14 @@ describe("the browser", () => {
     await assert.rejects(open(scriptedClient([]), { permissions: "read-only", settings: { ...DEFAULT_SETTINGS, browser: true, browserAsked: true }, loadBrowser: fakePackage().load }), ConfigError);
   });
 });
+
+describe("the browser package comes with the install", () => {
+  it("is a dependency of sakuracode, so that `npm install -g sakuracode` always brings the browser the program says it has by default", async () => {
+    const manifest = JSON.parse(await (await import("node:fs/promises")).readFile(new URL("../package.json", import.meta.url), "utf8")) as {
+      optionalDependencies?: Record<string, string>;
+      dependencies?: Record<string, string>;
+    };
+    assert.match(manifest.dependencies?.["sakura-agent-tools"] ?? "", /^\^?0\.2\./);
+    assert.equal(manifest.optionalDependencies?.["sakura-agent-tools"], undefined, "not optional: an install without it would have no browser and say nothing");
+  });
+});
