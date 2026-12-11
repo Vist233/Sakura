@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 // The release run on a Colab machine (Linux, bash 5, a second machine): the heavy and the timing tests that this Mac cannot run reliably under load, and the
 // real CLI over a real sshd. Needs the `colab` command (Colab CLI) logged in. The Colab CLI is flaky on long calls: every call is short and is tried again.
-//   node scripts/release/colab.mjs [--keep] [--session NAME]
+//   node scripts/release/colab.mjs [--keep] [--session NAME] [--run "<command in /content/repo>"]   (--run: after the install, only this command, to look at one thing on Linux)
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
-const { values } = parseArgs({ options: { keep: { type: "boolean" }, session: { type: "string", default: "sakura-release" } } });
+const { values } = parseArgs({ options: { keep: { type: "boolean" }, session: { type: "string", default: "sakura-release" }, run: { type: "string" } } });
 const session = values.session;
 const work = mkdtempSync(join(tmpdir(), "colab-release-"));
 const sh = (command, args, timeout = 240_000) => spawnSync(command, args, { encoding: "utf8", timeout, env: { ...process.env, COPYFILE_DISABLE: "1" } });
@@ -93,7 +93,7 @@ const steps = [
   ],
 ];
 let failed = false;
-for (const [name, command] of steps) {
+for (const [name, command] of values.run ? [steps[0], ["custom", `cd /content/repo && ${values.run}`]] : steps) {
   console.log(`\n== ${name}`);
   const out = runStep(command);
   console.log(out.trim());
