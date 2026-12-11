@@ -66,8 +66,30 @@ describe("a client that sends arguments that are not an object (any client, not 
       const answer = messages.find((message) => message.role === "tool")!;
       expect(answer.isError).toBe(true);
       expect(textOf(answer)).toContain("not one valid JSON object");
+      // what the model is shown is what it sent, once: a text as it is, anything else as its JSON (not a text of a text)
+      const sent = typeof args === "string" ? args : (JSON.stringify(args) ?? String(args));
+      expect(textOf(answer)).toContain(`Received: ${JSON.stringify(sent)}.`);
     });
   }
+
+  it("a text of exactly 200 characters is shown whole, without a mark", async () => {
+    const { t } = counted();
+    const exact = `{"path":"${"a".repeat(191)}`;
+    expect(exact.length).toBe(200);
+    const { kernel, log } = setup({ script: [{ toolCalls: [{ name: "write_file", args: exact, id: "c1" }] }, { text: "done" }], tools: [t] });
+    await finish(kernel.run(log, "go"));
+    expect(textOf((await log.project()).find((message) => message.role === "tool")!)).toContain(`Received: ${JSON.stringify(exact)}.`);
+  });
+
+  it("a long text of arguments is shown cut after 200 characters, with a mark that it was cut", async () => {
+    const { t } = counted();
+    const long = `{"path":"${"a".repeat(300)}`;
+    const { kernel, log } = setup({ script: [{ toolCalls: [{ name: "write_file", args: long, id: "c1" }] }, { text: "done" }], tools: [t] });
+    await finish(kernel.run(log, "go"));
+    const answer = (await log.project()).find((message) => message.role === "tool")!;
+    expect(textOf(answer)).toContain(`Received: ${JSON.stringify(`${long.slice(0, 200)}…`)}.`);
+    expect(textOf(answer)).not.toContain(long.slice(0, 201));
+  });
 });
 
 describe("several invalid calls next to valid ones in one reply", () => {
