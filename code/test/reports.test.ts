@@ -144,3 +144,60 @@ describe("reports", () => {
     assert.equal(medianReplyHitRate([]), undefined);
   });
 });
+
+describe("exact edges of the reports", () => {
+  it("token counts: plain below 1000, one decimal in thousands below 100k, whole thousands up to 999,499, millions with two decimals from 999,500", () => {
+    assert.equal(tokens(999), "999");
+    assert.equal(tokens(1000), "1.0k");
+    assert.equal(tokens(12_345), "12.3k");
+    assert.equal(tokens(99_999), "100.0k");
+    assert.equal(tokens(100_000), "100k");
+    assert.equal(tokens(999_499), "999k");
+    assert.equal(tokens(999_500), "1.00M");
+    assert.equal(tokens(6_400_000), "6.40M");
+  });
+
+  const reply = (usage: { input: number; output: number; cacheRead: number; cacheWrite: number } | undefined, role: "assistant" | "user" = "assistant"): LogEntry =>
+    ({ id: "x", parentId: null, ts: 1, type: "message", message: { role, content: [], ts: 1, ...(usage ? { usage } : {}) } }) as LogEntry;
+
+  it("the hit rate of a reply is the cache read over the cache read, the new input and the cache write", () => {
+    assert.equal(medianReplyHitRate([reply({ input: 100, output: 5, cacheRead: 300, cacheWrite: 100 })]), 0.6);
+    assert.equal(medianReplyHitRate([reply({ input: 0, output: 5, cacheRead: 0, cacheWrite: 0 })]), undefined);
+  });
+  it("the median of the replies: the middle one, the mean of the two in the middle, and only the replies of the model count", () => {
+    const rate = (read: number) => reply({ input: 100 - read, output: 1, cacheRead: read, cacheWrite: 0 });
+    assert.equal(medianReplyHitRate([rate(90), rate(10), rate(50)]), 0.5);
+    assert.equal(medianReplyHitRate([rate(10), rate(30), rate(50), rate(90)]), 0.4);
+    assert.equal(medianReplyHitRate([rate(90), reply({ input: 100, output: 1, cacheRead: 0, cacheWrite: 0 }, "user"), reply(undefined), rate(70)]), 0.8);
+    assert.equal(medianReplyHitRate([]), undefined);
+  });
+
+  const input = (extra: Record<string, unknown> = {}) =>
+    ({
+      sessionId: "abc",
+      sessionFile: "/s/abc.jsonl",
+      cwd: "/work",
+      provider: "p",
+      model: "m",
+      thinking: undefined,
+      permissions: "auto",
+      redaction: false,
+      browser: false,
+      context: { tokens: 1000, window: 4000, free: 3000, compactAt: 3000 },
+      usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, turns: 1 },
+      goal: undefined,
+      working: false,
+      idleCompaction: "off",
+      ...extra,
+    }) as never;
+
+  it("the scheduled row and the background row appear only when there is something to say; a window of nothing is zero percent free", () => {
+    const plain = statusReport(input());
+    assert.ok(!plain.includes("Scheduled") && !plain.includes("Background tasks"));
+    assert.ok(statusReport(input({ scheduled: "2 jobs" })).includes("| **Scheduled** | 2 jobs |"));
+    assert.ok(statusReport(input({ scheduled: "" })).includes("| **Scheduled** |"));
+    assert.ok(statusReport(input({ background: 3 })).includes("| **Background tasks** | 3 (see /tasks) |"));
+    assert.ok(!statusReport(input({ background: 0 })).includes("Background tasks"));
+    assert.ok(statusReport(input({ context: { tokens: 0, window: 0, free: 0, compactAt: 0 } })).includes("0 of 0 tokens"));
+  });
+});
