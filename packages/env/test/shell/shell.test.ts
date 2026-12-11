@@ -235,7 +235,7 @@ describe("what the second review asked to be tested", () => {
   });
 
   it("removes what nobody can use any more: old state files and half-written ones, ended records after a week, and leaves what is current", async () => {
-    const old = new Date(Date.now() - 3 * 24 * 3600 * 1000);
+    const old = new Date(Date.now() - 9 * 24 * 3600 * 1000); // a state file is removed after a week: a session that is idle for a day or two still has its state
     const week = new Date(Date.now() - 9 * 24 * 3600 * 1000);
     await mkdir(jobsDir, { recursive: true });
     await writeFile(join(jobsDir, "state-dead-1.sh"), "export X=1");
