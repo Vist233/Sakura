@@ -128,6 +128,6 @@ export function sessionLabel(meta: SessionMeta): string {
 
 /** The title is the first line of the first prompt, shortened. */
 export function titleFromPrompt(prompt: string, limit = 60): string {
-  const line = prompt.trim().split("\n")[0]!.replace(/\s+/g, " ");
+  const line = prompt.trim().split("\n")[0]!.replace(/\s+/g, " ").trim();
   return line.length > limit ? `${line.slice(0, limit - 1)}…` : line;
 }
