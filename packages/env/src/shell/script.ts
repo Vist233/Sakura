@@ -22,7 +22,7 @@ export function commandScript({ jobDir, stateIn, stateOut, cwd }: ScriptOptions)
     ? [
         // the names of the helpers are the shell's own, however the command redefined them (a function called mv or printf is the user's, not ours)
         "  unset -f mv grep printf cat export declare 2>/dev/null; unset -f __sakura_done; umask 077",
-        `  { builtin printf 'cd -- %q 2>/dev/null || builtin printf "\\\\n[The directory %%s is gone.]\\\\n" %q\\n' "$PWD" "$PWD"; builtin export -p | LC_ALL=C command -p grep -a -v -E '^declare -x (SHELLOPTS|BASHOPTS|PPID|UID|EUID|_|BASH_[A-Z_]*|OLDPWD)=' ; builtin printf 'shopt -s extglob\\n'; builtin declare -f; builtin printf 'shopt -u extglob\\n'; } > ${quote(`${stateOut}.tmp`)} 2>/dev/null && command -p mv -f ${quote(`${stateOut}.tmp`)} ${quote(stateOut)} || builtin printf '\\n[The directory, variables and functions of this command could not be saved.]\\n'`,
+        `  if [ ! -e ${quote(`${jobDir}/moved`)} ]; then { builtin printf 'cd -- %q 2>/dev/null || builtin printf "\\\\n[The directory %%s is gone.]\\\\n" %q\\n' "$PWD" "$PWD"; builtin export -p | LC_ALL=C command -p grep -a -v -E '^declare -x (SHELLOPTS|BASHOPTS|PPID|UID|EUID|_|BASH_[A-Z_]*|OLDPWD)=' ; builtin printf 'shopt -s extglob\\n'; builtin declare -f; builtin printf 'shopt -u extglob\\n'; } > ${quote(`${stateOut}.tmp`)} 2>/dev/null && command -p mv -f ${quote(`${stateOut}.tmp`)} ${quote(stateOut)} || builtin printf '\\n[The directory, variables and functions of this command could not be saved.]\\n'; fi`,
       ]
     : [];
   const lines = [

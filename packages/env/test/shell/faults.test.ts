@@ -164,3 +164,27 @@ describe("a cancel while the start has not been answered", () => {
     await rm(dir, { recursive: true, force: true });
   });
 });
+
+describe("the state file of a command that moved to the background", () => {
+  it("is not saved by the script when the command was marked as moved (the host that would remove it may be gone), and is saved when it was not", async () => {
+    const { execFile } = await import("node:child_process");
+    const { commandScript } = await import("../../src/shell/script.ts");
+    const dir = await mkdtemp(join(tmpdir(), "moved-"));
+    const run = async (name: string, moved: boolean) => {
+      const jobDir = join(dir, name);
+      await mkdir(jobDir);
+      if (moved) await writeFile(join(jobDir, "moved"), "");
+      await writeFile(join(jobDir, "cmd.sh"), "export X=1\n");
+      const script = commandScript({ jobDir, stateIn: undefined, stateOut: join(dir, `${name}.state`), cwd: dir });
+      await writeFile(join(jobDir, "script.sh"), script);
+      await new Promise<void>((resolve) => execFile("bash", [join(jobDir, "script.sh")], () => resolve()));
+      return stat(join(dir, `${name}.state`)).then(
+        () => true,
+        () => false,
+      );
+    };
+    expect(await run("kept", false)).toBe(true);
+    expect(await run("moved", true)).toBe(false);
+    await rm(dir, { recursive: true, force: true });
+  });
+});

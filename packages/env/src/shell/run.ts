@@ -335,6 +335,7 @@ export function createShell(options: ShellOptions): Shell {
     if (reason === "timeout" && opts.onTimeout === "background" && !closed && !opts.signal?.aborted) {
       // not stopped: it becomes a command of the background, and the next command starts from the state this one started from
       running.moved = true;
+      await machine.writeText(`${running.dir}/moved`, "").catch(() => undefined); // the script then does not save its state: this host may be gone when the command ends
       running.release();
       ended();
       await writeRecord(machine, jobsDir, { ...running.record, kind: "background" }).catch(() => undefined); // not listed, but it goes on and its end is still reported
