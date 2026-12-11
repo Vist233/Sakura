@@ -302,3 +302,71 @@ describe("forking: a file that is there is never replaced, and none appears half
     await log.close();
   });
 });
+
+describe("where a fork stops so that no turn is cut in two (exact)", () => {
+  /** A log of the given bodies and the file a fork of it goes to. */
+  async function build(...bodies: EntryBody[]) {
+    const log = createMemoryLog();
+    const entries: LogEntry[] = [];
+    for (const body of bodies) entries.push(await log.append(body));
+    const forked = async (upTo?: string) => {
+      const path = join(dir, `fork-${Math.random().toString(16).slice(2)}.jsonl`);
+      await forkLog(log, path, upTo === undefined ? {} : { upTo });
+      return (await lines(path)).slice(1).map((entry) => entry.id as string);
+    };
+    return { entries, forked };
+  }
+
+  it("a point at the call of the assistant: the results that answer it come along, and not the next question", async () => {
+    const { entries, forked } = await build(say("q"), calls("a", "b"), result("a"), result("b"), say("next"));
+    expect(await forked(entries[1]!.id)).toEqual(ids(entries.slice(0, 4)));
+  });
+
+  it("a point after one of two results: the other result comes along", async () => {
+    const { entries, forked } = await build(say("q"), calls("a", "b"), result("a"), result("b"), say("next"));
+    expect(await forked(entries[2]!.id)).toEqual(ids(entries.slice(0, 4)));
+  });
+
+  it("a call that was never answered stays unanswered when a new turn begins: the fork stops at the point it was given", async () => {
+    const { entries, forked } = await build(say("q"), calls("a", "b"), result("a"), say("next"), reply("later"));
+    expect(await forked(entries[2]!.id)).toEqual(ids(entries.slice(0, 3)));
+  });
+
+  it("the end of the log with a call still open is the end: nothing is invented, nothing loops", async () => {
+    const { entries, forked } = await build(say("q"), calls("a"));
+    expect(await forked(entries[1]!.id)).toEqual(ids(entries));
+    expect(await forked()).toEqual(ids(entries));
+  });
+
+  it("entries that are not messages between the results (a record of a run, a usage) are copied with them", async () => {
+    const { entries, forked } = await build(
+      say("q"),
+      calls("a", "b"),
+      result("a"),
+      { type: "usage", kind: "turn", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } } as EntryBody,
+      result("b"),
+      say("next"),
+    );
+    expect(await forked(entries[1]!.id)).toEqual(ids(entries.slice(0, 5)));
+  });
+
+  it("when every call is answered at the point, what follows (a record of the run, a usage) is not copied: the fork ends at the point", async () => {
+    const { entries, forked } = await build(say("q"), calls("a"), result("a"), { type: "usage", kind: "turn", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } } as EntryBody, say("next"));
+    expect(await forked(entries[2]!.id)).toEqual(ids(entries.slice(0, 3)));
+  });
+
+  it("a log that begins with the assistant (index 0) and its calls: the results come along", async () => {
+    const { entries, forked } = await build(calls("a"), result("a"), say("next"));
+    expect(await forked(entries[0]!.id)).toEqual(ids(entries.slice(0, 2)));
+  });
+
+  it("a point before any assistant message is copied as it is", async () => {
+    const { entries, forked } = await build(say("q1"), say("q2"), reply("a"));
+    expect(await forked(entries[0]!.id)).toEqual(ids(entries.slice(0, 1)));
+  });
+
+  it("a point at a message of the assistant without calls is copied as it is (nothing to wait for)", async () => {
+    const { entries, forked } = await build(say("q"), reply("a"), say("next"));
+    expect(await forked(entries[1]!.id)).toEqual(ids(entries.slice(0, 2)));
+  });
+});
