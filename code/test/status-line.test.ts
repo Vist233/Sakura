@@ -72,3 +72,48 @@ describe("status line", () => {
     assert.equal(contextLeftPercent(1, 0), 0);
   });
 });
+
+describe("exact edges of the status line", () => {
+  const RED = "\u001b[31m";
+  const colored = (info: Partial<StatusInfo>) => formatStatusLine({ ...base, ...info }, 120, true);
+  it("the context is red when less than 15 percent is left: 14 is red, 15 is not", () => {
+    assert.ok(colored({ contextLeftPercent: 14 }).includes(`${RED}14%`));
+    assert.ok(!colored({ contextLeftPercent: 15 }).includes(`${RED}15%`));
+    assert.ok(!colored({ contextLeftPercent: 99 }).includes(`${RED}99%`));
+    assert.ok(colored({ contextLeftPercent: 0 }).includes(`${RED}0%`));
+  });
+  it("a path that fits in exactly the room is shown whole, one character less and it is shortened", () => {
+    assert.equal(shortenPath("/Users/me/project", "/Users/me", 9), "~/project");
+    assert.equal(shortenPath("/Users/me/project", "/Users/me", 8), "…project");
+  });
+  it("a long path keeps its last two folders when they fit, and its last characters when they do not", () => {
+    assert.equal(shortenPath("/a/b/c/d/e/f", undefined, 8), "…/e/f");
+    assert.equal(shortenPath("/aaaa/bbbb/cccccccccccc/dddddddddddd", undefined, 10), "…ddddddddd");
+    assert.equal(shortenPath("/aaaa/bbbb/cccc/dd", undefined, 9), "…/cccc/dd");
+    assert.equal(shortenPath("/aaaa/bbbb/cccc/dd", undefined, 8), "…cccc/dd");
+  });
+  it("the path gets a third of the width, and never less than 12 characters", () => {
+    const cwd = "/aaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbb/cccccccccccccccccccc/dddddddddddddddddddd";
+    const piece = (width: number) =>
+      stripAnsi(formatStatusLine({ ...base, cwd, home: undefined, thinking: undefined, contextLeftPercent: undefined, model: "m" }, width, false))
+        .split(" · ")
+        .at(-1)!;
+    assert.equal(piece(90).length, 30);
+    assert.equal(piece(60).length, 20);
+    assert.equal(piece(40).length, 13); // a third of 40 is 13
+    assert.equal(piece(30).length, 12); // a third is 10: the least is 12
+  });
+  it("the percentage is rounded, kept between 0 and 100, and 0 for a window of nothing", () => {
+    assert.equal(contextLeftPercent(1, 3), 33);
+    assert.equal(contextLeftPercent(2, 3), 67);
+    assert.equal(contextLeftPercent(-5, 100), 0);
+    assert.equal(contextLeftPercent(500, 100), 100);
+    assert.equal(contextLeftPercent(5, 0), 0);
+    assert.equal(contextLeftPercent(5, -1), 0);
+  });
+  it("a line that is exactly as wide as the screen is not cut; one more column is", () => {
+    const line = stripAnsi(formatStatusLine(base, 120, false));
+    assert.equal(stripAnsi(formatStatusLine(base, line.length, false)), line);
+    assert.ok(displayWidth(stripAnsi(formatStatusLine(base, line.length - 1, false))) <= line.length - 1);
+  });
+});

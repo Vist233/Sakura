@@ -169,6 +169,50 @@ describe("background tasks", () => {
     process.kill(spawned.pid, 0); // still alive
   });
 
+  it("the age shows seconds up to 89, minutes from 90 seconds, hours from 90 minutes (the edges)", () => {
+    const now = Date.parse("2026-12-11T12:00:00Z");
+    const shown = (seconds: number) =>
+      /running for (\S+) /.exec(
+        tasksReport(
+          [{ id: "x", pid: 1, command: "c", cwd: "/", startedAt: new Date(now - seconds * 1000).toISOString(), kind: "background", output: "/o", owner: "1", running: true, directory: "/d" } as never],
+          now,
+        ),
+      )?.[1];
+    assert.equal(shown(89), "89s");
+    assert.equal(shown(90), "2m"); // 1.5 minutes, rounded
+    assert.equal(shown(5399), "90m");
+    assert.equal(shown(5400), "2h"); // 1.5 hours, rounded
+  });
+
+  it("the command is cut at 60 characters in the list", () => {
+    const row = tasksReport([
+      { id: "x", pid: 1, command: "z".repeat(70), cwd: "/", startedAt: new Date().toISOString(), kind: "background", output: "/o", owner: "1", running: true, directory: "/d" } as never,
+    ]);
+    assert.ok(row.includes(`\`${"z".repeat(60)}\``));
+    assert.ok(!row.includes("z".repeat(61)));
+  });
+
+  it("a reading is used again for two seconds and not longer", async () => {
+    const jobs = join(directory, "cache-jobs");
+    const env = createLocalEnvironment(directory, { jobsDir: jobs });
+    env.spawn("sleep 30", {});
+    forgetTasks();
+    assert.equal(runningTasks(jobs, 10_000).length, 1);
+    env.spawn("sleep 31", {});
+    assert.equal(runningTasks(jobs, 12_000).length, 1, "exactly two seconds later: still the earlier reading");
+    assert.equal(runningTasks(jobs, 12_001).length, 2, "a millisecond more: read again");
+    await tasksCommand("stop all", jobs);
+  });
+
+  it("`/tasks all` says in which conversation each task runs (in the line of the task, not only in its output path)", async () => {
+    const root = join(directory, "labels");
+    createLocalEnvironment(directory, { jobsDir: join(root, "abcdefghijklmnop") }).spawn("sleep 30", {});
+    forgetTasks();
+    assert.match(await tasksCommand("all", join(root, "abcdefghijklmnop"), false, root), /\(pid \d+, conversation abcdefgh\)/);
+    assert.doesNotMatch(await tasksCommand("", join(root, "abcdefghijklmnop"), false, root), /conversation abcdefgh/);
+    await tasksCommand("stop all", join(root, "abcdefghijklmnop"));
+  });
+
   it("keeps the list of a directory apart from the list of another, and a stop makes the next reading fresh", async () => {
     const one = join(directory, "one");
     const two = join(directory, "two");

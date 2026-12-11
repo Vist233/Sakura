@@ -128,3 +128,39 @@ describe("/tasks", () => {
     assert.equal(findCommand("tasks")?.duringRun, true);
   });
 });
+
+describe("exact details of the commands", () => {
+  it("the commands that only show something work while the agent works, and the ones that change the session do not", () => {
+    const during = COMMANDS.filter((command) => command.duringRun === true)
+      .map((command) => command.name)
+      .sort();
+    assert.deepEqual(during, ["diff", "exit", "goal", "help", "in", "loop", "mcp", "schedule", "status", "tasks"].filter((name) => findCommand(name)?.duringRun === true).sort());
+    for (const name of ["help", "status", "diff", "mcp", "exit", "tasks", "loop", "in"]) assert.equal(findCommand(name)?.duringRun, true, name);
+    for (const name of ["model", "thinking", "compact", "new", "resume", "fork", "undo", "permissions"]) assert.notEqual(findCommand(name)?.duringRun, true, name);
+  });
+
+  it("/model: a name alone, a name and a model after a space or a slash, and nothing shows the list", async () => {
+    assert.deepEqual(await run("/model"), ["print MODELS"]);
+    assert.deepEqual(await run("/model deepseek"), ["switchModel deepseek undefined"]);
+    assert.deepEqual(await run("/model deepseek flash"), ["switchModel deepseek flash"]);
+    assert.deepEqual(await run("/model deepseek/flash-2"), ["switchModel deepseek flash-2"]);
+    assert.deepEqual(await run("/model deepseek/"), ["switchModel deepseek undefined"]);
+    assert.deepEqual(await run("/model /flash"), ["switchModel  flash"]);
+  });
+
+  it("completion: only a word that starts with a slash and has no space in it, and only commands that start with it", () => {
+    assert.deepEqual(complete("/").length, COMMANDS.length);
+    assert.deepEqual(
+      complete("/mo").map((command) => command.name),
+      ["model"],
+    );
+    assert.deepEqual(
+      complete("/MO").map((command) => command.name),
+      ["model"],
+    );
+    assert.deepEqual(complete("/model "), []);
+    assert.deepEqual(complete("/model x"), []);
+    assert.deepEqual(complete("model"), []);
+    assert.deepEqual(complete(""), []);
+  });
+});
