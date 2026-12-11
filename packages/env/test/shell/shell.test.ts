@@ -242,35 +242,24 @@ describe("what the second review asked to be tested", () => {
     await own.dispose();
   });
 
-  it("removes what nobody can use any more: old state files and half-written ones, ended records after a week, and leaves what is current", async () => {
-    const old = new Date(Date.now() - 9 * 24 * 3600 * 1000); // a state file is removed after a week: a session that is idle for a day or two still has its state
-    const week = new Date(Date.now() - 9 * 24 * 3600 * 1000);
+  it("the first command of a session cleans its conversation's directory by the one rule (more than 200 and older than 7 days), and a session that runs nothing asks nothing", async () => {
+    const old = new Date(Date.now() - 9 * 24 * 3600 * 1000);
     await mkdir(jobsDir, { recursive: true });
-    await writeFile(join(jobsDir, "state-dead-1.sh"), "export X=1");
-    await writeFile(join(jobsDir, "state-dead-2.sh.tmp"), "half");
+    for (let i = 0; i < 205; i++) {
+      const file = join(jobsDir, `state-dead-${i}.sh`);
+      await writeFile(file, "export X=1");
+      await utimes(file, old, old);
+    }
     await writeFile(join(jobsDir, "state-fresh-1.sh"), "export Y=1");
-    await mkdir(join(jobsDir, "ended-old"));
-    await writeFile(
-      join(jobsDir, "ended-old", "meta.json"),
-      JSON.stringify({ id: "ended-old", pid: 999999, command: "x", cwd: "/", startedAt: week.toISOString(), startTime: "t", kind: "background", output: "", owner: "1" }),
-    );
-    await writeFile(join(jobsDir, "ended-old", "end"), "0");
-    await mkdir(join(jobsDir, "recent"));
-    await writeFile(
-      join(jobsDir, "recent", "meta.json"),
-      JSON.stringify({ id: "recent", pid: 999998, command: "x", cwd: "/", startedAt: new Date().toISOString(), startTime: "t", kind: "background", output: "", owner: "1" }),
-    );
-    for (const name of ["state-dead-1.sh", "state-dead-2.sh.tmp"]) await utimes(join(jobsDir, name), old, old);
-    await utimes(join(jobsDir, "ended-old"), week, week);
+    expect((await readdir(jobsDir)).length).toBe(206);
     const own = createShell({ cwd: dir, jobsDir });
-    await own.exec("true", {}); // it is cleaned at the first command: a session that runs nothing asks nothing
-    await sleep(500);
+    await sleep(300);
+    expect((await readdir(jobsDir)).length).toBe(206); // nothing was run: nothing was asked
+    await own.exec("true", {});
+    await sleep(800);
     const left = await readdir(jobsDir);
     expect(left).toContain("state-fresh-1.sh");
-    expect(left).toContain("recent");
-    expect(left).not.toContain("state-dead-1.sh");
-    expect(left).not.toContain("state-dead-2.sh.tmp");
-    expect(left).not.toContain("ended-old");
+    expect(left.filter((name) => name.startsWith("state-dead-")).length).toBeLessThanOrEqual(200);
     await own.dispose();
   });
 

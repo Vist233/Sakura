@@ -48,8 +48,10 @@ describe("the default place of the jobs", () => {
   });
 });
 
-describe("a directory that has collected thousands of records (a person who uses it all day, or tests that never cleaned up)", () => {
-  async function records(directory: string, count: number): Promise<void> {
+describe("the one rule of deletion: more than 200 of them and older than 7 days", () => {
+  const DAY = 86_400_000;
+  /** `count` task directories named job0000.., job0000 the oldest; the first `old` of them are 8 days old, the others 2 days old at the youngest end. */
+  async function records(directory: string, count: number, old: number): Promise<void> {
     const { utimes } = await import("node:fs/promises");
     await mkdir(directory, { recursive: true });
     for (let i = 0; i < count; i++) {
@@ -57,74 +59,72 @@ describe("a directory that has collected thousands of records (a person who uses
       await mkdir(join(directory, id));
       await writeFile(
         join(directory, id, "meta.json"),
-        JSON.stringify({
-          id,
-          pid: 2_000_000 + i,
-          command: `echo ${i}`,
-          cwd: "/",
-          startedAt: new Date(1_700_000_000_000 + i * 1000).toISOString(),
-          kind: "background",
-          output: join(directory, id, "out"),
-        }),
+        JSON.stringify({ id, pid: 2_000_000 + i, command: "echo", cwd: "/", startedAt: new Date(1_700_000_000_000 + i * 1000).toISOString(), kind: "background", output: join(directory, id, "out") }),
       );
       await writeFile(join(directory, id, "end"), "0");
-      const when = new Date(Date.now() - (count - i) * 60_000); // older records have lower numbers
+      const when = new Date(Date.now() - (i < old ? 8 * DAY + (old - i) * 60_000 : 2 * DAY - (count - i) * 1000));
       await utimes(join(directory, id), when, when);
     }
   }
-
-  it("pruneJobs keeps the newest 200 ended records, however young they are", async () => {
+  const prune = async (directory: string) => {
     const { pruneJobs } = await import("../../src/shell/jobs.ts");
     const { createLocalMachine } = await import("../../src/shell/local-target.ts");
+    await pruneJobs(createLocalMachine(), directory);
     const { readdir } = await import("node:fs/promises");
-    const dir = join(root, "many");
-    await records(dir, 260);
-    await pruneJobs(createLocalMachine(), dir);
-    const left = (await readdir(dir)).sort();
+    return (await readdir(directory)).sort();
+  };
+
+  it("deletes what is beyond the newest 200 and older than 7 days", async () => {
+    const dir = join(root, "a");
+    await records(dir, 260, 100); // the 60 beyond the newest 200 are all old
+    const left = await prune(dir);
     expect(left.length).toBe(200);
     expect(left[0]).toBe("job0060");
-    expect(left.at(-1)).toBe("job0259");
   });
 
-  it("listJobs, which the status bar asks for, starts the clean-up when it meets a pile, and does not wait for it", async () => {
-    const { readdir } = await import("node:fs/promises");
-    const dir = join(root, "pile");
-    await records(dir, 600);
-    expect(listJobs(dir).length).toBe(600);
-    await new Promise((resolve) => setTimeout(resolve, 3000));
-    expect((await readdir(dir)).length).toBeLessThanOrEqual(200);
-  }, 20_000);
-});
+  it("keeps all of them when they are young, however many (more than 200 but not older than 7 days)", async () => {
+    const dir = join(root, "b");
+    await records(dir, 260, 0);
+    expect((await prune(dir)).length).toBe(260);
+  });
 
-describe("the state files (they hold the whole environment, so there must be few and they must not stay)", () => {
-  it("pruneJobs keeps the newest 20 of them, however young, and leaves other files alone", async () => {
+  it("keeps all of them when there are not more than 200, however old", async () => {
+    const dir = join(root, "c");
+    await records(dir, 150, 150);
+    expect((await prune(dir)).length).toBe(150);
+  });
+
+  it("needs both: of the 60 beyond the newest 200 only the 30 that are old go", async () => {
+    const dir = join(root, "d");
+    await records(dir, 260, 30);
+    expect((await prune(dir)).length).toBe(230);
+  });
+
+  it("the same for the state files, and nothing else is touched", async () => {
     const { utimes, readdir } = await import("node:fs/promises");
-    const { pruneJobs } = await import("../../src/shell/jobs.ts");
-    const { createLocalMachine } = await import("../../src/shell/local-target.ts");
-    const dir = join(root, "states");
+    const dir = join(root, "e");
     await mkdir(dir, { recursive: true });
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 250; i++) {
       const file = join(dir, `state-s${String(i).padStart(3, "0")}-1.sh`);
       await writeFile(file, "export A=1\n");
-      const when = new Date(Date.now() - (60 - i) * 60_000);
+      const when = new Date(Date.now() - (i < 100 ? 9 * DAY : 1 * DAY));
       await utimes(file, when, when);
     }
-    await writeFile(join(dir, "notes.txt"), "not a state file");
-    await pruneJobs(createLocalMachine(), dir);
-    const left = (await readdir(dir)).sort();
-    expect(left.filter((name) => name.startsWith("state-")).length).toBe(20);
-    expect(left).toContain("state-s059-1.sh");
-    expect(left).not.toContain("state-s039-1.sh");
+    await writeFile(join(dir, "notes.txt"), "x");
+    await prune(dir);
+    const left = await readdir(dir);
+    expect(left.filter((name) => name.startsWith("state-")).length).toBe(200);
     expect(left).toContain("notes.txt");
   });
 
-  it("a shell removes its own state file when it is closed, and a command that is killed in the middle of saving leaves no half file", async () => {
-    const { readdir } = await import("node:fs/promises");
-    const dir = join(root, "own");
-    const shell = createShell({ cwd: root, jobsDir: dir });
-    await shell.exec("export KEPT=1", {});
-    expect((await readdir(dir)).some((name) => name.startsWith("state-"))).toBe(true);
-    await shell.dispose();
-    expect((await readdir(dir)).filter((name) => name.startsWith("state-"))).toEqual([]);
+  it("an old directory with nothing recorded and old state files are not deleted by an age rule of their own", async () => {
+    const { utimes } = await import("node:fs/promises");
+    const dir = join(root, "f");
+    await mkdir(join(dir, "half"), { recursive: true });
+    await writeFile(join(dir, "state-s1-1.sh"), "x");
+    const old = new Date(Date.now() - 30 * DAY);
+    await utimes(join(dir, "half"), old, old);
+    await utimes(join(dir, "state-s1-1.sh"), old, old);
+    expect((await prune(dir)).sort()).toEqual(["half", "state-s1-1.sh"]);
   });
 });
