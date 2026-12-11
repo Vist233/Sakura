@@ -346,13 +346,11 @@ describe("what a review of the first version found", () => {
     }
   });
 
-  it("keeps its files in a directory of its own when the shared name is not usable", async () => {
+  it("says so when the place that was asked for (SAKURA_JOBS_DIR) cannot be used, instead of keeping the files somewhere else", async () => {
     await writeFile(join(dir, "afile"), "x");
     process.env.SAKURA_JOBS_DIR = join(dir, "afile", "jobs"); // cannot be made: its parent is a file
     try {
-      const fallback = createShell({ cwd: dir });
-      expect((await fallback.exec("echo works", {})).output).toBe("works\n");
-      await fallback.dispose();
+      expect(() => createShell({ cwd: dir })).toThrow(/ENOTDIR|not a directory/);
     } finally {
       delete process.env.SAKURA_JOBS_DIR;
     }

@@ -227,9 +227,11 @@ export function createShell(options: ShellOptions): Shell {
     };
   }
 
-  /** Follows a command in the background to its end: the cap on its output, and the result. */
-  function follow(running: Running): Promise<ExecResult> {
-    const timer = setInterval(() => {
+  /** The commands in the background that are followed, looked at together once a second (so a machine that costs a call for each look can ask about them in one call). */
+  const followed = new Set<Running>();
+  let followTimer: NodeJS.Timeout | undefined;
+  const watchCaps = (): void => {
+    for (const running of followed) {
       void running
         .look()
         .then(() => {
@@ -239,12 +241,23 @@ export function createShell(options: ShellOptions): Shell {
           }
         })
         .catch(() => undefined); // a read that fails is said by the end of the command
-    }, 1000);
-    timer.unref();
+    }
+  };
+
+  /** Follows a command in the background to its end: the cap on its output, and the result. */
+  function follow(running: Running): Promise<ExecResult> {
+    followed.add(running);
+    followTimer ??= setInterval(watchCaps, 1000).unref();
     return running
       .finish()
       .then((result) => (running.stopped ? { ...result, exitCode: null } : result)) // stopped by a signal of ours: there is no exit code of its own
-      .finally(() => clearInterval(timer));
+      .finally(() => {
+        followed.delete(running);
+        if (followed.size === 0) {
+          clearInterval(followTimer);
+          followTimer = undefined;
+        }
+      });
   }
 
   async function execute(command: string, opts: ShellExecOptions): Promise<ExecResult> {

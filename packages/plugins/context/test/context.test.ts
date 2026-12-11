@@ -365,7 +365,7 @@ describe("pictures in tool results (a picture costs about width x height / 750 t
   it("never puts a picture that is the data itself into the note, and does not call a read picture a screenshot", () => {
     const big = `data:image/png;base64,${"A".repeat(5000)}`;
     const out = view([tool(image(big)), tool(image("/work/photo.png")), tool(image("/s/3.png"))]);
-    expect(texts(out)[0].length).toBeLessThan(200);
+    expect(texts(out)[0]!.length).toBeLessThan(200);
     expect(texts(out)[0]).not.toContain("AAAA");
     expect(texts(out)[1]).toContain("/work/photo.png");
     expect(texts(out)[1]).not.toMatch(/screenshot/);

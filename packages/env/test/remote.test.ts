@@ -202,10 +202,14 @@ describe("remote environment: what a command costs in calls to the runner", () =
     const env = createRemoteEnvironment({ cwd: dir, run, workDir: join(dir, "work") });
     await env.exec("echo warm up", {});
     const before = calls.length;
-    const handles = Array.from({ length: 12 }, (_, i) => env.spawn(`sleep 2.2; echo done${i}`, {}));
+    const handles = [];
+    for (let i = 0; i < 12; i++) {
+      handles.push(env.spawn(`sleep 4; echo done${i}`, {}));
+      await new Promise((resolve) => setTimeout(resolve, 130)); // not in the same turn: their timers would not be in step by themselves
+    }
     const results = await Promise.all(handles.map((handle) => handle.wait()));
     expect(results.map((r) => r.output)).toEqual(Array.from({ length: 12 }, (_, i) => `done${i}\n`));
-    expect(calls.length - before, `${calls.length - before} calls for 12 commands of 2.2 s`).toBeLessThanOrEqual(30); // one command alone costs about ten
+    expect(calls.length - before, `${calls.length - before} calls for 12 commands of 4 s, started 130 ms apart`).toBeLessThanOrEqual(60); // 83 when every command looked on its own; one command alone costs about fifteen
     await env.dispose();
     await rm(dir, { recursive: true, force: true });
   }, 30_000);
