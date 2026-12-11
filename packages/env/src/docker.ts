@@ -1,12 +1,7 @@
-import { spawn } from "node:child_process";
 import type { Environment } from "@sakura/kernel";
-import { runProgram, streamProgram } from "./process-run.ts";
+import { runProgram } from "./process-run.ts";
 import { createRemoteEnvironment, RemoteConnectionError } from "./remote.ts";
 import type { RemoteRunner } from "./remote.ts";
-import type { RemoteStreamer } from "./remote-stream.ts";
-import { shellOverChild } from "./shell-child.ts";
-import { signalChildrenCommand } from "./shell-session.ts";
-import type { ShellProcess, ShellTransport } from "./shell-session.ts";
 
 export interface DockerOptions {
   /** A running container (name or id). */
@@ -22,8 +17,8 @@ export interface DockerOptions {
 /** What the model is told about where its tools run, in a container. */
 export function describeDocker(container: string, cwd: string): string {
   return (
-    `a container (${container}), not the computer that runs you. Commands run in one shell that stays (it starts in ${cwd}): cd, export, source and functions carry over to the next command. ` +
-    "A command that runs too long is interrupted and what it printed so far is returned; a shell that is lost is replaced and its state is gone. Background commands run apart from it. " +
+    `a container (${container}), not the computer that runs you. Each command runs in a new shell that starts where the last one ended (the first in ${cwd}): the directory, exported variables and functions carry over to the next command; variables that were not exported do not. ` +
+    "A command that runs too long can be moved to the background instead of being stopped. Commands in the background run apart and keep running when the session ends, as long as the container does; a container that stops ends them. " +
     "Files are in the container. If a tool says the container could not be reached, it may have stopped: stop and tell the user."
   );
 }
@@ -41,29 +36,9 @@ export function createDockerEnvironment(options: DockerOptions): Environment {
     if (result.exitCode === DOCKER_FAILED && !result.timedOut && !runOptions.signal?.aborted) throw lost(result.stderr.trim());
     return { exitCode: result.exitCode, output: result.output, timedOut: result.timedOut };
   };
-  const stream: RemoteStreamer = async (command, streamOptions) => {
-    const outcome = await streamProgram(program, execArgs([], streamOptions.cwd, ["bash", "-c", command]), { signal: streamOptions.signal, onData: streamOptions.onData });
-    if (outcome.exitCode === DOCKER_FAILED && !streamOptions.signal?.aborted) throw lost(outcome.stderr.trim());
-    return outcome;
-  };
-  const shell: ShellTransport = {
-    start(cwd): ShellProcess {
-      const child = spawn(program, execArgs(["-i"], cwd, ["bash"]), { stdio: ["pipe", "pipe", "pipe"] });
-      return shellOverChild(child, {
-        kill: () => void child.kill("SIGKILL"),
-        exitInfo: (code, stderr) => (code === DOCKER_FAILED ? { error: lost(stderr.trim()) } : code === null ? {} : { code }),
-      });
-    },
-    async interrupt(pid, signal) {
-      await run(signalChildrenCommand(pid, signal), {});
-    },
-  };
-
   return createRemoteEnvironment({
     cwd: options.cwd,
     run,
-    stream,
-    shell,
     description: describeDocker(options.container, options.cwd),
     ...(options.workDir !== undefined ? { workDir: options.workDir } : {}),
   });

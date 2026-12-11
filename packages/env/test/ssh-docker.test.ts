@@ -50,7 +50,7 @@ interface Opened {
 const opened: Opened[] = [];
 async function open(): Promise<Opened> {
   const connection = await connectSsh(sshOptions());
-  const env = createRemoteEnvironment({ cwd: "/config", run: connection.run, stream: connection.stream, close: connection.close });
+  const env = createRemoteEnvironment({ cwd: "/config", run: connection.run, close: connection.close });
   const pair = { env, connection };
   opened.push(pair);
   return pair;

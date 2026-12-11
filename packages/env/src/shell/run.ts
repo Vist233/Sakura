@@ -83,9 +83,13 @@ export function createShell(options: ShellOptions): Shell {
   let closed = false;
   const foreground = new Set<Running>();
   const inflight = new Set<Promise<unknown>>();
-  void pruneJobs(machine, jobsDir);
+  let pruned = false;
 
   function begin(command: string, kind: JobRecord["kind"], cwd: string | undefined, carry: boolean): Running {
+    if (!pruned) {
+      pruned = true; // once, at the first command: a session that runs nothing asks nothing of the machine
+      void pruneJobs(machine, jobsDir).catch(() => undefined);
+    }
     const id = `${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`;
     const dir = join(jobsDir, id);
     const stateOut = carry && carryState ? join(jobsDir, `state-${shellId}-${++stateNumber}.sh`) : undefined;
@@ -188,7 +192,10 @@ export function createShell(options: ShellOptions): Shell {
    */
   function handleOf(running: Running, completion: Promise<ExecResult>): ProcessHandle {
     return {
-      pid: running.pid,
+      // a machine that is not this one learns the pid a moment after the start
+      get pid() {
+        return running.pid;
+      },
       outputFile: running.record.output,
       wait: () => completion,
       kill: () => running.kill(),
@@ -224,6 +231,8 @@ export function createShell(options: ShellOptions): Shell {
       await running.ready;
     } catch (error) {
       foreground.delete(running);
+      // a machine that could not be reached says so as an error (nothing is known about the command); any other failure to start is the command's own result
+      if (error instanceof Error && error.name === "RemoteConnectionError") throw error;
       return { exitCode: null, output: error instanceof Error ? error.message : String(error), timedOut: false };
     }
     options.foreground?.started(running.pid);
@@ -238,6 +247,7 @@ export function createShell(options: ShellOptions): Shell {
       const timer = opts.timeoutMs !== undefined ? setTimeout(() => resolve("timeout"), opts.timeoutMs) : undefined;
       const onAbort = () => resolve("abort");
       opts.signal?.addEventListener("abort", onAbort, { once: true });
+      if (opts.signal?.aborted) onAbort(); // it was aborted while the start was being done
       interval = setInterval(() => {
         void running.look().then((text) => {
           opts.onOutput?.(lastChars(text, 20_000));
@@ -272,6 +282,7 @@ export function createShell(options: ShellOptions): Shell {
       ended();
       await writeRecord(machine, jobsDir, { ...running.record, kind: "background" }).catch(() => undefined); // not listed, but it goes on and its end is still reported
       const completion = follow(running);
+      completion.catch(() => undefined); // a caller that never waits must not cause an unhandled rejection
       return { exitCode: null, output: lastChars(running.output), timedOut: false, background: handleOf(running, completion) };
     }
     running.kill();
@@ -297,6 +308,7 @@ export function createShell(options: ShellOptions): Shell {
     spawn(command, opts) {
       const running = begin(command, "background", opts.cwd, false);
       const completion = follow(running);
+      completion.catch(() => undefined); // a caller that never waits must not cause an unhandled rejection
       const stop = () => running.kill();
       if (opts.signal?.aborted) stop();
       else opts.signal?.addEventListener("abort", stop, { once: true });
@@ -310,6 +322,7 @@ export function createShell(options: ShellOptions): Shell {
       await Promise.allSettled([...inflight]); // each one removes what it made
       if (state) await machine.remove(state);
       state = undefined;
+      machine.dispose?.();
     },
   };
 }

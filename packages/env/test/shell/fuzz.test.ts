@@ -5,7 +5,8 @@ import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createShell, listJobs, stopJob } from "../../src/shell/index.ts";
+import { listJobs, stopJob } from "../../src/shell/index.ts";
+import { MACHINES, makeShell } from "./support.ts";
 
 const SEED = Number(process.env.FUZZ_SEED ?? 1);
 const ROUNDS = Number(process.env.FUZZ_ROUNDS ?? 4);
@@ -34,12 +35,12 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
-describe("random commands, limits, moves and stops", () => {
+describe.each(MACHINES)("random commands, limits, moves and stops, on the %s machine", (kind) => {
   for (let round = 0; round < ROUNDS; round++) {
     it(`seed ${SEED}, round ${round}`, async () => {
       const next = random(SEED * 7919 + round);
       const pick = <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)] as T;
-      const shell = createShell({ cwd: dir, jobsDir: join(dir, ".jobs"), killGraceMs: 200 });
+      const shell = makeShell(kind, { cwd: dir, jobsDir: join(dir, ".jobs"), killGraceMs: 200 });
       const moved: Array<{ lines: string; handle: NonNullable<Awaited<ReturnType<typeof shell.exec>>["background"]> }> = [];
       let expectedState = "none";
       await mkdir(join(dir, "d0"));

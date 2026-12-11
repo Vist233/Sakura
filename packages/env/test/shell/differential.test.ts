@@ -8,46 +8,11 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { localShellTransport } from "../../src/shell-child.ts";
 import { createShellSession } from "../../src/shell-session.ts";
-import { createShell } from "../../src/shell/index.ts";
+import { generate, MACHINES, makeShell, random } from "./support.ts";
 
 const SEED = Number(process.env.FUZZ_SEED ?? 1);
 const ROUNDS = Number(process.env.FUZZ_ROUNDS ?? 6);
 const STEPS = Number(process.env.FUZZ_STEPS ?? 12);
-
-function random(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-/** Values that break careless quoting. */
-export const ODD_VALUES = ["plain", "two words", "it's", 'say "hi"', "$HOME", "back\\slash", "line1\nline2", "", "tab\there", "`tick`", "a;b&c|d", "*", "~", "ünï", "x".repeat(3000)];
-const quote = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`;
-
-/** A script of commands that use only what every reference carries. */
-export function generate(next: () => number, steps: number): string[] {
-  const pick = <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)] as T;
-  const names = ["V1", "V2", "V3"];
-  const commands: string[] = [];
-  for (let i = 0; i < steps; i++) {
-    const kind = Math.floor(next() * 10);
-    if (kind === 0) commands.push(`cd ${pick(["d0", "d1", "d2", "d0/inner", ".", "d0/inner/.."])}`);
-    else if (kind <= 2) commands.push(`export ${pick(names)}=${quote(pick(ODD_VALUES))}`);
-    else if (kind === 3) commands.push(`unset ${pick(names)}`);
-    else if (kind === 4) commands.push(`${pick(["f1", "f2"])}() { echo "${pick(["a", "b"])}:$1:$V1"; }`);
-    else if (kind === 5) commands.push(`${pick(["f1", "f2"])} arg`);
-    else if (kind === 6) commands.push(`echo "[$V1][$V2][$V3]"`);
-    else if (kind === 7) commands.push(`basename "$PWD"; echo $?`);
-    else if (kind === 8) commands.push(pick(["true", "false", "(exit 4)", "echo out; echo err >&2; false"]));
-    else commands.push(`mkdir -p d0/inner d1 d2; ls | sort | tr '\\n' ' '`);
-  }
-  return commands;
-}
 
 const dirs: string[] = [];
 /** A fresh working directory with the same few directories in it: each reference starts from the same world, and no two of them share one. */
@@ -82,12 +47,12 @@ function oneBash(commands: string[], dir: string): Array<{ exitCode: number; out
   return results;
 }
 
-describe("the new shell carries state as the references do", () => {
+describe.each(MACHINES)("the new shell carries state as the references do, on the %s machine", (kind) => {
   for (let round = 0; round < ROUNDS; round++) {
     it(`seed ${SEED}, round ${round}`, async () => {
       const commands = generate(random(SEED * 1000 + round), STEPS);
       const [mineDir, oldDir, wholeDir] = [await world(), await world(), await world()] as [string, string, string];
-      const shell = createShell({ cwd: mineDir, jobsDir: join(mineDir, ".jobs") });
+      const shell = makeShell(kind, { cwd: mineDir, jobsDir: join(mineDir, ".jobs") });
       const old = createShellSession(localShellTransport(), { cwd: oldDir });
       const mine: Array<{ exitCode: number | null; output: string }> = [];
       const before: Array<{ exitCode: number | null; output: string }> = [];

@@ -25,6 +25,8 @@ export interface MachineStart {
 }
 
 export interface Machine {
+  /** The session is over: stop what this machine does by itself (looking for the end of commands). Commands in the background are not touched. */
+  dispose?(): void;
   /** Starts `bash script` in a session of its own, with input from /dev/null and standard output and error appended to `<jobDir>/out`. It does not wait. */
   start(options: MachineStart): Started | Promise<Started>; // this machine answers at once; another one answers when the start has been done
   /** Sends a signal to the process group of `pid`, which is also the group of what the command started. */

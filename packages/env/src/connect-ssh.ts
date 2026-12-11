@@ -1,12 +1,7 @@
-import { spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRemoteEnvironment, RemoteConnectionError } from "./remote.ts";
 import type { RemoteRunner } from "./remote.ts";
-import type { RemoteStreamer } from "./remote-stream.ts";
-import { runProgram, streamProgram } from "./process-run.ts";
-import { shellOverChild } from "./shell-child.ts";
-import { signalChildrenCommand } from "./shell-session.ts";
-import type { ShellProcess, ShellTransport } from "./shell-session.ts";
+import { runProgram } from "./process-run.ts";
 
 export interface SshOptions {
   /** What to connect to: a name from ~/.ssh/config, or user@host. Authentication, keys and host keys are whatever ssh is set up to do. */
@@ -21,8 +16,7 @@ export interface SshOptions {
   ssh?: string;
   /**
    * How many commands may be running over the connection at once (default 8). A server accepts only so many sessions on one connection (sshd's
-   * MaxSessions is 10 unless changed) and refuses the rest, so the others wait here for a free place. A command that runs in the background keeps its place.
-   * Two of the places are kept for short jobs (reading a file, stopping a command), so at most this number minus two commands run at once.
+   * MaxSessions is 10 unless changed) and refuses the rest, so the others wait here for a free place. Every call is short: the commands run apart on the other machine.
    */
   maxSessions?: number;
   /** Where the directory for the connection's socket is made (default /tmp: socket paths have a short length limit, so it must be a short path). */
@@ -32,10 +26,6 @@ export interface SshOptions {
 export interface SshConnection {
   /** Runs a command on the remote machine over the connection. Rejects with RemoteConnectionError when ssh could not reach it. */
   run: RemoteRunner;
-  /** Runs a command as a streamed child of the connection: its output arrives as it is produced and the child ends when the command does. */
-  stream: RemoteStreamer;
-  /** Where the persistent shell runs: `ssh host bash` over this connection, interrupted through a short command over the same connection. */
-  shell: ShellTransport;
   /** The directory on this machine that holds the socket of the connection (for diagnostics and tests). */
   readonly socketDirectory: string;
   /** Hangs up and removes what was made on this machine. Safe to call more than once. */
@@ -134,11 +124,9 @@ export async function connectSsh(options: SshOptions): Promise<SshConnection> {
   const TELL_THE_USER = "Stop here and tell the user that the connection was lost.";
   const goneBecause = (detail: string) => new RemoteConnectionError(`the connection to ${options.host} is gone and is not made again by itself: ${detail || "ssh exited with code 255"}`);
   const remoteCommand = (command: string, cwd: string | undefined) => `${cwd !== undefined ? `cd ${quote(cwd)} && ` : ""}bash -c ${quote(command)}`;
-  // Two places stay for short jobs (files, stopping a command), so that commands that run for long cannot keep a command from being stopped.
-  const SHORT_PLACES = 2;
-  const maxSessions = Math.max(SHORT_PLACES + 1, options.maxSessions ?? 8);
-  const commandPlaces = createPlaces(maxSessions - SHORT_PLACES);
-  const shortPlaces = createPlaces(SHORT_PLACES);
+  // Every call over the connection is short (the commands run apart on the other machine), so one pool of places is enough.
+  const maxSessions = Math.max(2, options.maxSessions ?? 8);
+  const places = createPlaces(maxSessions);
   const waitForPlace = (places: ReturnType<typeof createPlaces>, limit: number) =>
     places.take(
       SESSION_WAIT_MS,
@@ -150,7 +138,7 @@ export async function connectSsh(options: SshOptions): Promise<SshConnection> {
 
   const run: RemoteRunner = async (command, runOptions) => {
     if (closed) throw new RemoteConnectionError("the connection was closed");
-    const giveBack = await waitForPlace(shortPlaces, SHORT_PLACES);
+    const giveBack = await waitForPlace(places, maxSessions);
     try {
       const result = await runProgram(program, throughMaster(remoteCommand(command, runOptions.cwd)), { timeoutMs: runOptions.timeoutMs, signal: runOptions.signal });
       // ssh itself exits with 255 when it could not reach the machine; a command that exits with 255 on its own is taken for that too
@@ -163,81 +151,11 @@ export async function connectSsh(options: SshOptions): Promise<SshConnection> {
     }
   };
 
-  const stream: RemoteStreamer = async (command, streamOptions) => {
-    if (closed) throw new RemoteConnectionError("the connection was closed");
-    const giveBack = await waitForPlace(commandPlaces, maxSessions - SHORT_PLACES);
-    try {
-      const outcome = await streamProgram(program, throughMaster(remoteCommand(command, streamOptions.cwd)), { signal: streamOptions.signal, onData: streamOptions.onData });
-      // the command's own code travels in its output; the child itself ends with 255 only when ssh could not do its job
-      if (outcome.exitCode === 255 && !streamOptions.signal?.aborted) throw goneBecause(outcome.stderr.trim());
-      return outcome;
-    } finally {
-      giveBack();
-    }
-  };
-
-  // The shell is one child of the connection and holds one of its places for as long as it lives. Whatever is written before the child exists waits for it.
-  const shell: ShellTransport = {
-    start(cwd): ShellProcess {
-      let child: ReturnType<typeof shellOverChild> | undefined;
-      const waiting: string[] = [];
-      const listeners: { data: Array<(text: string) => void>; exit: Array<(info: { error?: Error; code?: number }) => void> } = { data: [], exit: [] };
-      let stopped = false;
-      const ended = (info: { error?: Error; code?: number }) => {
-        for (const listener of listeners.exit.splice(0)) listener(info);
-      };
-      void (async () => {
-        if (closed) return ended({ error: new RemoteConnectionError("the connection was closed") });
-        let giveBack: () => void;
-        try {
-          giveBack = await waitForPlace(commandPlaces, maxSessions - SHORT_PLACES);
-        } catch (error) {
-          return ended({ error: error as Error });
-        }
-        if (stopped) return giveBack();
-        const process = spawn(program, throughMaster(`cd ${quote(cwd)} && exec bash`), { stdio: ["pipe", "pipe", "pipe"] });
-        child = shellOverChild(process, {
-          kill: () => void process.kill("SIGKILL"),
-          ended: giveBack,
-          // ssh exits with 255 when the connection is gone (a command that ends the shell with 255 on its own is taken for that too)
-          exitInfo: (code, stderr) =>
-            code === 255
-              ? {
-                  error: new RemoteConnectionError(
-                    `${goneBecause(stderr.trim()).message}. The command that was running may or may not have finished, and the shell's state (directory, variables) is lost. ${TELL_THE_USER}`,
-                  ),
-                }
-              : code === null
-                ? {}
-                : { code },
-        });
-        for (const listener of listeners.data) child.onData(listener);
-        child.onExit(ended);
-        for (const text of waiting.splice(0)) child.write(text);
-      })();
-      return {
-        write: (text) => (child ? child.write(text) : void waiting.push(text)),
-        onData: (listener) => (child ? child.onData(listener) : void listeners.data.push(listener)),
-        onExit: (listener) => void listeners.exit.push(listener),
-        kill() {
-          stopped = true;
-          child?.kill();
-          if (!child) ended({});
-        },
-      };
-    },
-    async interrupt(pid, signal) {
-      await run(signalChildrenCommand(pid, signal), {});
-    },
-  };
-
   const keepAlive = setInterval(() => void run("true", {}).catch(() => undefined), KEEP_ALIVE_MS);
   keepAlive.unref();
 
   return {
     run,
-    stream,
-    shell,
     socketDirectory: directory,
     async close() {
       if (closed) return;
@@ -252,7 +170,8 @@ export async function connectSsh(options: SshOptions): Promise<SshConnection> {
 /** What the model is told about where its tools run, over ssh. */
 export function describeSsh(host: string, cwd: string): string {
   return (
-    `a remote machine (${host}), not the computer that runs you. Commands run in one shell that stays (it starts in ${cwd}), over an SSH connection: cd, export, source and functions carry over to the next command. A command that runs too long is interrupted and what it printed so far is returned; a shell that is lost is replaced and its state is gone. Background commands run apart from it. ` +
+    `a remote machine (${host}), not the computer that runs you. Each command runs in a new shell on that machine that starts where the last one ended (the first in ${cwd}): the directory, exported variables and functions carry over to the next command; variables that were not exported do not. ` +
+    "A command that runs too long can be moved to the background instead of being stopped. Commands in the background run apart on the remote machine and keep running when the session ends. " +
     "The connection can be slow or drop, and a command can fail for reasons that have nothing to do with it, so results are not guaranteed to be repeatable. " +
     "If a tool says the connection failed, the command may or may not have run: look at the current state (list the files, read the output file) before you repeat anything that changes something. " +
     "A lost connection is not made again by itself: when a tool says it was lost, stop and tell the user. " +
@@ -266,8 +185,6 @@ export async function createSshEnvironment(options: SshOptions & { cwd: string; 
   return createRemoteEnvironment({
     cwd: options.cwd,
     run: connection.run,
-    stream: connection.stream,
-    shell: connection.shell,
     close: connection.close,
     description: describeSsh(options.host, options.cwd),
     ...(options.workDir !== undefined ? { workDir: options.workDir } : {}),
