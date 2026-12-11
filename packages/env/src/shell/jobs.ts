@@ -46,13 +46,13 @@ async function readRecord(machine: Machine, jobsDir: string, id: string): Promis
 
 /** Whether the command, or anything it started, is still running. A process that is the leader must also be the one that was recorded (a pid is given out again). */
 async function stillRunning(machine: Machine, record: JobRecord): Promise<boolean> {
-  if (await machine.isAlive(record.pid)) return (await machine.startTime(record.pid)) === record.startTime;
+  if (await machine.isAlive(record.pid)) return !record.startTime || (await machine.startTime(record.pid)) === record.startTime; // a machine that cannot tell the start time of a process has none recorded
   return machine.groupAlive(record.pid);
 }
 
 /** The same, for this machine, at once: the status bar of Sakura Code must not wait. */
 function stillRunningHere(record: JobRecord): boolean {
-  if (localFacts.isAlive(record.pid)) return localFacts.startTime(record.pid) === record.startTime;
+  if (localFacts.isAlive(record.pid)) return !record.startTime || localFacts.startTime(record.pid) === record.startTime;
   return localFacts.groupAlive(record.pid);
 }
 
@@ -60,7 +60,7 @@ function stillRunningHere(record: JobRecord): boolean {
 export async function stopJobOn(machine: Machine, jobsDir: string, id: string, options: { expectedStart?: string; killGraceMs?: number } = {}): Promise<boolean> {
   if (!/^[A-Za-z0-9_-]+$/.test(id)) return false;
   const record = await readRecord(machine, jobsDir, id);
-  if (!record || !(record.pid > 1) || record.startTime === undefined) return false;
+  if (!record || !(record.pid > 1) || !record.startTime) return false; // without the start time that was recorded it cannot be told that it is the same process: it is not stopped by name
   if (!(await stillRunning(machine, record))) return false;
   if ((await machine.isAlive(record.pid)) && (await machine.startTime(record.pid)) !== (options.expectedStart ?? record.startTime)) return false;
   await machine.signalGroup(record.pid, "TERM");

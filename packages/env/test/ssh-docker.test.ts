@@ -236,7 +236,7 @@ describe.skipIf(!available)("ssh environment against a real sshd", () => {
     await waitFor(async () => (await remoteCount(other.env, "sleep 44.1")) === 1, "the command");
     await env.dispose();
     expect(await remoteCount(other.env, "sleep 44.1")).toBe(1);
-    await other.env.exec("pkill -f 'sleep 44.1'", {});
+    await other.env.exec("pkill -f 'sleep 44[.]1'", {}); // the pattern does not match its own text, which is part of the command line that runs it
     await waitFor(async () => (await remoteCount(other.env, "sleep 44.1")) === 0, "the command to be stopped");
   });
 });

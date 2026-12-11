@@ -64,6 +64,8 @@ interface Running {
   release(): void;
   /** The machine has started the process: its pid is known from here on (a remote machine learns it a moment after the start). */
   ready: Promise<void>;
+  /** The state file that this command replaced as the shell's: nobody needs it, and it is removed with the directory of the command. */
+  stale?: string | undefined;
   /** Reads what the command has written since the last look; returns the output so far. */
   look(): Promise<string>;
   finish(): Promise<ExecResult>;
@@ -142,19 +144,22 @@ export function createShell(options: ShellOptions): Shell {
           running.done = true; // it could not be started: that is its result
           return { exitCode: null, output: error instanceof Error ? error.message : String(error), timedOut: false };
         }
-        await running.look();
+        // independent of each other, so they go together (over a runner that is one call, which costs a round trip)
+        const [, written, , saved] = await Promise.all([
+          running.look(),
+          machine.readText(join(dir, "end")),
+          stateOut ? machine.remove(`${stateOut}.tmp`) : undefined, // a command that was killed in the middle of saving
+          stateOut ? machine.exists(stateOut) : false,
+        ]);
         running.output += decoder.end();
         running.done = true;
-        const written = await machine.readText(join(dir, "end"));
         const exitCode = written !== undefined && written.trim() !== "" ? Number(written) : code;
-        if (stateOut) await machine.remove(`${stateOut}.tmp`); // a command that was killed in the middle of saving
-        if (stateOut && (await machine.exists(stateOut))) {
+        if (stateOut && saved) {
           if (running.moved || closed)
             await machine.remove(stateOut); // the state of a command that moved is not the shell's; a closed session keeps no state
           else {
-            const old = state;
+            running.stale = state; // the state before this one: removed with the files of this command
             state = stateOut;
-            if (old) await machine.remove(old);
           }
         }
         // bash names the files of the script in its errors ("…/script.sh: line 3: …"): the person's command is what the model knows, so only its line stays
@@ -288,8 +293,9 @@ export function createShell(options: ShellOptions): Shell {
       const result = await running.finish();
       ended();
       // what the command started with `&` goes on after it: it is then a command of the background, found in the list and stopped by name, not lost with its files
-      if (await machine.groupAlive(running.pid)) await writeRecord(machine, jobsDir, { ...running.record, kind: "background" }).catch(() => undefined);
-      else await machine.remove(running.dir).catch(() => undefined);
+      if (await machine.groupAlive(running.pid))
+        await Promise.all([writeRecord(machine, jobsDir, { ...running.record, kind: "background" }), running.stale ? machine.remove(running.stale) : undefined]).catch(() => undefined);
+      else await Promise.all([machine.remove(running.dir), running.stale ? machine.remove(running.stale) : undefined]).catch(() => undefined);
       return result;
     }
     await running.look();
@@ -311,7 +317,7 @@ export function createShell(options: ShellOptions): Shell {
     result.output = result.output.replace(/(^|\n)(?:[^\n]*: line \d+: )?(?:\d+ )?(?:Terminated|Killed)(?:: \d+)?(?: [^\n]*)?\n?$/, "$1");
     const note = reason === "timeout" ? `[Still running after ${(opts.timeoutMs ?? 0) / 1000} seconds: interrupted.]` : "[Interrupted.]";
     const text = result.output === "" || result.output.endsWith("\n") ? `${result.output}${note}` : `${result.output}\n${note}`;
-    await machine.remove(running.dir).catch(() => undefined);
+    await Promise.all([machine.remove(running.dir), running.stale ? machine.remove(running.stale) : undefined]).catch(() => undefined);
     return { exitCode: result.exitCode, output: text, timedOut: reason === "timeout" };
   }
 

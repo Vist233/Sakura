@@ -172,10 +172,15 @@ describe("remote environment: what a command costs in calls to the runner", () =
     for (const text of ["one", "two", "three"]) {
       const before = calls.length;
       expect((await env.exec(`echo ${text}`, {})).output).toBe(`${text}\n`);
-      expect(calls.length - before, `calls for "echo ${text}": ${calls.slice(before).map((call) => call.slice(0, 50)).join(" | ")}`).toBeLessThanOrEqual(5);
+      expect(
+        calls.length - before,
+        `calls for "echo ${text}": ${calls
+          .slice(before)
+          .map((call) => call.slice(0, 50))
+          .join(" | ")}`,
+      ).toBeLessThanOrEqual(5);
     }
     await env.dispose();
     await rm(dir, { recursive: true, force: true });
   });
 });
-
