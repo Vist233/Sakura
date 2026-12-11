@@ -77,7 +77,23 @@ export function createRemoteMachine(run: RemoteRunner, root: string): Machine {
     return text.trim() || undefined;
   }
 
+  /** The directory of the jobs on the other machine is the user's alone: the scripts in it are run, and the state file in it is read back into a shell. Checked once. */
+  const checked = new Map<string, Promise<void>>();
+  const ownDirectory = (dir: string): Promise<void> => {
+    let done = checked.get(dir);
+    if (!done) {
+      done = here(`mkdir -p -m 700 ${quote(dir)} 2>/dev/null; if [ -d ${quote(dir)} ] && [ ! -L ${quote(dir)} ] && [ -O ${quote(dir)} ]; then chmod 700 ${quote(dir)}; echo y; else echo n; fi`).then((answer) => {
+        if (!answer.trim().endsWith("y"))
+          throw Object.assign(new Error(`the command could not be started on the other machine: ${dir} is not a directory of this user there (a link, or made by somebody else); give another place for the files`), { name: "StartFailed" });
+      });
+      checked.set(dir, done);
+      done.catch(() => checked.delete(dir));
+    }
+    return done;
+  };
+
   async function launch({ jobDir, script, command, cwd, clean, meta }: MachineStart): Promise<Started> {
+    await ownDirectory(jobDir.slice(0, jobDir.lastIndexOf("/")) || "/");
     const scriptText = encode(script);
     const commandText = encode(command);
     const small = scriptText.length + commandText.length <= CHUNK;
@@ -98,7 +114,7 @@ export function createRemoteMachine(run: RemoteRunner, root: string): Machine {
     // for a short command to end, so that one call tells the start and the end of it.
     const launched = (
       await run(
-        `{ ${files}: > ${quote(`${jobDir}/out`)} && chmod 600 ${quote(`${jobDir}/out`)}; } || { echo 'NOTSTARTED: the files of the command could not be written on this machine'; exit 1; }; ${HAS_NEW_SESSION}; ${NEW_SESSION}; cd ${quote(cwd)} || { echo "NOTSTARTED: the directory ${cwd} is not there"; exit 1; }; { new_session ${clean ? 'env -i "$(command -v bash)"' : "bash"} ${quote(`${jobDir}/script.sh`)} >> ${quote(`${jobDir}/out`)} 2>&1 < /dev/null & pid=$!; } ; ` +
+        `{ ${files}: > ${quote(`${jobDir}/out`)} && chmod 600 ${quote(`${jobDir}/out`)}; } || { echo 'NOTSTARTED: the files of the command could not be written on this machine'; exit 1; }; ${HAS_NEW_SESSION}; ${NEW_SESSION}; cd ${quote(cwd)} || { echo 'NOTSTARTED: the directory' ${quote(cwd)} 'is not there'; exit 1; }; { new_session ${clean ? 'env -i "$(command -v bash)"' : "bash"} ${quote(`${jobDir}/script.sh`)} >> ${quote(`${jobDir}/out`)} 2>&1 < /dev/null & pid=$!; } ; ` +
           `echo "PID $pid"; i=0; while [ "$i" -lt 6 ] && [ ! -f ${end} ]; do sleep 0.05 2>/dev/null || sleep 1; i=$((i + 1)); done; ` +
           `if [ -r /proc/$pid/stat ]; then st=$(sed 's/^.*) //' /proc/$pid/stat 2>/dev/null | cut -d' ' -f20); else st=$(TZ=UTC LC_ALL=C ps -o lstart= -p $pid 2>/dev/null); fi; ` +
           `echo "START $st"; [ -f ${end} ] && echo ENDED; printf '%s%s%s%s%s' ${quote(beforePid)} "$pid" ${quote(beforeStart)} "$st" ${quote(afterStart)} > ${quote(`${jobDir}/meta.json`)}`,

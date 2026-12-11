@@ -1,6 +1,6 @@
 // Trouble that really happens: a process killed without warning, files that disappear, output that does not stop. The bar, written before the run: every call
 // still ends, the next command still runs, nothing is left running that should not be. Kind of test: simulated world (real bash).
-import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -119,6 +119,21 @@ describe("the remote machine: what a review's mutations showed was not watched",
     const handle = shell.spawn("echo secret; sleep 0.3", {});
     await handle.wait();
     expect((await stat(handle.outputFile)).mode & 0o077).toBe(0);
+    await shell.dispose();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("does not keep its files in a place that is a link, and makes its own place private", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "place-"));
+    await mkdir(join(dir, "elsewhere"));
+    await symlink(join(dir, "elsewhere"), join(dir, "linked"));
+    const refused = makeShell("remote", { cwd: dir, jobsDir: join(dir, "linked") });
+    expect((await refused.exec("echo hi", {})).output).toMatch(/not a directory of this user there/);
+    await refused.dispose();
+    const shell = makeShell("remote", { cwd: dir, jobsDir: join(dir, "mine") });
+    await mkdir(join(dir, "mine"), { mode: 0o777 });
+    await shell.exec("echo hi", {});
+    expect((await stat(join(dir, "mine"))).mode & 0o077).toBe(0);
     await shell.dispose();
     await rm(dir, { recursive: true, force: true });
   });
