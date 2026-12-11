@@ -20,6 +20,7 @@ describe("the defaults", () => {
   });
   it("the browser is on by default and asked for only when the file or the flag says so", () => {
     assert.equal(DEFAULT_SETTINGS.browser, true);
+    assert.equal(DEFAULT_SETTINGS.browserAsked, false);
     assert.equal(resolveSettings({ file: parseConfig(""), env: {}, flags: {} }).browserAsked, false);
     assert.equal(resolveSettings({ file: parseConfig("browser = true"), env: {}, flags: {} }).browserAsked, true);
     assert.equal(resolveSettings({ file: parseConfig("browser = false"), env: {}, flags: {} }).browserAsked, false);
@@ -59,6 +60,12 @@ describe("the other settings of the file", () => {
     refuses('providers = ["x"]', /providers must be a table/);
     refuses('model = ""', /model must be a non-empty string/);
     refuses("model = 3", /model must be a non-empty string/);
+  });
+  it("whether a provider reads images has to be true or false", () => {
+    const provider = (images: string) => `[providers.p]\nbase_url = "https://x.test/v1"\nmodel = "m"\nkey_env = "K"\nimages = ${images}`;
+    assert.equal(parseConfig(provider("true")).providers.p?.images, true);
+    assert.equal(parseConfig(provider("false")).providers.p?.images, false);
+    refuses(provider('"yes"'), /images must be true or false/);
   });
   it("the arguments of an MCP server are a list of texts", () => {
     refuses('[mcp.servers.x]\ncommand = "node"\nargs = "a b"', /args/);
