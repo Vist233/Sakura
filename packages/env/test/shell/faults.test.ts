@@ -1,11 +1,13 @@
 // Trouble that really happens: a process killed without warning, files that disappear, output that does not stop. The bar, written before the run: every call
 // still ends, the next command still runs, nothing is left running that should not be. Kind of test: simulated world (real bash).
-import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createShell, listJobs, stopJob } from "../../src/shell/index.ts";
 import type { Shell } from "../../src/shell/index.ts";
+import { createRemoteMachine } from "../../src/shell/remote-machine.ts";
+import { localRunner, makeShell } from "./support.ts";
 
 let dir: string;
 let jobs: string;
@@ -95,5 +97,29 @@ describe("faults", () => {
     await spawned.wait();
     spawned.kill();
     expect(alive(spawned.pid)).toBe(false);
+  });
+});
+
+// Found by a review that changed the code and looked for tests that stayed green (mutations RM3 and RM21 of the second review).
+describe("the remote machine: what a review's mutations showed was not watched", () => {
+  it("lists only files in listFiles, not directories", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "listing-"));
+    await mkdir(join(dir, "sub"));
+    await writeFile(join(dir, "a.txt"), "x");
+    const machine = createRemoteMachine(localRunner(), dir);
+    expect(await machine.listFiles(dir)).toEqual(["a.txt"]);
+    expect(await machine.listDirectories(dir)).toEqual(["sub"]);
+    machine.dispose?.();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("keeps the output of a command readable by its owner only", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "private-"));
+    const shell = makeShell("remote", { cwd: dir, jobsDir: join(dir, "jobs") });
+    const handle = shell.spawn("echo secret; sleep 0.3", {});
+    await handle.wait();
+    expect((await stat(handle.outputFile)).mode & 0o077).toBe(0);
+    await shell.dispose();
+    await rm(dir, { recursive: true, force: true });
   });
 });
