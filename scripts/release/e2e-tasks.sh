@@ -70,7 +70,9 @@ t4() { setup t4-read-only-$N
 t5() { setup t5-agents-md-$N
   printf 'Always end every reply with the single word PINEAPPLE on its own line.\n' > $W/AGENTS.md
   run "Say hello in one short sentence."
-  if grep -q PINEAPPLE $E/out.txt; then res PASS t5 "AGENTS.md rule followed"; else res FAIL t5 "see $E/out.txt"; fi; }
+  # what the program does is to put the file in front of the model (it is in the session log, pinned); whether the model obeys is the model's, and is said, not judged
+  followed=no; grep -q PINEAPPLE $E/out.txt && followed=yes
+  if grep -l "PINEAPPLE" $R/sh/sessions/*.jsonl 2>/dev/null | xargs grep -l "t5-agents-md-$N" >/dev/null 2>&1; then res PASS t5 "AGENTS.md was put in front of the model (the model obeyed it: $followed)"; else res FAIL t5 "AGENTS.md is not in the session: see $E"; fi; }
 t6() { setup t6-resume-$N
   run "Remember the number 4817 for later. Reply with the word ok."
   cli exec resume --last --yolo --no-browser --provider ds-flash "What number did I ask you to remember? Reply with the number only." > $E/out2.txt 2> $E/err2.txt

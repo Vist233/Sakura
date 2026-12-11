@@ -49,10 +49,20 @@ for (let attempt = 0; attempt < 4; attempt++) {
   if (remote(python("ls -la /content/repo.tgz | awk '{print $5}'")).trim().match(/^\d+$/)) break;
 }
 
+// the browser package is a fixed-version dependency of sakuracode, and the version of this tree may not be on the registry yet (it is published first, by the owner): it goes up from
+// the sibling repository, packed, and the install in code/ takes it from there
+const toolsDirectory = join(process.cwd(), "..", "agent-tools");
+const packed = spawnSync("npm", ["pack", "--pack-destination", work], { cwd: toolsDirectory, encoding: "utf8" }).stdout.trim().split("\n").at(-1);
+if (!packed) throw new Error("could not pack ../agent-tools (the browser package)");
+for (let attempt = 0; attempt < 4; attempt++) {
+  sh("colab", ["upload", "-s", session, join(work, packed), "/content/tools.tgz"]);
+  if (remote(python("ls -la /content/tools.tgz | awk '{print $5}'")).trim().match(/^\d+$/)) break;
+}
+
 const steps = [
   [
     "unpack and install",
-    "rm -rf /content/repo && mkdir /content/repo && cd /content/repo && tar xzf ../repo.tgz 2>/dev/null; npm install --no-audit --no-fund 2>&1 | tail -1; (cd code && npm install --no-audit --no-fund 2>&1 | tail -1)",
+    "rm -rf /content/repo && mkdir /content/repo && cd /content/repo && tar xzf ../repo.tgz 2>/dev/null; npm install --no-audit --no-fund 2>&1 | tail -1; (cd code && rm -f package-lock.json && sed -i 's#\"sakura-agent-tools\": \"[^\"]*\"#\"sakura-agent-tools\": \"file:/content/tools.tgz\"#' package.json && npm install --no-audit --no-fund 2>&1 | tail -1)",
   ],
   [
     "env, tools and kernel tests",

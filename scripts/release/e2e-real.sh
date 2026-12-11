@@ -68,7 +68,7 @@ s7() { setup s7-timelimit
   cli exec --yolo --no-browser --provider ds-flash --time-limit 25 --json "Call your bash tool once with this command and no timeout parameter: python3 -c 'import time; time.sleep(120)' . Then say what happened." > $E/events.jsonl 2> $E/err.txt; sleep 1
   if tool_ends | grep -q 'time left' && ! alive "time.sleep(120)"; then res PASS s7 "capped by the time left: interrupted, said so, no process left"; else res FAIL s7 "see $E/events.jsonl"; fi; pkill -f "time.sleep(120)" 2>/dev/null; }
 # S8: --docker with the real model: the commands run in the container and the default-on browser is quiet
-s8() { setup s8-docker
+s8() { docker info >/dev/null 2>&1 || { res SKIP s8 "docker is not running on this machine (real container not run)"; return; }; setup s8-docker
   docker rm -f sk-e2e >/dev/null 2>&1; docker run -d --name sk-e2e node:22-slim sleep 600 >/dev/null 2>&1
   cli exec --yolo --provider ds-flash --docker sk-e2e --cwd /tmp --json "Make two separate bash calls. Call 1: cd /usr && export X=in-container && cat /etc/os-release | head -1 . Call 2: pwd && echo \$X && hostname . Then reply done." > $E/events.jsonl 2> $E/err.txt
   t=$(tool_ends); cid=$(docker ps -q -f name=sk-e2e | head -c 12)
@@ -82,7 +82,7 @@ sig() { name=$1; sg=$2; n1=$3; n2=$4; setup $name
 s10() { sig s10-sigint INT 95 63; }
 s11() { sig s11-sighup HUP 96 64; }
 # S12: --docker, a command in the background is left running in the container when the CLI ends, and its output goes on into its file there
-s12() { setup s12-docker-bg
+s12() { docker info >/dev/null 2>&1 || { res SKIP s12 "docker is not running on this machine (docker background not run)"; return; }; setup s12-docker-bg
   docker rm -f sk-e2e >/dev/null 2>&1; docker run -d --name sk-e2e node:22-slim sleep 600 >/dev/null 2>&1
   cli exec --yolo --provider ds-flash --docker sk-e2e --cwd /tmp --json "Call your bash tool with background true for exactly this command: sleep 6; echo finished-in-container > /tmp/bg-done.txt . Then reply the word started and stop." > $E/events.jsonl 2> $E/err.txt
   gone=$(docker exec sk-e2e bash -c 'test -f /tmp/bg-done.txt && echo yes || echo no')

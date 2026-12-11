@@ -51,6 +51,8 @@ const release = [
   step("mutations (each rule put back must make a test fail)", "node scripts/mutate.mjs"),
   step(`red on base (${base})`, `sh scripts/red-on-base.sh ${base}`),
   step("formal models (TLA+)", "sh formal/check.sh", {}, has("java") ? undefined : "java is not here"),
+  step("speed and memory (the packages)", "npm run test:perf"),
+  step("speed and memory (the program, the scripted model)", "npm --prefix code run test:perf"),
   step("soak (500 conversations)", "npx vitest run packages/agent/test/soak-tool-calls.test.ts", { SAKURA_SOAK: "1" }),
   ...[11, 12, 13].map((seed) =>
     step(`long fuzz and differential, seed ${seed}`, "npx vitest run packages/env/test/shell/fuzz.test.ts packages/env/test/shell/differential.test.ts", {
