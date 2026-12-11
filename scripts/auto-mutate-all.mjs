@@ -15,7 +15,7 @@ const targets = JSON.parse(readFileSync(new URL("./mutation-targets.json", impor
 const summary = [];
 for (const target of targets) {
   const started = Date.now();
-  const result = spawnSync("node", ["scripts/auto-mutate.mjs", target.file, target.tests, "--limit", String(target.limit ?? 40), "--cwd", tree], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const result = spawnSync("node", [new URL("./auto-mutate.mjs", import.meta.url).pathname, target.file, target.tests, "--limit", String(target.limit ?? 40), "--cwd", target.cwd ? `${tree}/${target.cwd}` : tree, "--runner", target.runner ?? "vitest"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   const report = `${result.stdout}${result.stderr}`;
   writeFileSync(join(directory, `${target.file.replaceAll("/", "__")}.txt`), report);
   const line = report.split("\n").find((text) => / of \d+ caught/.test(text)) ?? "no result (the tests do not pass before a change, or the run failed)";

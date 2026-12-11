@@ -1,34 +1,243 @@
 [
-  { "file": "packages/kernel/src/compaction.ts", "tests": "packages/kernel" },
-  { "file": "packages/kernel/src/goal.ts", "tests": "packages/kernel" },
-  { "file": "packages/kernel/src/hooks.ts", "tests": "packages/kernel" },
-  { "file": "packages/kernel/src/usage.ts", "tests": "packages/kernel" },
-  { "file": "packages/kernel/src/loop.ts", "tests": "packages/kernel", "limit": 60 },
-  { "file": "packages/llm/src/chat/retry.ts", "tests": "packages/llm" },
-  { "file": "packages/llm/src/chat/errors.ts", "tests": "packages/llm" },
-  { "file": "packages/llm/src/chat/request.ts", "tests": "packages/llm" },
-  { "file": "packages/llm/src/chat/stream.ts", "tests": "packages/llm" },
-  { "file": "packages/session/src/projection.ts", "tests": "packages/session" },
-  { "file": "packages/session/src/file-log.ts", "tests": "packages/session" },
-  { "file": "packages/session/src/tree.ts", "tests": "packages/session" },
-  { "file": "packages/session/src/fork.ts", "tests": "packages/session" },
-  { "file": "packages/plugins/tools/src/edit-match.ts", "tests": "packages/plugins/tools" },
-  { "file": "packages/plugins/tools/src/artifacts.ts", "tests": "packages/plugins/tools" },
-  { "file": "packages/plugins/tools/src/builtin/bash.ts", "tests": "packages/plugins/tools" },
-  { "file": "packages/plugins/tools/src/builtin/read.ts", "tests": "packages/plugins/tools" },
-  { "file": "packages/plugins/tools/src/builtin/edit.ts", "tests": "packages/plugins/tools" },
-  { "file": "packages/plugins/limits/src/index.ts", "tests": "packages/plugins/limits" },
-  { "file": "packages/plugins/limits/src/cost.ts", "tests": "packages/plugins/limits" },
-  { "file": "packages/plugins/resilience/src/index.ts", "tests": "packages/plugins/resilience" },
-  { "file": "packages/plugins/memory/src/index.ts", "tests": "packages/plugins/memory" },
-  { "file": "packages/plugins/skills/src/index.ts", "tests": "packages/plugins/skills" },
-  { "file": "packages/plugins/review/src/policy.ts", "tests": "packages/plugins/review" },
-  { "file": "packages/plugins/review/src/hard-rules.ts", "tests": "packages/plugins/review" },
-  { "file": "packages/plugins/review/src/chain.ts", "tests": "packages/plugins/review" },
-  { "file": "packages/plugins/redaction/src/engine.ts", "tests": "packages/plugins/redaction" },
-  { "file": "packages/plugins/redaction/src/restore.ts", "tests": "packages/plugins/redaction" },
-  { "file": "packages/plugins/toolset/src/bm25.ts", "tests": "packages/plugins/toolset" },
-  { "file": "packages/plugins/toolset/src/search.ts", "tests": "packages/plugins/toolset" },
-  { "file": "packages/env/src/confine.ts", "tests": "packages/env/test/confine.test.ts" },
-  { "file": "packages/agent/src/compose.ts", "tests": "packages/agent" }
+ {
+  "file": "packages/kernel/src/compaction.ts",
+  "tests": "packages/kernel"
+ },
+ {
+  "file": "packages/kernel/src/goal.ts",
+  "tests": "packages/kernel"
+ },
+ {
+  "file": "packages/kernel/src/hooks.ts",
+  "tests": "packages/kernel"
+ },
+ {
+  "file": "packages/kernel/src/usage.ts",
+  "tests": "packages/kernel"
+ },
+ {
+  "file": "packages/kernel/src/loop.ts",
+  "tests": "packages/kernel",
+  "limit": 60
+ },
+ {
+  "file": "packages/llm/src/chat/retry.ts",
+  "tests": "packages/llm"
+ },
+ {
+  "file": "packages/llm/src/chat/errors.ts",
+  "tests": "packages/llm"
+ },
+ {
+  "file": "packages/llm/src/chat/request.ts",
+  "tests": "packages/llm"
+ },
+ {
+  "file": "packages/llm/src/chat/stream.ts",
+  "tests": "packages/llm"
+ },
+ {
+  "file": "packages/session/src/projection.ts",
+  "tests": "packages/session"
+ },
+ {
+  "file": "packages/session/src/file-log.ts",
+  "tests": "packages/session"
+ },
+ {
+  "file": "packages/session/src/tree.ts",
+  "tests": "packages/session"
+ },
+ {
+  "file": "packages/session/src/fork.ts",
+  "tests": "packages/session"
+ },
+ {
+  "file": "packages/plugins/tools/src/edit-match.ts",
+  "tests": "packages/plugins/tools"
+ },
+ {
+  "file": "packages/plugins/tools/src/artifacts.ts",
+  "tests": "packages/plugins/tools"
+ },
+ {
+  "file": "packages/plugins/tools/src/builtin/bash.ts",
+  "tests": "packages/plugins/tools"
+ },
+ {
+  "file": "packages/plugins/tools/src/builtin/read.ts",
+  "tests": "packages/plugins/tools"
+ },
+ {
+  "file": "packages/plugins/tools/src/builtin/edit.ts",
+  "tests": "packages/plugins/tools"
+ },
+ {
+  "file": "packages/plugins/limits/src/index.ts",
+  "tests": "packages/plugins/limits"
+ },
+ {
+  "file": "packages/plugins/limits/src/cost.ts",
+  "tests": "packages/plugins/limits"
+ },
+ {
+  "file": "packages/plugins/resilience/src/index.ts",
+  "tests": "packages/plugins/resilience"
+ },
+ {
+  "file": "packages/plugins/memory/src/index.ts",
+  "tests": "packages/plugins/memory"
+ },
+ {
+  "file": "packages/plugins/skills/src/index.ts",
+  "tests": "packages/plugins/skills"
+ },
+ {
+  "file": "packages/plugins/review/src/policy.ts",
+  "tests": "packages/plugins/review"
+ },
+ {
+  "file": "packages/plugins/review/src/hard-rules.ts",
+  "tests": "packages/plugins/review"
+ },
+ {
+  "file": "packages/plugins/review/src/chain.ts",
+  "tests": "packages/plugins/review"
+ },
+ {
+  "file": "packages/plugins/redaction/src/engine.ts",
+  "tests": "packages/plugins/redaction"
+ },
+ {
+  "file": "packages/plugins/redaction/src/restore.ts",
+  "tests": "packages/plugins/redaction"
+ },
+ {
+  "file": "packages/plugins/toolset/src/bm25.ts",
+  "tests": "packages/plugins/toolset"
+ },
+ {
+  "file": "packages/plugins/toolset/src/search.ts",
+  "tests": "packages/plugins/toolset"
+ },
+ {
+  "file": "packages/env/src/confine.ts",
+  "tests": "packages/env/test/confine.test.ts"
+ },
+ {
+  "file": "packages/agent/src/compose.ts",
+  "tests": "packages/agent"
+ },
+ {
+  "file": "src/background-tasks.ts",
+  "tests": "test/background-tasks.test.ts",
+  "cwd": "code",
+  "runner": "node",
+  "limit": 40
+ },
+ {
+  "file": "src/status-line.ts",
+  "tests": "test/status-line.test.ts",
+  "cwd": "code",
+  "runner": "node",
+  "limit": 40
+ },
+ {
+  "file": "src/slash-commands.ts",
+  "tests": "test/slash-commands.test.ts",
+  "cwd": "code",
+  "runner": "node",
+  "limit": 40
+ },
+ {
+  "file": "src/browser.ts",
+  "tests": "test/browser.test.ts",
+  "cwd": "code",
+  "runner": "node",
+  "limit": 40
+ },
+ {
+  "file": "src/permissions.ts",
+  "tests": "test/permissions.test.ts test/permissions-fuzz.test.ts",
+  "cwd": "code",
+  "runner": "node",
+  "limit": 40
+ },
+ {
+  "file": "src/config.ts",
+  "tests": "test/config.test.ts",
+  "cwd": "code",
+  "runner": "node",
+  "limit": 40
+ },
+ {
+  "file": "src/toml.ts",
+  "tests": "test/toml.test.ts",
+  "cwd": "code",
+  "runner": "node",
+  "limit": 40
+ },
+ {
+  "file": "src/thinking.ts",
+  "tests": "test/thinking.test.ts",
+  "cwd": "code",
+  "runner": "node",
+  "limit": 40
+ },
+ {
+  "file": "src/session-store.ts",
+  "tests": "test/session-store.test.ts",
+  "cwd": "code",
+  "runner": "node",
+  "limit": 40
+ },
+ {
+  "file": "src/transcript.ts",
+  "tests": "test/transcript.test.ts",
+  "cwd": "code",
+  "runner": "node",
+  "limit": 40
+ },
+ {
+  "file": "src/run-driver.ts",
+  "tests": "test/run-driver.test.ts test/run-driver-phase.test.ts",
+  "cwd": "code",
+  "runner": "node",
+  "limit": 40
+ },
+ {
+  "file": "src/schedule.ts",
+  "tests": "test/schedule.test.ts",
+  "cwd": "code",
+  "runner": "node",
+  "limit": 40
+ },
+ {
+  "file": "src/reports.ts",
+  "tests": "test/reports.test.ts",
+  "cwd": "code",
+  "runner": "node",
+  "limit": 40
+ },
+ {
+  "file": "src/markdown.ts",
+  "tests": "test/markdown.test.ts",
+  "cwd": "code",
+  "runner": "node",
+  "limit": 40
+ },
+ {
+  "file": "src/exec-mode.ts",
+  "tests": "test/exec-mode.test.ts",
+  "cwd": "code",
+  "runner": "node",
+  "limit": 40
+ },
+ {
+  "file": "src/context-estimate.ts",
+  "tests": "test/context-estimate.test.ts",
+  "cwd": "code",
+  "runner": "node",
+  "limit": 40
+ }
 ]
