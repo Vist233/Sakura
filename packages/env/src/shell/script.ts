@@ -18,6 +18,13 @@ export interface ScriptOptions {
  */
 export function commandScript({ jobDir, stateIn, stateOut, cwd }: ScriptOptions): string {
   const end = quote(`${jobDir}/end`);
+  const save = stateOut
+    ? [
+        // the names of the helpers are the shell's own, however the command redefined them (a function called mv or printf is the user's, not ours)
+        `  unset -f mv grep printf cat export declare 2>/dev/null; unset -f __sakura_done; umask 077`,
+        `  { builtin printf 'cd -- %q\\n' "$PWD"; builtin export -p | LC_ALL=C command -p grep -a -v -E '^declare -x (SHELLOPTS|BASHOPTS|PPID|UID|EUID|_|BASH_[A-Z_]*|OLDPWD)=' ; builtin declare -f; } > ${quote(`${stateOut}.tmp`)} 2>/dev/null && command -p mv -f ${quote(`${stateOut}.tmp`)} ${quote(stateOut)} || builtin printf '\\n[The directory, variables and functions of this command could not be saved.]\\n'`,
+      ]
+    : [];
   const lines = [
     "set -P",
     ...(stateIn ? [`. ${quote(stateIn)} 2>/dev/null`] : []),
@@ -25,19 +32,17 @@ export function commandScript({ jobDir, stateIn, stateOut, cwd }: ScriptOptions)
     "__sakura_done() {",
     "  __sakura_code=$?",
     "  trap - EXIT",
-    ...(stateOut
-      ? [
-          `  unset -f __sakura_done; umask 077`,
-          `  { printf 'cd -- %q\\n' "$PWD"; export -p | grep -v -E '^declare -x (SHELLOPTS|BASHOPTS|PPID|UID|EUID|_|BASH_[A-Z_]*|OLDPWD)=' ; declare -f; } > ${quote(`${stateOut}.tmp`)} 2>/dev/null && mv -f ${quote(`${stateOut}.tmp`)} ${quote(stateOut)}`,
-        ]
-      : []),
-    `  printf '%s' "$__sakura_code" > ${quote(`${jobDir}/end.tmp`)} && mv -f ${quote(`${jobDir}/end.tmp`)} ${end}`,
+    ...save,
+    `  builtin printf '%s' "$__sakura_code" > ${quote(`${jobDir}/end.tmp`)} && command -p mv -f ${quote(`${jobDir}/end.tmp`)} ${end}`,
     "}",
     "trap __sakura_done EXIT",
     "trap 'exit 143' TERM",
     "trap 'exit 130' INT",
     ...(cwd !== undefined ? [`cd -- ${quote(cwd)} || exit 1`] : []),
     `. ${quote(`${jobDir}/cmd.sh`)}`,
+    // the end is run here too, not only by the trap: a command that sets a trap of its own on EXIT would otherwise take ours away
+    "__sakura_done",
+    'exit "$__sakura_code"',
   ];
   return `${lines.join("\n")}\n`;
 }

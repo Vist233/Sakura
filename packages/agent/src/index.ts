@@ -300,7 +300,7 @@ async function assemble(config: AgentConfig, env: Environment, connection: Await
     close: async () => {
       waker.close();
       await connection?.close();
-      await env.dispose(); // stops commands that are still running in the background
+      await env.dispose(); // stops the commands the session is waiting for; commands in the background are left running (the environment decides)
       await Promise.all(childLogs.map((log) => log.close()));
       await fileLog?.close();
     },

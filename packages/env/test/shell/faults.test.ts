@@ -62,7 +62,7 @@ describe("faults", () => {
     await sleep(200);
     await rm(jobs, { recursive: true, force: true });
     const result = await running;
-    expect(result.exitCode === 0 || result.exitCode === null).toBe(true);
+    expect([0, null]).toContain(result.exitCode); // what matters is that the call ends, with no exit code of its own if its file went
     expect((await shell.exec("echo after", {})).output).toBe("after\n");
   });
 

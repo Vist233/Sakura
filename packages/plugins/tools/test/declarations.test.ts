@@ -196,8 +196,8 @@ describe("bash: declaration and the wording of what it reports", () => {
       },
       required: ["command"],
     });
-    expect(declaration.description).toContain("new shell that starts where the last one ended");
-    expect(declaration.description).toContain("is moved to the background, not stopped");
+    expect(declaration.description).toContain("Commands start where the last one ended");
+    expect(declaration.description).toContain("moved to the background where the environment can do that");
   });
 
   it("softLimitFor adds the seconds of a leading sleep, fractions included, and only at the start", () => {

@@ -84,6 +84,17 @@ describe("a confined local environment", () => {
     await expect(env.readFile(join(handle.outputFile, "..", "..", "..", "etc"))).rejects.toBeInstanceOf(OutsideDirectoryError);
   });
 
+  it("lets the model read the output file of a command, but not the saved state of the shell, which holds the environment", async () => {
+    const jobsDir = join(work, "..", "jobs-confine");
+    const env = createLocalEnvironment(work, { confine: true, jobsDir });
+    await env.exec("export TOKEN=secret", {});
+    const { readdir } = await import("node:fs/promises");
+    const states = (await readdir(jobsDir)).filter((name) => name.startsWith("state-"));
+    expect(states).toHaveLength(1);
+    await expect(env.readFile(join(jobsDir, states[0]!))).rejects.toBeInstanceOf(OutsideDirectoryError);
+    await env.dispose();
+  });
+
   it("says in words what it is, so the model does not waste turns", () => {
     const env = createLocalEnvironment(work, { confine: true });
     expect(env.description).toContain(env.cwd);

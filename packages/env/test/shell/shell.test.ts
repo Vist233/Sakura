@@ -1,6 +1,6 @@
 // The shell module on this machine, with real bash: what carries from one command to the next, the move to the background, and what is left running.
 // Kind of test: simulated world (real processes, no model).
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -208,6 +208,160 @@ describe("what is left running, and what is not", () => {
   it("a foreground command that has ended leaves nothing in the list", async () => {
     await shell.exec("true", {});
     expect(listJobs(jobsDir).filter((job) => job.running)).toEqual([]);
+  });
+});
+
+describe("what the second review asked to be tested", () => {
+  it("an inherited variable that a command unsets stays unset for the next command (each starts from the saved environment, not from ours)", async () => {
+    process.env.SHELL_TEST_INHERITED = "from-the-parent";
+    try {
+      const own = createShell({ cwd: dir, jobsDir: join(dir, "inherit-jobs") });
+      expect((await own.exec('echo "[$SHELL_TEST_INHERITED]"; unset SHELL_TEST_INHERITED', {})).output).toBe("[from-the-parent]\n");
+      expect((await own.exec('echo "[$SHELL_TEST_INHERITED]"', {})).output).toBe("[]\n");
+      await own.dispose();
+    } finally {
+      delete process.env.SHELL_TEST_INHERITED;
+    }
+  });
+
+  it("makes the directory of its files private, also when it existed with wider rights", async () => {
+    const wide = join(dir, "wide-jobs");
+    await mkdir(wide, { mode: 0o755 });
+    await chmod(wide, 0o755);
+    const own = createShell({ cwd: dir, jobsDir: wide });
+    expect((await stat(wide)).mode & 0o077).toBe(0);
+    await own.dispose();
+  });
+
+  it("removes what nobody can use any more: old state files and half-written ones, ended records after a week, and leaves what is current", async () => {
+    const old = new Date(Date.now() - 3 * 24 * 3600 * 1000);
+    const week = new Date(Date.now() - 9 * 24 * 3600 * 1000);
+    await mkdir(jobsDir, { recursive: true });
+    await writeFile(join(jobsDir, "state-dead-1.sh"), "export X=1");
+    await writeFile(join(jobsDir, "state-dead-2.sh.tmp"), "half");
+    await writeFile(join(jobsDir, "state-fresh-1.sh"), "export Y=1");
+    await mkdir(join(jobsDir, "ended-old"));
+    await writeFile(
+      join(jobsDir, "ended-old", "meta.json"),
+      JSON.stringify({ id: "ended-old", pid: 999999, command: "x", cwd: "/", startedAt: week.toISOString(), startTime: "t", kind: "background", output: "", owner: "1" }),
+    );
+    await writeFile(join(jobsDir, "ended-old", "end"), "0");
+    await mkdir(join(jobsDir, "recent"));
+    await writeFile(
+      join(jobsDir, "recent", "meta.json"),
+      JSON.stringify({ id: "recent", pid: 999998, command: "x", cwd: "/", startedAt: new Date().toISOString(), startTime: "t", kind: "background", output: "", owner: "1" }),
+    );
+    for (const name of ["state-dead-1.sh", "state-dead-2.sh.tmp"]) await utimes(join(jobsDir, name), old, old);
+    await utimes(join(jobsDir, "ended-old"), week, week);
+    const own = createShell({ cwd: dir, jobsDir });
+    await sleep(500);
+    const left = await readdir(jobsDir);
+    expect(left).toContain("state-fresh-1.sh");
+    expect(left).toContain("recent");
+    expect(left).not.toContain("state-dead-1.sh");
+    expect(left).not.toContain("state-dead-2.sh.tmp");
+    expect(left).not.toContain("ended-old");
+    await own.dispose();
+  });
+
+  it("refuses an id that is not one of ours (a path, a dot)", async () => {
+    for (const id of ["../x", "a/b", "..", ".", "x y", ""]) expect(await stopJob(jobsDir, id)).toBe(false);
+  });
+});
+
+describe("what a review of the first version found", () => {
+  const stateFiles = async () => (await readdir(jobsDir).catch(() => [] as string[])).filter((name) => name.startsWith("state-"));
+
+  it("leaves no state file behind: not after dispose, not after a moved command has ended", async () => {
+    await shell.exec("export SECRET_TOKEN=abc", {});
+    expect(await stateFiles()).toHaveLength(1); // the one the next command starts from
+    const moved = await shell.exec("sleep 0.6; export MORE=1", { timeoutMs: 150, onTimeout: "background" });
+    await moved.background!.wait();
+    await sleep(100);
+    expect(await stateFiles()).toHaveLength(1); // still only that one: what the moved command saved is removed
+    const running = shell.exec("export A=1; sleep 5", {});
+    await sleep(400);
+    await shell.dispose();
+    await running;
+    await sleep(100);
+    expect(await stateFiles()).toEqual([]);
+  });
+
+  it("a command started with & goes on after its command has ended, is listed, and can be stopped by name", async () => {
+    const pid = Number((await shell.exec("sleep 301 & echo $!", {})).output.trim());
+    await shell.dispose();
+    expect(alive(pid)).toBe(true);
+    const listed = listJobs(jobsDir).filter((job) => job.running);
+    expect(listed).toHaveLength(1);
+    expect(listed[0]!.command).toBe("sleep 301 & echo $!");
+    expect(await stopJob(jobsDir, listed[0]!.id)).toBe(true);
+    await sleep(300);
+    expect(alive(pid)).toBe(false);
+  });
+
+  it("says when the command could not be started, and never treats a process number below 2 as a group", async () => {
+    const gone = join(dir, "gone");
+    await mkdir(gone);
+    const inGone = createShell({ cwd: gone, jobsDir });
+    await rm(gone, { recursive: true });
+    const result = await inGone.exec("echo hi", {});
+    expect(result.output).toContain("could not be started");
+    await mkdir(join(jobsDir, "bad-1"), { recursive: true });
+    for (const [id, pid] of [
+      ["bad-1", -1],
+      ["bad-2", 1],
+      ["bad-3", 0],
+    ] as const) {
+      await mkdir(join(jobsDir, id), { recursive: true });
+      await writeFile(
+        join(jobsDir, id, "meta.json"),
+        JSON.stringify({ id, pid, command: "x", cwd: "/", startedAt: new Date().toISOString(), startTime: "t", kind: "background", output: "", owner: "1" }),
+      );
+      expect(await stopJob(jobsDir, id)).toBe(false);
+    }
+    expect(listJobs(jobsDir).filter((job) => job.running)).toEqual([]);
+    await inGone.dispose();
+  });
+
+  it("carries the state although the command set a trap of its own, redefined mv or printf, or changed PATH", async () => {
+    await shell.exec("export A=1; mkdir t1; cd t1; trap 'echo bye' EXIT", {});
+    expect((await shell.exec('echo "$A"; basename "$PWD"', {})).output).toBe("1\nt1\n");
+    await shell.exec("mv() { echo hijacked; }; printf() { echo hijacked; }; grep() { :; }; export B=2; cd ..", {});
+    expect((await shell.exec('echo "$B"; basename "$PWD"', {})).output).toMatch(/^2\n/);
+    await shell.exec("export PATH=/nonexistent; export C=3", {});
+    expect((await shell.exec('echo "$C"', {})).output).toBe("3\n");
+  });
+
+  it("works with a jobs directory given as a relative path, from another directory", async () => {
+    const relative = `rel-jobs-${process.pid}`;
+    try {
+      const other = createShell({ cwd: dir, jobsDir: relative });
+      expect((await other.exec("echo ok; export Z=9", {})).output).toBe("ok\n");
+      expect((await other.exec("echo $Z", {})).output).toBe("9\n");
+      await other.dispose();
+    } finally {
+      await rm(relative, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps its files in a directory of its own when the shared name is not usable", async () => {
+    await writeFile(join(dir, "afile"), "x");
+    process.env.SAKURA_JOBS_DIR = join(dir, "afile", "jobs"); // cannot be made: its parent is a file
+    try {
+      const fallback = createShell({ cwd: dir });
+      expect((await fallback.exec("echo works", {})).output).toBe("works\n");
+      await fallback.dispose();
+    } finally {
+      delete process.env.SAKURA_JOBS_DIR;
+    }
+  });
+
+  it("a stop asked for twice, or after the end, does not signal a group that is not ours any more", async () => {
+    const spawned = shell.spawn("true", {});
+    await spawned.wait();
+    spawned.kill();
+    spawned.kill();
+    expect(spawned.finished).toBe(true);
   });
 });
 

@@ -71,7 +71,8 @@ export function createLocalEnvironment(cwd: string, options: LocalOptions = {}):
   const confine = options.confine === true;
   /** Where the output files of the commands of this environment are: outside the working directory, and the model is told to read them. */
   let outputRoot: string | undefined;
-  const inOutputRoot = (absolute: string): boolean => outputRoot !== undefined && isInside(outputRoot, absolute);
+  // only the output file of a command (`<dir>/<id>/out`): not the state files, which hold the environment, nor what other commands keep there
+  const inOutputRoot = (absolute: string): boolean => outputRoot !== undefined && isInside(outputRoot, absolute) && /^[A-Za-z0-9_-]+\/out$/.test(absolute.slice(outputRoot.length + 1));
   const resolvePath = (path: string): string => {
     const absolute = isAbsolute(path) ? resolve(path) : resolve(root, path);
     if (confine && !isInside(root, absolute) && !inOutputRoot(absolute)) throw new OutsideDirectoryError(absolute, root);

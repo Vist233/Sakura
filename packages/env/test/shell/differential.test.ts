@@ -65,7 +65,7 @@ afterEach(async () => {
 });
 
 /** Bash names its own script and line in an error ("script.sh: line 12: f2: command not found"): where it ran is not what is compared. */
-const plain = (text: string): string => text.replace(/^(?:[^\n]*?: line \d+: |bash: )/gm, "");
+const plain = (text: string): string => text.replace(/^(?:(?:[^\n]*?: )?line \d+: |bash: )/gm, "");
 const same = (a: { exitCode: number | null; output: string }) => ({ exitCode: a.exitCode, output: plain(a.output) });
 
 /** The whole script in one bash: each command, then a marker with its exit status. */

@@ -1,6 +1,6 @@
 // The interactive session: connects the terminal (keys in, painted lines out) to the session controller.
 // Everything that decides what a line means lives in the controller; everything about how it looks lives in the views.
-import { runningTasks, tasksReport } from "../background-tasks.ts";
+import { ownTasks, runningTasks, tasksReport } from "../background-tasks.ts";
 import { pastedImagePath } from "../images.ts";
 import { complete } from "../slash-commands.ts";
 import type { SlashCommand } from "../slash-commands.ts";
@@ -67,7 +67,7 @@ export async function runTui(options: TuiOptions): Promise<number> {
   let finish!: (code: number) => void;
   const done = new Promise<number>((resolve) => (finish = resolve));
   let lastPrinted: Block | undefined;
-  let askedAboutTasks = false;
+  let askedAboutTasks: string | undefined; // the tasks it was asked about: a different set asks again
 
   const surface: Surface = {
     changed: () => schedulePaint(),
@@ -90,9 +90,10 @@ export async function runTui(options: TuiOptions): Promise<number> {
 
   /** Leaving with background tasks running says so once, and the second try leaves: they keep running, and /tasks stop all stops them first. */
   function leave() {
-    const tasks = runningTasks();
-    if (tasks.length > 0 && !askedAboutTasks) {
-      askedAboutTasks = true;
+    const tasks = ownTasks(runningTasks());
+    const asked = tasks.map((task) => task.id).join(",");
+    if (tasks.length > 0 && askedAboutTasks !== asked) {
+      askedAboutTasks = asked;
       live.print(["", ...tasksReport(tasks).split("\n"), "", "Leave again to keep them running, or run /tasks stop all first."]);
       return;
     }

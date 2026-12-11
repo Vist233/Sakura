@@ -1,7 +1,7 @@
 // Random sequences of commands with random limits, moves to the background and stops. Every command prints lines that are known beforehand, so after each one the
 // output is checked exactly (or as a prefix when it was stopped), a moved command must end with all of its lines, and the state the later commands see must be
 // the one the last command that ended normally left. Kind of test: simulated world (real bash). Seeded: FUZZ_SEED, FUZZ_ROUNDS, FUZZ_STEPS.
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -42,12 +42,40 @@ describe("random commands, limits, moves and stops", () => {
       const shell = createShell({ cwd: dir, jobsDir: join(dir, ".jobs"), killGraceMs: 200 });
       const moved: Array<{ lines: string; handle: NonNullable<Awaited<ReturnType<typeof shell.exec>>["background"]> }> = [];
       let expectedState = "none";
+      await mkdir(join(dir, "d0"));
+      await mkdir(join(dir, "d1"));
+      let expectedDir = dir;
       try {
         for (let i = 0; i < STEPS; i++) {
           const kind = next();
           if (kind < 0.2) {
             await shell.exec(`export S=quick${i}`, {});
             expectedState = `quick${i}`;
+            continue;
+          }
+          if (kind < 0.28) {
+            const target = pick(["d0", "d1", ".."]);
+            const result = await shell.exec(`cd ${target === ".." ? '"$(dirname "$PWD")"' : join(dir, target)}`, {});
+            expect(result.exitCode).toBe(0);
+            expectedDir = target === ".." ? (expectedDir === dir ? dir : dir) : join(dir, target);
+            if (target === ".." && expectedDir === dir) await shell.exec(`cd ${dir}`, {});
+            continue;
+          }
+          if (kind < 0.33) {
+            const code = 1 + Math.floor(next() * 5);
+            const result = await shell.exec(`exit ${code}`, {});
+            expect(result.exitCode).toBe(code);
+            continue;
+          }
+          if (kind < 0.38) {
+            const result = await shell.exec("seq 1 20000", {});
+            expect(result.output).toBe(Array.from({ length: 20000 }, (_, n) => `${n + 1}\n`).join(""));
+            continue;
+          }
+          if (kind < 0.43) {
+            // what a command starts with & goes on after it: the call is not held, and the next command is not in its way
+            const result = await shell.exec("(sleep 0.3; echo late) & echo now", {});
+            expect(result.output).toBe("now\n");
             continue;
           }
           const count = 1 + Math.floor(next() * 5);
@@ -86,7 +114,7 @@ describe("random commands, limits, moves and stops", () => {
           expect(final.output.replace(NOTE, "")).toBe(lines);
         }
         const last = await shell.exec('echo "$S"; pwd', {});
-        expect(last.output).toBe(`${expectedState === "none" ? "" : expectedState}\n${dir}\n`);
+        expect(last.output).toBe(`${expectedState === "none" ? "" : expectedState}\n${expectedDir}\n`);
       } finally {
         await shell.dispose();
       }

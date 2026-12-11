@@ -76,13 +76,14 @@ export function createShell(options: ShellOptions): Shell {
   let queue: Promise<unknown> = Promise.resolve();
   let closed = false;
   const foreground = new Set<Running>();
+  const inflight = new Set<Promise<unknown>>();
   void pruneJobs(machine, jobsDir);
 
   function begin(command: string, kind: JobRecord["kind"], cwd: string | undefined, carry: boolean): Running {
     const id = `${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`;
     const dir = join(jobsDir, id);
     const stateOut = carry && carryState ? join(jobsDir, `state-${shellId}-${++stateNumber}.sh`) : undefined;
-    const record: Omit<JobRecord, "pid" | "startTime"> = { id, command, cwd: cwd ?? options.cwd, startedAt: new Date().toISOString(), kind, output: join(dir, "out") };
+    const record: Omit<JobRecord, "pid" | "startTime"> = { id, command, cwd: cwd ?? options.cwd, startedAt: new Date().toISOString(), kind, output: join(dir, "out"), owner: String(process.pid) };
     const started = machine.start({
       jobDir: dir,
       script: commandScript({ jobDir: dir, stateIn: carry && carryState ? state : undefined, stateOut, cwd }),
@@ -121,27 +122,37 @@ export function createShell(options: ShellOptions): Shell {
         running.done = true;
         const written = await machine.readText(join(dir, "end"));
         const exitCode = written !== undefined && written.trim() !== "" ? Number(written) : code;
+        if (stateOut) await machine.remove(`${stateOut}.tmp`); // a command that was killed in the middle of saving
         if (stateOut && (await machine.exists(stateOut))) {
-          if (running.moved) await machine.remove(stateOut);
+          if (running.moved || closed)
+            await machine.remove(stateOut); // the state of a command that moved is not the shell's; a closed session keeps no state
           else {
             const old = state;
             state = stateOut;
             if (old) await machine.remove(old);
           }
         }
-        return { exitCode, output: lastChars(running.output), timedOut: false };
+        // bash names the files of the script in its errors ("…/script.sh: line 3: …"): the person's command is what the model knows, so only its line stays
+        const named = new RegExp(`${dir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/(?:script|cmd)\\.sh: line (\\d+): `, "g");
+        return { exitCode, output: lastChars(running.output).replace(named, "line $1: "), timedOut: false };
       },
       kill() {
+        if (running.done && !machine.groupAlive(started.pid)) return; // nothing is left of it: the number may belong to another process now
         running.stopped = true;
         machine.signalGroup(started.pid, "TERM");
-        setTimeout(() => machine.signalGroup(started.pid, "KILL"), graceMs).unref();
+        setTimeout(() => {
+          if (machine.groupAlive(started.pid)) machine.signalGroup(started.pid, "KILL"); // a group keeps its number while anything of it lives
+        }, graceMs).unref();
       },
     };
     if (kind === "background") started.release();
     return running;
   }
 
-  /** A handle for a command that goes on without us. Follows its output (for the cap) until it ends. */
+  /**
+   * A handle for a command that goes on without us. `wait()` does not keep the process alive: the command is independent of it, and a program that only waits for
+   * the handle ends before the command does (the commands of Sakura Code are not waited for after the run).
+   */
   function handleOf(running: Running, completion: Promise<ExecResult>): ProcessHandle {
     return {
       pid: running.pid,
@@ -174,7 +185,12 @@ export function createShell(options: ShellOptions): Shell {
   async function execute(command: string, opts: ShellExecOptions): Promise<ExecResult> {
     if (closed) return { exitCode: null, output: "the shell is closed", timedOut: false };
     if (opts.signal?.aborted) return { exitCode: null, output: "", timedOut: false };
-    const running = begin(command, "foreground", opts.cwd, true);
+    let running: Running;
+    try {
+      running = begin(command, "foreground", opts.cwd, true);
+    } catch (error) {
+      return { exitCode: null, output: error instanceof Error ? error.message : String(error), timedOut: false };
+    }
     foreground.add(running);
     options.foreground?.started(running.pid);
     const ended = () => {
@@ -201,16 +217,19 @@ export function createShell(options: ShellOptions): Shell {
     if (reason === "end") {
       const result = await running.finish();
       ended();
-      await machine.remove(running.dir).catch(() => undefined);
+      // what the command started with `&` goes on after it: it is then a command of the background, found in the list and stopped by name, not lost with its files
+      if (machine.groupAlive(running.pid)) await writeRecord(machine, jobsDir, { ...running.record, kind: "background" }).catch(() => undefined);
+      else await machine.remove(running.dir).catch(() => undefined);
       return result;
     }
     await running.look();
-    if (reason === "timeout" && opts.onTimeout === "background") {
+    // an abort or a dispose that came while the output was read stops the command: it is not moved
+    if (reason === "timeout" && opts.onTimeout === "background" && !closed && !opts.signal?.aborted) {
       // not stopped: it becomes a command of the background, and the next command starts from the state this one started from
       running.moved = true;
       running.release();
       ended();
-      await writeRecord(machine, jobsDir, { ...running.record, kind: "background" });
+      await writeRecord(machine, jobsDir, { ...running.record, kind: "background" }).catch(() => undefined); // not listed, but it goes on and its end is still reported
       const completion = follow(running);
       return { exitCode: null, output: lastChars(running.output), timedOut: false, background: handleOf(running, completion) };
     }
@@ -229,18 +248,24 @@ export function createShell(options: ShellOptions): Shell {
     exec(command, opts = {}) {
       const result = queue.then(() => execute(command, opts));
       queue = result.catch(() => undefined);
+      inflight.add(result);
+      void result.finally(() => inflight.delete(result)).catch(() => undefined);
       return result;
     },
     spawn(command, opts) {
       const running = begin(command, "background", opts.cwd, false);
-      if (opts.signal?.aborted) running.kill();
-      opts.signal?.addEventListener("abort", () => running.kill(), { once: true });
-      return handleOf(running, follow(running));
+      const completion = follow(running);
+      const stop = () => running.kill();
+      if (opts.signal?.aborted) stop();
+      else opts.signal?.addEventListener("abort", stop, { once: true });
+      void completion.finally(() => opts.signal?.removeEventListener("abort", stop)).catch(() => undefined);
+      return handleOf(running, completion);
     },
     async dispose() {
       closed = true;
       for (const running of [...foreground]) running.kill();
       await Promise.all([...foreground].map((running) => running.exited));
+      await Promise.allSettled([...inflight]); // each one removes what it made
       if (state) await machine.remove(state);
       state = undefined;
     },

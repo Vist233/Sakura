@@ -32,9 +32,9 @@ export function createBashTool(options: BashOptions = {}): Tool {
       "Execute a shell command in the current working directory. Returns stdout, stderr and the exit code. " +
       "Output is truncated to the last 2000 lines or 50KB, whichever is hit first; if truncated, the full output is saved to a file and its path is shown. " +
       "Commands run without a terminal and cannot read input: always use non-interactive flags. " +
-      "Each command runs in a new shell that starts where the last one ended: the directory, exported variables and functions carry over to the next command; variables that were not exported, shell options and traps do not. " +
-      `A command that is still running after ${softBase / 1000} seconds is moved to the background, not stopped: you get its process id and output file, you can go on with other commands, and you are told when it ends. A command that is still running when the time left for the run is used up is interrupted. Use \`background: true\` to start a server or a long job at once. ` +
-      "Set `background: true` to start a server or a long job and return at once; you are told when it ends. " +
+      "Commands start where the last one ended: the directory, exported variables and functions carry over to the next command; variables that were not exported do not (the description of where commands run says more). " +
+      `A command that is still running after ${softBase / 1000} seconds is moved to the background where the environment can do that: it is not stopped, you get its process id and output file, you can go on with other commands, and you are told when it ends; where it cannot, the command is interrupted and what it printed so far is returned. A command that is still running when the time left for the run is used up is interrupted. ` +
+      "Set `background: true` to start a server or a long job at once. A background command keeps running when the session ends, and so does what a command starts with `&`. " +
       "To wait for something, run `sleep N`; a command that starts with `sleep N` gets N extra seconds. " +
       `Optional \`timeout\` (seconds) replaces the ${softBase / 1000} seconds: the command is interrupted when it is reached. ` +
       "The exit code belongs to the shell command. For a job owned by another service, record its ID and check its own exit status. " +
@@ -59,7 +59,7 @@ export function createBashTool(options: BashOptions = {}): Tool {
         const wake = optionalBoolean(args, "wake");
         if (background) return await startInBackground(command, wake, timeout, { env, signal, watch });
 
-        // in the foreground the command runs in the environment's shell that stays; one that runs too long is interrupted and what it printed is returned
+        // in the foreground: a command that runs too long is moved to the background by an environment that can (and is told when it ends), or is interrupted with what it printed
         const wanted = timeout !== undefined ? Math.round(timeout * 1000) : softLimitFor(command, softBase);
         const left = options.remainingMs?.();
         const limitMs = left === undefined ? wanted : Math.min(wanted, Math.max(1000, left));

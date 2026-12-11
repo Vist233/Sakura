@@ -56,8 +56,8 @@ const MUTATIONS = [
   {
     id: "SHELL-1 a command with a time limit of its own is moved to the background instead of stopped",
     file: "packages/env/src/shell/run.ts",
-    from: 'if (reason === "timeout" && opts.onTimeout === "background") {',
-    to: 'if (reason === "timeout") {',
+    from: 'if (reason === "timeout" && opts.onTimeout === "background" && !closed && !opts.signal?.aborted) {',
+    to: 'if (reason === "timeout" && !closed && !opts.signal?.aborted) {',
     tests: ["packages/env/test/shell/shell.test.ts", "packages/env/test/shell/interleaving.test.ts"],
   },
   {
@@ -77,7 +77,7 @@ const MUTATIONS = [
   {
     id: "SHELL-4 a task is stopped without checking that the process is the one that was recorded",
     file: "packages/env/src/shell/jobs.ts",
-    from: "  if (machine.startTime(record.pid) !== (options.expectedStart ?? record.startTime)) return false;",
+    from: "  if (machine.isAlive(record.pid) && machine.startTime(record.pid) !== (options.expectedStart ?? record.startTime)) return false;",
     to: "",
     tests: ["packages/env/test/shell/shell.test.ts"],
   },
@@ -94,6 +94,34 @@ const MUTATIONS = [
     from: "const moves = timeout === undefined && !capped;",
     to: "const moves = false;",
     tests: ["packages/plugins/tools/test/background.test.ts", "packages/plugins/tools/test/declarations.test.ts"],
+  },
+  {
+    id: "SHELL-7 a command in the background is not stopped when its output passes the size limit",
+    file: "packages/env/src/shell/run.ts",
+    from: "        if (running.size > cap && !running.stopped) {",
+    to: "        if (false) {",
+    tests: ["packages/env/test/shell/faults.test.ts"],
+  },
+  {
+    id: "SHELL-8 each command inherits the environment of the host, so an unset variable comes back",
+    file: "packages/env/src/shell/run.ts",
+    from: "      clean: carry && carryState && state !== undefined,",
+    to: "      clean: false,",
+    tests: ["packages/env/test/shell/shell.test.ts"],
+  },
+  {
+    id: "SHELL-9 a confined environment may read any file of the jobs directory, the saved state included",
+    file: "packages/env/src/local.ts",
+    from: "isInside(outputRoot, absolute) && /^[A-Za-z0-9_-]+\\/out$/.test(absolute.slice(outputRoot.length + 1));",
+    to: "isInside(outputRoot, absolute);",
+    tests: ["packages/env/test/confine.test.ts"],
+  },
+  {
+    id: "SHELL-10 a stopped command does not take what it started with it",
+    file: "packages/env/src/shell/run.ts",
+    from: '        machine.signalGroup(started.pid, "TERM");\n        setTimeout(() => {',
+    to: '        process.kill(started.pid, "SIGTERM");\n        setTimeout(() => {',
+    tests: ["packages/env/test/shell/shell.test.ts"],
   },
   {
     id: "BUG-B1 next() runs the inner chain again on every call",

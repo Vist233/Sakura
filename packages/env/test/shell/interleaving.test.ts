@@ -14,6 +14,7 @@ interface Fake {
   end(pid: number, code?: number): void;
   alive(): number[];
   statePath(pid: number): string | undefined;
+  files(): string[];
 }
 
 function fakeMachine(): Fake {
@@ -37,6 +38,7 @@ function fakeMachine(): Fake {
     },
     alive: () => [...ends.keys()].filter((pid) => !ended.has(pid)),
     statePath: (pid) => stateOf.get(pid),
+    files: () => [...files.keys()],
     machine: undefined as unknown as Machine,
   };
   fake.machine = {
@@ -56,6 +58,7 @@ function fakeMachine(): Fake {
       if (signal === "KILL") fake.end(pid, 137);
     },
     isAlive: (pid) => !ended.has(pid),
+    groupAlive: (pid) => !ended.has(pid),
     startTime: () => "t",
     readFrom: async () => ({ bytes: new Uint8Array(0), size: 0, skipped: false }),
     readText: async (path) => files.get(path),
@@ -65,6 +68,7 @@ function fakeMachine(): Fake {
       for (const key of [...files.keys()]) if (key === path || key.startsWith(`${path}/`)) files.delete(key);
     },
     listDirectories: async () => [],
+    listFiles: async () => [],
     ageSeconds: async () => 0,
   };
   return fake;
@@ -150,6 +154,9 @@ describe("the orders in which a command's end, its limit, an abort and a dispose
         expect(order.includes("dispose")).toBe(true);
         expect(two.output).toBe("the shell is closed");
       }
+      // no state file is left behind: at most the one the next command would start from, and none after a dispose
+      const states = fake.files().filter((name) => /\/state-[^/]*\.sh$/.test(name));
+      expect(states.length, `state files left: ${states.join(", ")}`).toBeLessThanOrEqual(order.includes("dispose") ? 0 : 1);
       // after a dispose nothing that the session waits for is left running: each such process was signalled (the one that moved is left alone, on purpose)
       if (order.includes("dispose")) {
         const afterDispose = order.indexOf("dispose");

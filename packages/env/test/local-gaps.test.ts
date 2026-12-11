@@ -22,7 +22,7 @@ describe("local environment: failures", () => {
     const result = await env.exec("echo hi", { cwd: "missing-directory" });
     expect(result.exitCode).toBe(1);
     expect(result.output).toContain("No such file or directory");
-    expect(result.output).not.toContain("hi");
+    expect(result.output).not.toMatch(/^hi$/m); // the command did not run (its output would be a line of its own)
   });
 
   it("a signal that is already aborted stops the command at once", async () => {

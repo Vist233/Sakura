@@ -28,6 +28,8 @@ export interface Machine {
   /** Sends a signal to the process group of `pid`, which is also the group of what the command started. */
   signalGroup(pid: number, signal: "TERM" | "KILL"): void;
   isAlive(pid: number): boolean;
+  /** Whether anything is still running in the process group of `pid` (a command's `&` jobs outlive its shell). */
+  groupAlive(pid: number): boolean;
   /** A string that differs when the pid has been given to another process later (the start time of the process). Undefined when it is not running. */
   startTime(pid: number): string | undefined;
   /** What the file holds from `offset` on, but at most the last `maxBytes` of it (a command can write faster than anyone reads); `skipped` says the start was left out. */
@@ -38,6 +40,8 @@ export interface Machine {
   remove(path: string): Promise<void>;
   /** The names of the directories directly inside `dir` (none if it does not exist). */
   listDirectories(dir: string): Promise<string[]>;
+  /** The names of the files directly inside `dir` (none if it does not exist). */
+  listFiles(dir: string): Promise<string[]>;
   /** Seconds since the directory was last changed. */
   ageSeconds(path: string): Promise<number>;
 }

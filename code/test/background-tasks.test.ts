@@ -4,8 +4,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { forgetTasks, leavingNote, runningTasks, tasksCommand, tasksReport } from "../src/background-tasks.ts";
-import { createLocalEnvironment } from "../src/framework.ts";
+import { forgetTasks, leavingNote, ownTasks, runningTasks, tasksCommand, tasksReport } from "../src/background-tasks.ts";
+import { createLocalEnvironment, stopJob } from "../src/framework.ts";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const NOT_ENGLISH = /[^ -~\n]/; // anything but printable ASCII and a newline
@@ -54,7 +54,7 @@ describe("background tasks", () => {
     env.spawn("sleep 31", {});
     forgetTasks();
     assert.equal(runningTasks(jobs).length, 2);
-    assert.match(await tasksCommand("stop 9", jobs), /^There is no task 9\./);
+    assert.match(await tasksCommand("stop 9", jobs), /^There is no task 9 in the list you were shown\./);
     assert.equal(await tasksCommand("stop", jobs), "Say which task to stop: `/tasks stop N` or `/tasks stop all`.");
     assert.equal(await tasksCommand("stop 1", jobs), "Stopped 1 background task.");
     await sleep(500);
@@ -64,5 +64,58 @@ describe("background tasks", () => {
     await sleep(500);
     forgetTasks();
     assert.equal(runningTasks(jobs).length, 0);
+  });
+
+  it("`/tasks stop N` means the task that was number N when it was shown, also when an earlier one has ended since", async () => {
+    const jobs = join(directory, "jobs");
+    const env = createLocalEnvironment(directory, { jobsDir: jobs });
+    env.spawn("sleep 30", {});
+    env.spawn("sleep 31", {});
+    env.spawn("sleep 32", {});
+    forgetTasks();
+    assert.match(await tasksCommand("", jobs), /3\. `sleep 32`/);
+    // the first ends by itself (here: is stopped from outside) before the person types the number
+    const [first] = runningTasks(jobs);
+    await stopJob(jobs, first!.id);
+    await sleep(400);
+    assert.equal(await tasksCommand("stop 2", jobs), "Stopped 1 background task.");
+    await sleep(500);
+    forgetTasks();
+    assert.deepEqual(
+      runningTasks(jobs)
+        .map((job) => job.command)
+        .sort(),
+      ["sleep 32"],
+    );
+    assert.match(await tasksCommand("stop 9", jobs), /^There is no task 9 in the list you were shown\./);
+  });
+
+  it("names the tasks of this session as the ones that are left when it ends, and says so for those of an earlier session", async () => {
+    const jobs = join(directory, "jobs");
+    const env = createLocalEnvironment(directory, { jobsDir: jobs });
+    env.spawn("sleep 30", {});
+    env.spawn("sleep 31", {});
+    forgetTasks();
+    const both = runningTasks(jobs);
+    const [, second] = both;
+    const { writeFile } = await import("node:fs/promises");
+    await writeFile(join(jobs, second!.id, "meta.json"), JSON.stringify({ ...second, owner: "999999" }));
+    forgetTasks();
+    const now = runningTasks(jobs);
+    assert.equal(ownTasks(now).length, 1);
+    assert.equal(ownTasks(now)[0]!.command, "sleep 30");
+    assert.match(tasksReport(now), /sleep 31`.*\(pid \d+, from an earlier session\)/);
+  });
+
+  it("copes with a directory that is not there, and with a record that is not what it should be", async () => {
+    const jobs = join(directory, "nothing-here");
+    assert.deepEqual(runningTasks(jobs), []);
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    await mkdir(join(jobs, "a"), { recursive: true });
+    await mkdir(join(jobs, "b"), { recursive: true });
+    await writeFile(join(jobs, "a", "meta.json"), "null");
+    await writeFile(join(jobs, "b", "meta.json"), "{}");
+    forgetTasks();
+    assert.deepEqual(runningTasks(jobs), []);
   });
 });

@@ -19,7 +19,8 @@ export function createLocalMachine(): Machine {
           child.once("error", () => resolve({ code: null }));
           child.once("exit", (code) => resolve({ code }));
         });
-        const pid = child.pid ?? -1;
+        if (child.pid === undefined) throw new Error(`the command could not be started (is the directory ${cwd} still there?)`);
+        const pid = child.pid;
         writeFileSync(join(jobDir, "meta.json"), meta(pid), { mode: 0o600 });
         return { pid, exited, release: () => child.unref() };
       } finally {
@@ -27,6 +28,7 @@ export function createLocalMachine(): Machine {
       }
     },
     signalGroup(pid, signal) {
+      if (!(pid > 1)) return; // never a group that is everything (-1) or ours (0), or init
       try {
         process.kill(-pid, signal === "TERM" ? "SIGTERM" : "SIGKILL");
       } catch {
@@ -34,6 +36,7 @@ export function createLocalMachine(): Machine {
       }
     },
     isAlive(pid) {
+      if (!(pid > 1)) return false;
       try {
         process.kill(pid, 0);
         return true;
@@ -41,7 +44,17 @@ export function createLocalMachine(): Machine {
         return (error as NodeJS.ErrnoException).code === "EPERM";
       }
     },
+    groupAlive(pid) {
+      if (!(pid > 1)) return false;
+      try {
+        process.kill(-pid, 0);
+        return true;
+      } catch (error) {
+        return (error as NodeJS.ErrnoException).code === "EPERM";
+      }
+    },
     startTime(pid) {
+      if (!(pid > 1)) return undefined;
       try {
         return execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || undefined;
       } catch {
@@ -81,6 +94,9 @@ export function createLocalMachine(): Machine {
     },
     async remove(path) {
       await rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    },
+    async listFiles(dir) {
+      return (await readdir(dir, { withFileTypes: true }).catch(() => [])).filter((entry) => entry.isFile()).map((entry) => entry.name);
     },
     async listDirectories(dir) {
       return (await readdir(dir, { withFileTypes: true }).catch(() => [])).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
