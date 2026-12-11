@@ -42,7 +42,10 @@ describe("tool_search", () => {
   const catalog = Array.from({ length: 8 }, (_, index) => tool(`t${index}`));
   const found = async (options: { limit?: number } = {}) => {
     let search: Tool | undefined;
-    searchPlugin({ catalog, ...options }).setup({ registerTool: (registered: Tool) => (registered.name === "tool_search" ? (search = registered) : undefined) } as never);
+    const register = (registered: Tool): void => {
+      if (registered.name === "tool_search") search = registered;
+    };
+    searchPlugin({ catalog, ...options }).setup({ registerTool: register } as never);
     const result = await search!.execute({ query: "alpha" }, {} as never);
     return result.content.map((part) => (part.type === "text" ? part.text : "")).join("");
   };

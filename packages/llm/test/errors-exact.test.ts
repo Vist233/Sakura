@@ -94,20 +94,20 @@ describe("a failed connection", () => {
     return where === "cause" ? new Error("fetch failed", { cause: inner }) : inner;
   };
   it("shows the code of the error, or of its cause (where fetch puts it), when it is a known transport code", () => {
-    expect(transportError(withCode("ECONNRESET", "error"), "request", "x").transport).toEqual({ phase: "request", code: "ECONNRESET" });
+    expect(transportError(withCode("ECONNRESET", "error"), "response_headers", "x").transport).toEqual({ phase: "response_headers", code: "ECONNRESET" });
     expect(transportError(withCode("ETIMEDOUT", "cause"), "response_stream", "x").transport).toEqual({ phase: "response_stream", code: "ETIMEDOUT" });
   });
   it("shows no code when it is not a known one, not a text, or not there, and never anything else of the cause (no address)", () => {
-    expect(transportError(withCode("ENOENT", "cause"), "request", "x").transport).toEqual({ phase: "request" });
-    expect(transportError(withCode(7, "error"), "request", "x").transport).toEqual({ phase: "request" });
-    expect(transportError(new Error("plain"), "request", "x").transport).toEqual({ phase: "request" });
-    expect(transportError("not an error", "request", "the fallback").message).toBe("the fallback");
+    expect(transportError(withCode("ENOENT", "cause"), "response_headers", "x").transport).toEqual({ phase: "response_headers" });
+    expect(transportError(withCode(7, "error"), "response_headers", "x").transport).toEqual({ phase: "response_headers" });
+    expect(transportError(new Error("plain"), "response_headers", "x").transport).toEqual({ phase: "response_headers" });
+    expect(transportError("not an error", "response_headers", "the fallback").message).toBe("the fallback");
   });
   it("is retried, except for a certificate that is wrong (it would be wrong again)", () => {
-    expect(isRetryable(transportError(withCode("ECONNRESET", "error"), "request", "x"))).toBe(true);
-    expect(isRetryable(transportError(new Error("plain"), "request", "x"))).toBe(true);
+    expect(isRetryable(transportError(withCode("ECONNRESET", "error"), "response_headers", "x"))).toBe(true);
+    expect(isRetryable(transportError(new Error("plain"), "response_headers", "x"))).toBe(true);
     for (const code of ["CERT_HAS_EXPIRED", "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "SELF_SIGNED_CERT_IN_CHAIN", "DEPTH_ZERO_SELF_SIGNED_CERT", "ERR_TLS_CERT_ALTNAME_INVALID"]) {
-      expect(isRetryable(transportError(withCode(code, "cause"), "request", "x")), code).toBe(false);
+      expect(isRetryable(transportError(withCode(code, "cause"), "response_headers", "x")), code).toBe(false);
     }
   });
   it("what is retried by its kind: a rate limit and an overload, not an auth error, a quota or an invalid request", () => {

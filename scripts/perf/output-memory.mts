@@ -18,6 +18,8 @@ for (const mb of sizes.length > 0 ? sizes : [30, 100, 300]) {
   const started = performance.now();
   const result = await shell.exec(`head -c ${mb * 1_048_576} /dev/zero | tr '\\0' 'x'; echo`, {});
   clearInterval(watching);
-  console.log(`${mb} MB: ${((performance.now() - started) / 1000).toFixed(1)} s, returned ${(result.output.length / 1048576).toFixed(1)} M characters, peak RSS growth ${(peak - before).toFixed(0)} MB`);
+  console.log(
+    `${mb} MB: ${((performance.now() - started) / 1000).toFixed(1)} s, returned ${(result.output.length / 1048576).toFixed(1)} M characters, peak RSS growth ${(peak - before).toFixed(0)} MB`,
+  );
   await shell.dispose();
 }

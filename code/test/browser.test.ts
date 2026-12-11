@@ -218,7 +218,11 @@ describe("the browser package comes with the install", () => {
       optionalDependencies?: Record<string, string>;
       dependencies?: Record<string, string>;
     };
-    assert.match(manifest.dependencies?.["sakura-agent-tools"] ?? "", /^\d+\.\d+\.\d+$/, "one fixed version (as the other dependencies), so that every install brings the browser package this release was tested with");
+    assert.match(
+      manifest.dependencies?.["sakura-agent-tools"] ?? "",
+      /^\d+\.\d+\.\d+$/,
+      "one fixed version (as the other dependencies), so that every install brings the browser package this release was tested with",
+    );
     assert.equal(manifest.optionalDependencies?.["sakura-agent-tools"], undefined, "not optional: an install without it would have no browser and say nothing");
   });
 });
