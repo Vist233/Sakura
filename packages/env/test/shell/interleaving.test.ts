@@ -42,7 +42,7 @@ function fakeMachine(): Fake {
     machine: undefined as unknown as Machine,
   };
   fake.machine = {
-    start({ jobDir, script }: MachineStart): Started {
+    async start({ jobDir, script }: MachineStart): Promise<Started> {
       const pid = nextPid++;
       dirs.set(pid, jobDir);
       const state = /'([^']*state-[^']*\.sh)\.tmp'/.exec(script)?.[1];
@@ -50,16 +50,16 @@ function fakeMachine(): Fake {
       fake.starts.push({ pid, script, at: fake.log.length });
       fake.log.push(`start ${pid}`);
       const exited = new Promise<{ code: number | null }>((resolve) => ends.set(pid, resolve));
-      return { pid, exited, release() {} };
+      return { pid, startTime: "t", exited, release() {} };
     },
-    signalGroup(pid, signal) {
+    async signalGroup(pid, signal) {
       fake.signals.push({ pid, signal });
       if (signal === "TERM") fake.end(pid, 143);
       if (signal === "KILL") fake.end(pid, 137);
     },
-    isAlive: (pid) => !ended.has(pid),
-    groupAlive: (pid) => !ended.has(pid),
-    startTime: () => "t",
+    isAlive: async (pid) => !ended.has(pid),
+    groupAlive: async (pid) => !ended.has(pid),
+    startTime: async () => "t",
     readFrom: async () => ({ bytes: new Uint8Array(0), size: 0, skipped: false }),
     readText: async (path) => files.get(path),
     writeText: async (path, text) => void files.set(path, text),

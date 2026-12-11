@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 import { join } from "node:path";
 import type { ExecResult, ProcessHandle } from "@sakura/kernel";
-import type { Machine } from "./contract.ts";
+import type { Machine, Started } from "./contract.ts";
 import { pruneJobs, writeRecord } from "./jobs.ts";
 import type { JobRecord } from "./jobs.ts";
 import { commandScript } from "./script.ts";
@@ -62,6 +62,8 @@ interface Running {
   /** The command went to the background: the state it saves at its end is not the state of the shell any more. */
   moved: boolean;
   release(): void;
+  /** The machine has started the process: its pid is known from here on (a remote machine learns it a moment after the start). */
+  ready: Promise<void>;
   /** Reads what the command has written since the last look; returns the output so far. */
   look(): Promise<string>;
   finish(): Promise<ExecResult>;
@@ -88,27 +90,34 @@ export function createShell(options: ShellOptions): Shell {
     const dir = join(jobsDir, id);
     const stateOut = carry && carryState ? join(jobsDir, `state-${shellId}-${++stateNumber}.sh`) : undefined;
     const record: Omit<JobRecord, "pid" | "startTime"> = { id, command, cwd: cwd ?? options.cwd, startedAt: new Date().toISOString(), kind, output: join(dir, "out"), owner: String(process.pid) };
-    const started = machine.start({
-      jobDir: dir,
-      script: commandScript({ jobDir: dir, stateIn: carry && carryState ? state : undefined, stateOut, cwd }),
-      command,
-      cwd: options.cwd,
-      clean: carry && carryState && state !== undefined,
-      meta: (pid) => JSON.stringify({ ...record, pid, startTime: machine.startTime(pid) }),
-    });
+    let startedPromise: Started | Promise<Started>;
+    try {
+      startedPromise = machine.start({
+        jobDir: dir,
+        script: commandScript({ jobDir: dir, stateIn: carry && carryState ? state : undefined, stateOut, cwd }),
+        command,
+        cwd: options.cwd,
+        clean: carry && carryState && state !== undefined,
+        meta: (pid, startTime) => JSON.stringify({ ...record, pid, startTime }),
+      });
+    } catch (error) {
+      startedPromise = Promise.reject(error); // a start that fails is the same for every machine: the command's own result says so
+    }
+    let startedHandle: Started | undefined;
     let decoder = new StringDecoder("utf8");
     let reading: Promise<void> = Promise.resolve();
     const running: Running = {
-      record: { ...record, pid: started.pid, startTime: machine.startTime(started.pid) },
+      record: { ...record, pid: 0, startTime: undefined },
       dir,
-      pid: started.pid,
-      exited: started.exited,
+      pid: 0,
+      exited: undefined as unknown as Promise<{ code: number | null }>,
+      ready: undefined as unknown as Promise<void>,
       output: "",
       size: 0,
       stopped: false,
       capped: false,
       moved: false,
-      release: () => started.release(),
+      release: () => startedHandle?.release(),
       done: false,
       // one look at a time: two that read from the same place would both add what they read
       look() {
@@ -143,15 +152,33 @@ export function createShell(options: ShellOptions): Shell {
         return { exitCode, output: lastChars(running.output).replace(named, "line $1: ") + note, timedOut: false };
       },
       kill() {
-        if (running.done && !machine.groupAlive(started.pid)) return; // nothing is left of it: the number may belong to another process now
         running.stopped = true;
-        machine.signalGroup(started.pid, "TERM");
-        setTimeout(() => {
-          if (machine.groupAlive(started.pid)) machine.signalGroup(started.pid, "KILL"); // a group keeps its number while anything of it lives
-        }, graceMs).unref();
+        void running.ready.then(async () => {
+          if (running.done && !(await machine.groupAlive(running.pid))) return; // nothing is left of it: the number may belong to another process now
+          await machine.signalGroup(running.pid, "TERM");
+          setTimeout(() => {
+            // a group keeps its number while anything of it lives
+            void machine.groupAlive(running.pid).then(async (alive) => {
+              if (alive) await machine.signalGroup(running.pid, "KILL");
+            });
+          }, graceMs).unref();
+        });
       },
     };
-    if (kind === "background") started.release();
+    const apply = (started: Started) => {
+      startedHandle = started;
+      running.pid = started.pid;
+      running.record = { ...record, pid: started.pid, startTime: started.startTime };
+      if (kind === "background") started.release();
+      return started;
+    };
+    // a machine that answers at once (this one) has its pid known as soon as the call returns; another one, when the start has been done
+    const startedNow = startedPromise instanceof Promise ? undefined : apply(startedPromise);
+    running.ready = startedNow ? Promise.resolve() : (startedPromise as Promise<Started>).then(apply).then(() => undefined);
+    running.exited = startedNow ? Promise.resolve(startedNow.exited) : (startedPromise as Promise<Started>).then((started) => started.exited);
+    // a start that failed is the command's own result, said by `execute`; a background command that cannot be started is said when it is waited for
+    running.ready.catch(() => undefined);
+    running.exited.catch(() => undefined);
     return running;
   }
 
@@ -191,13 +218,14 @@ export function createShell(options: ShellOptions): Shell {
   async function execute(command: string, opts: ShellExecOptions): Promise<ExecResult> {
     if (closed) return { exitCode: null, output: "the shell is closed", timedOut: false };
     if (opts.signal?.aborted) return { exitCode: null, output: "", timedOut: false };
-    let running: Running;
+    const running = begin(command, "foreground", opts.cwd, true);
+    foreground.add(running);
     try {
-      running = begin(command, "foreground", opts.cwd, true);
+      await running.ready;
     } catch (error) {
+      foreground.delete(running);
       return { exitCode: null, output: error instanceof Error ? error.message : String(error), timedOut: false };
     }
-    foreground.add(running);
     options.foreground?.started(running.pid);
     const ended = () => {
       foreground.delete(running);
@@ -231,7 +259,7 @@ export function createShell(options: ShellOptions): Shell {
       const result = await running.finish();
       ended();
       // what the command started with `&` goes on after it: it is then a command of the background, found in the list and stopped by name, not lost with its files
-      if (machine.groupAlive(running.pid)) await writeRecord(machine, jobsDir, { ...running.record, kind: "background" }).catch(() => undefined);
+      if (await machine.groupAlive(running.pid)) await writeRecord(machine, jobsDir, { ...running.record, kind: "background" }).catch(() => undefined);
       else await machine.remove(running.dir).catch(() => undefined);
       return result;
     }

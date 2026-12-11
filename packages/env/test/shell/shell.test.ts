@@ -425,7 +425,7 @@ describe("what the third review found", () => {
     process.env.LC_ALL = "de_DE.UTF-8";
     try {
       expect(listJobs(jobsDir).find((job) => job.pid === spawned.pid)!.running).toBe(true);
-      expect(createLocalMachineForTest().startTime(spawned.pid)).toBe(recorded);
+      expect(await createLocalMachineForTest().startTime(spawned.pid)).toBe(recorded);
     } finally {
       for (const [key, value] of Object.entries(before)) {
         if (value === undefined) delete process.env[key];

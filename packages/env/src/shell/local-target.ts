@@ -10,6 +10,37 @@ function withoutIdentifiers(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(env).filter(([name]) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)));
 }
 
+/** What is asked of a process on this machine, synchronously: the status bar of Sakura Code must not wait for it. */
+export const localFacts = {
+  isAlive(pid: number): boolean {
+    if (!(pid > 1)) return false;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "EPERM";
+    }
+  },
+  groupAlive(pid: number): boolean {
+    if (!(pid > 1)) return false;
+    try {
+      process.kill(-pid, 0);
+      return true;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "EPERM";
+    }
+  },
+  startTime(pid: number): string | undefined {
+    if (!(pid > 1)) return undefined;
+    try {
+      // the text of `lstart` follows the time zone and the language of whoever asks: every session must read the same one
+      return execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, TZ: "UTC", LC_ALL: "C" } }).trim() || undefined;
+    } catch {
+      return undefined;
+    }
+  },
+};
+
 export function createLocalMachine(): Machine {
   return {
     start({ jobDir, script, command, cwd, clean, meta }: MachineStart): Started {
@@ -26,13 +57,14 @@ export function createLocalMachine(): Machine {
         });
         if (child.pid === undefined) throw new Error(`the command could not be started (is the directory ${cwd} still there?)`);
         const pid = child.pid;
-        writeFileSync(join(jobDir, "meta.json"), meta(pid), { mode: 0o600 });
-        return { pid, exited, release: () => child.unref() };
+        const startTime = localFacts.startTime(pid);
+        writeFileSync(join(jobDir, "meta.json"), meta(pid, startTime), { mode: 0o600 });
+        return { pid, startTime, exited, release: () => child.unref() };
       } finally {
         closeSync(out);
       }
     },
-    signalGroup(pid, signal) {
+    async signalGroup(pid, signal) {
       if (!(pid > 1)) return; // never a group that is everything (-1) or ours (0), or init
       try {
         process.kill(-pid, signal === "TERM" ? "SIGTERM" : "SIGKILL");
@@ -40,33 +72,9 @@ export function createLocalMachine(): Machine {
         // the group is already gone
       }
     },
-    isAlive(pid) {
-      if (!(pid > 1)) return false;
-      try {
-        process.kill(pid, 0);
-        return true;
-      } catch (error) {
-        return (error as NodeJS.ErrnoException).code === "EPERM";
-      }
-    },
-    groupAlive(pid) {
-      if (!(pid > 1)) return false;
-      try {
-        process.kill(-pid, 0);
-        return true;
-      } catch (error) {
-        return (error as NodeJS.ErrnoException).code === "EPERM";
-      }
-    },
-    startTime(pid) {
-      if (!(pid > 1)) return undefined;
-      try {
-        // the text of `lstart` follows the time zone and the language of whoever asks: every session must read the same one
-        return execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, TZ: "UTC", LC_ALL: "C" } }).trim() || undefined;
-      } catch {
-        return undefined;
-      }
-    },
+    isAlive: async (pid) => localFacts.isAlive(pid),
+    groupAlive: async (pid) => localFacts.groupAlive(pid),
+    startTime: async (pid) => localFacts.startTime(pid),
     async readFrom(path, offset, maxBytes) {
       let handle: Awaited<ReturnType<typeof open>>;
       try {

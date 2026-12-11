@@ -23,7 +23,7 @@ const alive = (pid: number) => {
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "shell-faults-"));
   jobs = join(dir, "jobs");
-  shell = createShell({ cwd: dir, jobsDir: jobs, killGraceMs: 200, outputCapBytes: 200_000 });
+  shell = createShell({ cwd: dir, jobsDir: jobs, killGraceMs: 200, outputCapBytes: 300_000 });
 });
 afterEach(async () => {
   for (const job of listJobs(jobs)) await stopJob(jobs, job.id);
@@ -77,7 +77,9 @@ describe("faults", () => {
   });
 
   it("a command in the background that writes past the size limit is stopped, with a note, and does not fill the disk", async () => {
-    const moved = await shell.exec("yes", { timeoutMs: 150, onTimeout: "background" });
+    // a writer that is slow enough to be under the limit while it is in the foreground (a faster one is stopped there, which another test shows)
+    const moved = await shell.exec("while :; do head -c 20000 /dev/zero | tr '\\0' x; sleep 0.02; done", { timeoutMs: 150, onTimeout: "background" });
+    expect(moved.background).toBeDefined();
     const final = await Promise.race([moved.background!.wait(), sleep(8000).then(() => "late" as const)]);
     expect(final).not.toBe("late");
     expect((final as { output: string }).output).toContain("passed its size limit");

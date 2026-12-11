@@ -2,7 +2,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Machine } from "./contract.ts";
-import { createLocalMachine } from "./local-target.ts";
+import { createLocalMachine, localFacts } from "./local-target.ts";
 
 export interface JobRecord {
   id: string;
@@ -45,9 +45,15 @@ async function readRecord(machine: Machine, jobsDir: string, id: string): Promis
 }
 
 /** Whether the command, or anything it started, is still running. A process that is the leader must also be the one that was recorded (a pid is given out again). */
-function stillRunning(machine: Machine, record: JobRecord): boolean {
-  if (machine.isAlive(record.pid)) return machine.startTime(record.pid) === record.startTime;
+async function stillRunning(machine: Machine, record: JobRecord): Promise<boolean> {
+  if (await machine.isAlive(record.pid)) return (await machine.startTime(record.pid)) === record.startTime;
   return machine.groupAlive(record.pid);
+}
+
+/** The same, for this machine, at once: the status bar of Sakura Code must not wait. */
+function stillRunningHere(record: JobRecord): boolean {
+  if (localFacts.isAlive(record.pid)) return localFacts.startTime(record.pid) === record.startTime;
+  return localFacts.groupAlive(record.pid);
 }
 
 /** Stops a job and what it started, if it is still what was recorded. It asks the group to end, and kills it when it has not within the grace. Returns whether it was stopped. */
@@ -55,13 +61,13 @@ export async function stopJobOn(machine: Machine, jobsDir: string, id: string, o
   if (!/^[A-Za-z0-9_-]+$/.test(id)) return false;
   const record = await readRecord(machine, jobsDir, id);
   if (!record || !(record.pid > 1) || record.startTime === undefined) return false;
-  if (!stillRunning(machine, record)) return false;
-  if (machine.isAlive(record.pid) && machine.startTime(record.pid) !== (options.expectedStart ?? record.startTime)) return false;
-  machine.signalGroup(record.pid, "TERM");
+  if (!(await stillRunning(machine, record))) return false;
+  if ((await machine.isAlive(record.pid)) && (await machine.startTime(record.pid)) !== (options.expectedStart ?? record.startTime)) return false;
+  await machine.signalGroup(record.pid, "TERM");
   const until = Date.now() + (options.killGraceMs ?? 1500);
-  while (Date.now() < until && machine.groupAlive(record.pid)) await new Promise((resolve) => setTimeout(resolve, 50));
+  while (Date.now() < until && (await machine.groupAlive(record.pid))) await new Promise((resolve) => setTimeout(resolve, 50));
   // only the group that was stopped: if its leader is gone and something else has the number, it was not ours to kill
-  if (machine.groupAlive(record.pid) && (!machine.isAlive(record.pid) || machine.startTime(record.pid) === record.startTime)) machine.signalGroup(record.pid, "KILL");
+  if ((await machine.groupAlive(record.pid)) && (!(await machine.isAlive(record.pid)) || (await machine.startTime(record.pid)) === record.startTime)) await machine.signalGroup(record.pid, "KILL");
   return true;
 }
 
@@ -71,9 +77,10 @@ export async function pruneJobs(machine: Machine, jobsDir: string): Promise<void
     const dir = join(jobsDir, id);
     const record = await readRecord(machine, jobsDir, id);
     const age = await machine.ageSeconds(dir);
-    if (record && !stillRunning(machine, record) && age > SEVEN_DAYS) await machine.remove(dir);
+    const running = record ? await stillRunning(machine, record) : false;
+    if (record && !running && age > SEVEN_DAYS) await machine.remove(dir);
     else if (!record && age > 3600) await machine.remove(dir);
-    else if (record?.kind === "foreground" && !stillRunning(machine, record) && age > ONE_DAY) await machine.remove(dir);
+    else if (record?.kind === "foreground" && !running && age > ONE_DAY) await machine.remove(dir);
   }
   for (const name of await machine.listFiles(jobsDir)) {
     if (/^state-.*\.(sh|tmp)$/.test(name) && (await machine.ageSeconds(join(jobsDir, name))) > ONE_DAY) await machine.remove(join(jobsDir, name));
@@ -106,7 +113,7 @@ export function listJobs(jobsDir: string): JobInfo[] {
       const code = Number(readFileSync(endFile, "utf8"));
       if (Number.isFinite(code)) exitCode = code;
     }
-    jobs.push({ ...record, owner: record.owner ?? "", running: stillRunning(localMachine, record), ...(exitCode !== undefined ? { exitCode } : {}) });
+    jobs.push({ ...record, owner: record.owner ?? "", running: stillRunningHere(record), ...(exitCode !== undefined ? { exitCode } : {}) });
   }
   return jobs.sort((a, b) => a.startedAt.localeCompare(b.startedAt));
 }

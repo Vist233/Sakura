@@ -1,6 +1,8 @@
 // What the shell module needs from a machine. Only this machine is built so far (local-target.ts); a container and an ssh host come next, each its own target.
 export interface Started {
   pid: number;
+  /** The start time of the process as the machine tells it (see `startTime`), taken when it was started. */
+  startTime: string | undefined;
   /** Resolves when the process has ended; `code` is null when a signal ended it. */
   exited: Promise<{ code: number | null }>;
   /** Lets this process end without the command: from now on nothing here waits for it (it is a command of the background). */
@@ -16,22 +18,22 @@ export interface MachineStart {
   command: string;
   /** The directory the process starts in. */
   cwd: string;
-  /** The text of the record kept next to the files (who, what, since when), given the pid once the process exists. */
-  meta(pid: number): string;
+  /** The text of the record kept next to the files (who, what, since when), given the pid and the start time once the process exists. */
+  meta(pid: number, startTime: string | undefined): string;
   /** True: the environment of the process is only what the saved state gives it (so an `unset` is carried). False: it inherits the environment of this one. */
   clean: boolean;
 }
 
 export interface Machine {
   /** Starts `bash script` in a session of its own, with input from /dev/null and standard output and error appended to `<jobDir>/out`. It does not wait. */
-  start(options: MachineStart): Started;
+  start(options: MachineStart): Started | Promise<Started>; // this machine answers at once; another one answers when the start has been done
   /** Sends a signal to the process group of `pid`, which is also the group of what the command started. */
-  signalGroup(pid: number, signal: "TERM" | "KILL"): void;
-  isAlive(pid: number): boolean;
+  signalGroup(pid: number, signal: "TERM" | "KILL"): Promise<void>;
+  isAlive(pid: number): Promise<boolean>;
   /** Whether anything is still running in the process group of `pid` (a command's `&` jobs outlive its shell). */
-  groupAlive(pid: number): boolean;
+  groupAlive(pid: number): Promise<boolean>;
   /** A string that differs when the pid has been given to another process later (the start time of the process). Undefined when it is not running. */
-  startTime(pid: number): string | undefined;
+  startTime(pid: number): Promise<string | undefined>;
   /** What the file holds from `offset` on, but at most the last `maxBytes` of it (a command can write faster than anyone reads); `skipped` says the start was left out. */
   readFrom(path: string, offset: number, maxBytes: number): Promise<{ bytes: Uint8Array; size: number; skipped: boolean }>;
   readText(path: string): Promise<string | undefined>;
