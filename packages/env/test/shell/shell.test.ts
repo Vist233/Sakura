@@ -255,6 +255,7 @@ describe("what the second review asked to be tested", () => {
     for (const name of ["state-dead-1.sh", "state-dead-2.sh.tmp"]) await utimes(join(jobsDir, name), old, old);
     await utimes(join(jobsDir, "ended-old"), week, week);
     const own = createShell({ cwd: dir, jobsDir });
+    await own.exec("true", {}); // it is cleaned at the first command: a session that runs nothing asks nothing
     await sleep(500);
     const left = await readdir(jobsDir);
     expect(left).toContain("state-fresh-1.sh");

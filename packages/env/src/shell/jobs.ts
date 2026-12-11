@@ -72,8 +72,9 @@ export async function stopJobOn(machine: Machine, jobsDir: string, id: string, o
 }
 
 /** Removes what nobody can use any more: the records of ended commands after seven days, the state files and half-written files after a day. */
-export async function pruneJobs(machine: Machine, jobsDir: string): Promise<void> {
+export async function pruneJobs(machine: Machine, jobsDir: string, stopped: () => boolean = () => false): Promise<void> {
   for (const id of await machine.listDirectories(jobsDir)) {
+    if (stopped()) return; // the session ended: nothing more is asked of the machine
     const dir = join(jobsDir, id);
     const record = await readRecord(machine, jobsDir, id);
     const age = await machine.ageSeconds(dir);

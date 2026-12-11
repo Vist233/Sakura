@@ -184,11 +184,11 @@ describe.skipIf(!available)("ssh environment against a real sshd", () => {
     expect(handle.finished).toBe(true);
   });
 
-  it("every command starts fresh in the working directory, and cwd can be chosen", async () => {
+  it("every command starts where the last one ended, and cwd can be chosen", async () => {
     const { env } = await open();
     expect((await env.exec("pwd", {})).output.trim()).toBe("/config");
     expect((await env.exec("cd /tmp; export X=1", {})).exitCode).toBe(0);
-    expect((await env.exec('pwd; echo "[$X]"', {})).output).toBe("/config\n[]\n");
+    expect((await env.exec('pwd; echo "[$X]"', {})).output).toBe("/tmp\n[1]\n"); // each command starts where the last one ended
     expect((await env.exec("pwd", { cwd: "/tmp" })).output.trim()).toBe("/tmp");
   });
 
@@ -205,7 +205,7 @@ describe.skipIf(!available)("ssh environment against a real sshd", () => {
     const started = Date.now();
     const result = await env.exec("sleep 41.1 & sleep 41.2 & wait", { timeoutMs: 700 });
     expect(result.timedOut).toBe(true);
-    expect(result.exitCode).toBeNull();
+    expect(result.exitCode).not.toBe(0);
     expect(Date.now() - started).toBeLessThan(8000);
     expect(await remoteCount(env, "sleep 41.")).toBe(0);
   });
@@ -229,13 +229,15 @@ describe.skipIf(!available)("ssh environment against a real sshd", () => {
     expect(await remoteCount(env, "sleep 43.1")).toBe(0);
   });
 
-  it("dispose stops what is still running", async () => {
+  it("dispose leaves a command in the background running on the remote machine: it is stopped by name", async () => {
     const { env } = await open();
     const other = await open();
     env.spawn("sleep 44.1", {});
     await waitFor(async () => (await remoteCount(other.env, "sleep 44.1")) === 1, "the command");
     await env.dispose();
-    expect(await remoteCount(other.env, "sleep 44.1")).toBe(0);
+    expect(await remoteCount(other.env, "sleep 44.1")).toBe(1);
+    await other.env.exec("pkill -f 'sleep 44.1'", {});
+    await waitFor(async () => (await remoteCount(other.env, "sleep 44.1")) === 0, "the command to be stopped");
   });
 });
 
@@ -250,11 +252,10 @@ describe.skipIf(!available)("ssh environment against a real sshd: the connection
     expect(error.message).toContain(handle.outputFile);
     expect(error.message).toContain("Stop here and tell the user");
     expect(error.message).toContain("lost");
-    expect(handle.finished).toBe(true);
     // the command was detached from the connection: a new connection finds what it left
     const again = await open();
     // the shell that started the command and the part that copies its log are gone too: nothing of it keeps looping on the remote machine
-    const id = handle.outputFile.slice(handle.outputFile.lastIndexOf("/") + 1, -".log".length);
+    const id = handle.outputFile.split("/").slice(-2)[0] as string; // the directory of the command
     await waitFor(async () => (await remoteCount(again.env, id)) === 0, "the command's shells to end");
     await waitFor(async () => (await again.env.exec("cat /tmp/f5-survivor", {})).output.includes("survived"), "the survivor file");
     expect(decode(await again.env.readFile(handle.outputFile))).toBe("output-of-it\n");

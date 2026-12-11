@@ -32,6 +32,7 @@ function flaky(failOn: (call: number, command: string) => boolean) {
       let output = "";
       child.stdout.on("data", (chunk) => (output += chunk));
       child.stderr.on("data", (chunk) => (output += chunk));
+      child.on("error", (error) => resolve({ exitCode: null, output: String(error), timedOut: false })); // a runner whose directory is gone says so, and does not throw
       child.on("close", (code) => resolve({ exitCode: code, output, timedOut: false }));
     });
   };
@@ -50,21 +51,21 @@ async function appears(path: string, ms = 15_000): Promise<string> {
 
 describe("remote: a connection that is lost while a command runs", () => {
   it("is not reported as the command ending or being killed: the wait is refused, and says where the output is", async () => {
-    const { run } = flaky((call) => call === 2); // the first look at whether the command has finished
+    const { run } = flaky((_call, command) => command.includes("echo ended")); // the look at whether the command has finished
     const env = createRemoteEnvironment({ cwd: dir, run });
     const handle = env.spawn("sleep 1; echo finished > evidence.txt", {});
     const error = await handle.wait().catch((caught) => caught);
     expect(error).toBeInstanceOf(RemoteConnectionError);
     expect(error.message).toContain("lost");
     expect(error.message).toContain("Broken pipe");
-    expect(error.message).toContain("may still be running");
+    expect(error.message).toContain("may or may not be running");
     expect(error.message).toContain(handle.outputFile);
-    expect(handle.finished).toBe(true);
+    expect(handle.finished).toBe(false); // nothing is known of how it ended
     await env.dispose();
   });
 
   it("and the command goes on and finishes, so what the message says is true", async () => {
-    const { run } = flaky((call) => call === 2);
+    const { run } = flaky((_call, command) => command.includes("echo ended"));
     const env = createRemoteEnvironment({ cwd: dir, run });
     const handle = env.spawn("sleep 0.5; echo finished > evidence.txt; echo said-so", {});
     await handle.wait().catch(() => undefined);
@@ -73,7 +74,7 @@ describe("remote: a connection that is lost while a command runs", () => {
   });
 
   it("when the connection comes back, the output can be read in the ordinary way", async () => {
-    const { run } = flaky((call) => call === 2);
+    const { run } = flaky((_call, command) => command.includes("echo ended"));
     const env = createRemoteEnvironment({ cwd: dir, run });
     const handle = env.spawn("echo kept", {});
     await handle.wait().catch(() => undefined);
@@ -82,7 +83,7 @@ describe("remote: a connection that is lost while a command runs", () => {
   });
 
   it("lost while the output is being read is told the same way", async () => {
-    const { run } = flaky((call, command) => command.startsWith("cat ") && command.includes(".log"));
+    const { run } = flaky((_call, command) => command.includes("tail -c")); // reading the output
     const env = createRemoteEnvironment({ cwd: dir, run });
     const handle = env.spawn("echo done", {});
     const error = await handle.wait().catch((caught) => caught);
@@ -92,14 +93,13 @@ describe("remote: a connection that is lost while a command runs", () => {
   });
 
   it("lost while the command is being started says it may or may not be running", async () => {
-    const { run } = flaky((call) => call === 1);
+    const { run } = flaky((_call, command) => command.includes("chmod 700")); // the first call of the start
     const env = createRemoteEnvironment({ cwd: dir, run });
     const handle = env.spawn("echo hello", {});
     const error = await handle.wait().catch((caught) => caught);
     expect(error).toBeInstanceOf(RemoteConnectionError);
     expect(error.message).toContain("may or may not be running");
     expect(error.message).toContain(handle.outputFile);
-    expect(handle.finished).toBe(true);
   });
 
   it("a handle that nobody waits for does not leave an unhandled rejection behind", async () => {
@@ -152,28 +152,25 @@ describe("remote: file operations over a connection that is lost", () => {
 });
 
 describe("remote: closing", () => {
-  it("stops what is running, removes the scripts and logs of this session, and then calls close once", async () => {
+  it("stops what the session waits for, leaves a command in the background running, and then calls close once", async () => {
     const { run } = flaky(() => false);
     const events: string[] = [];
-    const env = createRemoteEnvironment({
-      cwd: dir,
-      run,
-      workDir: join(dir, "work"),
-      close: async () => {
-        events.push("close");
-        expect((await readdir(join(dir, "work"))).filter((name) => !name.startsWith("."))).toEqual([]); // cleaned before the connection went away
-      },
-    });
-    const finished = env.spawn("echo done", {});
-    await finished.wait();
-    const running = env.spawn("sleep 30; touch should-not-exist", {});
+    const env = createRemoteEnvironment({ cwd: dir, run, workDir: join(dir, "work"), close: async () => void events.push("close") });
+    await env.spawn("echo done", {}).wait();
+    const running = env.spawn("sleep 30; touch should-not-exist-yet", {});
+    for (let waited = 0; waited < 100 && !(running.pid > 0); waited++) await sleep(100); // the pid is known when the start has been done
     await sleep(300);
     await env.dispose();
     await env.dispose();
     expect(events).toEqual(["close"]);
-    expect(running.finished || true).toBe(true);
-    await sleep(500);
-    await expect(readFile(join(dir, "should-not-exist"))).rejects.toThrow();
+    let alive = true;
+    try {
+      process.kill(running.pid, 0);
+    } catch {
+      alive = false;
+    }
+    process.kill(-running.pid, "SIGKILL");
+    expect(alive).toBe(true); // it goes on until it is stopped by name
   });
 
   it("an environment that never ran anything makes no call to clean up", async () => {
@@ -200,17 +197,16 @@ describe("remote: closing", () => {
     expect(closed).toBe(1);
   });
 
-  it("keeps what another session left in the same folder", async () => {
+  it("keeps what another session left in the same folder, and what its own commands in the background are still writing", async () => {
     const { run } = flaky(() => false);
     const first = createRemoteEnvironment({ cwd: dir, run, workDir: join(dir, "work") });
     const second = createRemoteEnvironment({ cwd: dir, run, workDir: join(dir, "work") });
     await first.spawn("echo one", {}).wait();
     await second.spawn("echo two", {}).wait();
     await first.dispose();
-    const left = await readdir(join(dir, "work"));
-    expect(left.length).toBeGreaterThan(0); // the second session's files
     await second.dispose();
-    expect(await readdir(join(dir, "work"))).toEqual([]);
+    const left = await readdir(join(dir, "work"));
+    expect(left.length).toBeGreaterThanOrEqual(2); // the records of both sessions: nothing of them is removed at dispose (a week later the next session prunes it)
   });
 
   it("says what the model is told about where its tools run", async () => {
@@ -228,9 +224,8 @@ describe("remote: the working directory stays as the task left it", () => {
     await env.spawn("echo hi", {}).wait();
     await env.writeFile("a.txt", "x");
     expect((await readdir(dir)).sort()).toEqual(["a.txt"]);
-    expect((await readdir(work)).some((name) => name.endsWith(".log"))).toBe(true);
+    expect((await readdir(work)).length).toBeGreaterThan(0); // a directory for the command
     await env.dispose();
-    expect(await readdir(work)).toEqual([]);
     await rm(work, { recursive: true, force: true });
   });
 

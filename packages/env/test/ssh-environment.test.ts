@@ -25,12 +25,14 @@ beforeEach(async () => {
   process.env.FAKE_SSH_PATH_PREFIX = bin;
   delete process.env.FAKE_SSH_CONNECT_FAIL;
   delete process.env.FAKE_SSH_DROP_ON;
+  delete process.env.FAKE_SSH_DROP_MATCH;
   delete process.env.FAKE_SSH_CUT_AFTER_MS;
 });
 afterEach(async () => {
   for (const env of opened.splice(0)) await env.dispose();
   delete process.env.FAKE_SSH_LOG;
   delete process.env.FAKE_SSH_DROP_ON;
+  delete process.env.FAKE_SSH_DROP_MATCH;
   delete process.env.FAKE_SSH_CONNECT_FAIL;
   await rm(dir, { recursive: true, force: true });
 });
@@ -54,7 +56,7 @@ describe("the ssh environment: what the model is told", () => {
     expect(text).toContain("build-server");
     expect(text).toContain(dir);
     expect(text).toContain("not the computer that runs you");
-    expect(text).toContain("cd, export, source and functions carry over");
+    expect(text).toContain("the directory, exported variables and functions carry over");
     expect(text).toContain("not guaranteed to be repeatable");
     expect(text).toContain("may or may not have run");
     expect(text).toContain("Files are on the remote machine");
@@ -110,20 +112,18 @@ describe("the ssh environment: when the connection is not there", () => {
 
   it("a command whose answer is lost is not reported as ended, and says where its output is", async () => {
     const env = await make();
-    process.env.FAKE_SSH_DROP_ON = "1"; // the command itself, cut off while it runs
-    process.env.FAKE_SSH_CUT_AFTER_MS = "300";
+    process.env.FAKE_SSH_DROP_MATCH = "echo ended"; // the look at whether it has ended: the connection drops there
     const handle = env.spawn("sleep 0.4; echo finished > evidence.txt", {});
     const error = await handle.wait().catch((caught) => caught);
     expect(error).toBeInstanceOf(RemoteConnectionError);
     expect(error.message).toContain(handle.outputFile);
-    expect(error.message).toContain("may still be running");
+    expect(error.message).toContain("may or may not be running");
     expect(error.message).toContain("Stop here and tell the user");
   });
 
   it("the command went on, and the next command through the same environment reads what it left", async () => {
     const env = await make();
-    process.env.FAKE_SSH_DROP_ON = "1";
-    process.env.FAKE_SSH_CUT_AFTER_MS = "300";
+    process.env.FAKE_SSH_DROP_MATCH = "echo ended";
     const handle = env.spawn("sleep 0.4; echo finished > evidence.txt; echo output-of-it", {});
     await handle.wait().catch(() => undefined);
     for (let waited = 0; waited < 15_000 && !(await readdir(dir)).includes("evidence.txt"); waited += 50) await sleep(50);
@@ -147,8 +147,7 @@ describe("the ssh environment: one shell that stays", () => {
     await env.exec('mkdir sub && cd sub && export WHO=remote && hi() { echo "hi $WHO"; }', {});
     expect((await env.exec("hi; basename $PWD", {})).output).toBe("hi remote\nsub\n");
     const kinds = (await calls()).map((call) => call.kind);
-    expect(kinds.filter((kind) => kind === "master")).toHaveLength(1);
-    expect(kinds.filter((kind) => kind === "command")).toHaveLength(1); // the one shell
+    expect(kinds.filter((kind) => kind === "master")).toHaveLength(1); // one login, however many calls the commands make over it
   });
 
   it("a command that takes too long is interrupted over the connection and the shell is still there", async () => {
@@ -170,7 +169,7 @@ describe("the ssh environment: one shell that stays", () => {
   });
 
   it("a connection that drops while a command runs is a lost connection, not a result", async () => {
-    process.env.FAKE_SSH_DROP_ON = "1";
+    process.env.FAKE_SSH_DROP_MATCH = "chmod 700"; // the first call of the start of the command
     const env = await make();
     await expect(env.exec("echo hi", {})).rejects.toBeInstanceOf(RemoteConnectionError);
   });

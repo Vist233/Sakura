@@ -36,6 +36,7 @@ const implementations: Array<[string, (dir: string) => Environment | Promise<Env
           let timedOut = false;
           child.stdout.on("data", (chunk) => (output += chunk));
           child.stderr.on("data", (chunk) => (output += chunk));
+          child.on("error", (error) => resolve({ exitCode: null, output: String(error), timedOut: false })); // a runner whose directory is gone says so, and does not throw
           child.on("close", (code) => resolve({ exitCode: code, output, timedOut }));
           options.signal?.addEventListener("abort", () => child.kill("SIGKILL"), { once: true }); // what a real runner does with the signal
           if (options.timeoutMs !== undefined)
@@ -44,7 +45,7 @@ const implementations: Array<[string, (dir: string) => Environment | Promise<Env
               child.kill("SIGKILL");
             }, options.timeoutMs);
         });
-      return createRemoteEnvironment({ cwd: dir, run });
+      return createRemoteEnvironment({ cwd: dir, run, workDir: join(dir, "remote-work") });
     },
   ],
   [
@@ -55,7 +56,7 @@ const implementations: Array<[string, (dir: string) => Environment | Promise<Env
     "ssh environment (a stand-in ssh program that runs commands in a scratch directory)",
     async (dir) => {
       process.env.FAKE_SSH_PATH_PREFIX = bin;
-      return createSshEnvironment({ host: "box", cwd: dir, ssh: fakeSsh });
+      return createSshEnvironment({ host: "box", cwd: dir, ssh: fakeSsh, workDir: join(dir, "remote-work") });
     },
   ],
 ];

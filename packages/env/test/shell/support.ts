@@ -48,6 +48,7 @@ export function localRunner(): import("../../src/remote-types.ts").RemoteRunner 
       let timedOut = false;
       child.stdout.on("data", (chunk) => (output += chunk));
       child.stderr.on("data", (chunk) => (output += chunk));
+      child.on("error", (error) => resolve({ exitCode: null, output: String(error), timedOut: false })); // a runner whose directory is gone says so, and does not throw
       child.on("close", (code) => resolve({ exitCode: code, output, timedOut }));
       options.signal?.addEventListener("abort", () => child.kill("SIGKILL"), { once: true });
       if (options.timeoutMs !== undefined)

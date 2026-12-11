@@ -88,7 +88,7 @@ export function createShell(options: ShellOptions): Shell {
   function begin(command: string, kind: JobRecord["kind"], cwd: string | undefined, carry: boolean): Running {
     if (!pruned) {
       pruned = true; // once, at the first command: a session that runs nothing asks nothing of the machine
-      void pruneJobs(machine, jobsDir).catch(() => undefined);
+      void pruneJobs(machine, jobsDir, () => closed).catch(() => undefined);
     }
     const id = `${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`;
     const dir = join(jobsDir, id);
@@ -134,7 +134,14 @@ export function createShell(options: ShellOptions): Shell {
         return reading.then(() => running.output);
       },
       async finish() {
-        const { code } = await running.exited;
+        let code: number | null;
+        try {
+          ({ code } = await running.exited);
+        } catch (error) {
+          if (!(error instanceof Error && error.name === "StartFailed")) throw error; // contact was lost, or the runner failed: nothing is known of how it ended
+          running.done = true; // it could not be started: that is its result
+          return { exitCode: null, output: error instanceof Error ? error.message : String(error), timedOut: false };
+        }
         await running.look();
         running.output += decoder.end();
         running.done = true;
@@ -157,16 +164,22 @@ export function createShell(options: ShellOptions): Shell {
       },
       kill() {
         running.stopped = true;
-        void running.ready.then(async () => {
-          if (running.done && !(await machine.groupAlive(running.pid))) return; // nothing is left of it: the number may belong to another process now
-          await machine.signalGroup(running.pid, "TERM");
-          setTimeout(() => {
-            // a group keeps its number while anything of it lives
-            void machine.groupAlive(running.pid).then(async (alive) => {
-              if (alive) await machine.signalGroup(running.pid, "KILL");
-            });
-          }, graceMs).unref();
-        });
+        // a stop that cannot be done (the machine cannot be reached) is not an error of whoever asked: what the command did is said by its own end
+        void running.ready
+          .then(async () => {
+            if (running.done && !(await machine.groupAlive(running.pid))) return; // nothing is left of it: the number may belong to another process now
+            await machine.signalGroup(running.pid, "TERM");
+            setTimeout(() => {
+              // a group keeps its number while anything of it lives
+              void machine
+                .groupAlive(running.pid)
+                .then(async (alive) => {
+                  if (alive) await machine.signalGroup(running.pid, "KILL");
+                })
+                .catch(() => undefined);
+            }, graceMs).unref();
+          })
+          .catch(() => undefined);
       },
     };
     const apply = (started: Started) => {
@@ -208,12 +221,15 @@ export function createShell(options: ShellOptions): Shell {
   /** Follows a command in the background to its end: the cap on its output, and the result. */
   function follow(running: Running): Promise<ExecResult> {
     const timer = setInterval(() => {
-      void running.look().then(() => {
-        if (running.size > cap && !running.stopped) {
-          running.capped = true;
-          running.kill();
-        }
-      });
+      void running
+        .look()
+        .then(() => {
+          if (running.size > cap && !running.stopped) {
+            running.capped = true;
+            running.kill();
+          }
+        })
+        .catch(() => undefined); // a read that fails is said by the end of the command
     }, 1000);
     timer.unref();
     return running
@@ -249,14 +265,17 @@ export function createShell(options: ShellOptions): Shell {
       opts.signal?.addEventListener("abort", onAbort, { once: true });
       if (opts.signal?.aborted) onAbort(); // it was aborted while the start was being done
       interval = setInterval(() => {
-        void running.look().then((text) => {
-          opts.onOutput?.(lastChars(text, 20_000));
-          // a command in the foreground that prints without end would fill the disk for the whole of its limit
-          if (running.size > cap && !running.stopped) {
-            running.capped = true;
-            running.kill();
-          }
-        });
+        void running
+          .look()
+          .then((text) => {
+            opts.onOutput?.(lastChars(text, 20_000));
+            // a command in the foreground that prints without end would fill the disk for the whole of its limit
+            if (running.size > cap && !running.stopped) {
+              running.capped = true;
+              running.kill();
+            }
+          })
+          .catch(() => undefined); // a read that fails is said by the end of the command
       }, POLL_MS);
       void running.exited.then(() => {
         clearTimeout(timer);

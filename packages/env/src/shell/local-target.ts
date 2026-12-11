@@ -55,7 +55,7 @@ export function createLocalMachine(): Machine {
           child.once("error", () => resolve({ code: null }));
           child.once("exit", (code) => resolve({ code }));
         });
-        if (child.pid === undefined) throw new Error(`the command could not be started (is the directory ${cwd} still there?)`);
+        if (child.pid === undefined) throw Object.assign(new Error(`the command could not be started (is the directory ${cwd} still there?)`), { name: "StartFailed" });
         const pid = child.pid;
         const startTime = localFacts.startTime(pid);
         writeFileSync(join(jobDir, "meta.json"), meta(pid, startTime), { mode: 0o600 });

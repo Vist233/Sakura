@@ -28,6 +28,7 @@ const runner: RemoteRunner = (command, options) =>
     let output = "";
     child.stdout.on("data", (chunk) => (output += chunk));
     child.stderr.on("data", (chunk) => (output += chunk));
+    child.on("error", (error) => resolve({ exitCode: null, output: String(error), timedOut: false })); // a runner whose directory is gone says so, and does not throw
     child.on("close", (code) => resolve({ exitCode: code, output, timedOut: false }));
   });
 
@@ -126,12 +127,12 @@ describe("remote environment: commands", () => {
     await handle.wait();
     expect(alive(handle.pid)).toBe(false);
   });
-  it("dispose stops commands that are still running", async () => {
+  it("dispose leaves a command in the background running: it is stopped by name", async () => {
     const handle = env.spawn("sleep 30", {});
     await new Promise((resolve) => setTimeout(resolve, 600));
     await env.dispose();
-    await handle.wait();
-    expect(alive(handle.pid)).toBe(false);
+    expect(alive(handle.pid)).toBe(true);
+    process.kill(-handle.pid, "SIGKILL");
   });
 });
 
@@ -139,7 +140,7 @@ describe("remote environment: when the runner misbehaves", () => {
   it("a command that cannot be started says so instead of waiting forever", async () => {
     const broken = createRemoteEnvironment({ cwd: "/work", run: async () => ({ exitCode: 0, output: "no process id here", timedOut: false }) });
     const handle = broken.spawn("echo hi", {});
-    expect(await handle.wait()).toEqual({ exitCode: null, output: "the command could not be started", timedOut: false });
+    expect(await handle.wait()).toMatchObject({ exitCode: null, timedOut: false, output: expect.stringContaining("could not be started") });
     expect(handle.finished).toBe(true);
   });
 
