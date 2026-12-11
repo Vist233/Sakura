@@ -371,6 +371,30 @@ describe("pictures in tool results (a picture costs about width x height / 750 t
     expect(texts(out)[1]).not.toMatch(/screenshot/);
   });
 
+  it("is applied by the kernel to the requests the model gets (a scripted model sees one picture, not three)", async () => {
+    const shot = {
+      name: "shot",
+      description: "a picture",
+      parameters: { type: "object", properties: {} },
+      effect: "read" as const,
+      execute: async () => ({
+        content: [
+          { type: "text" as const, text: "ok" },
+          { type: "image" as const, mediaType: "image/png", ref: `/p/${Math.random()}.png` },
+        ],
+      }),
+    };
+    const calls = [1, 2, 3].map((n) => ({ name: "shot", args: {}, id: `c${n}` }));
+    const llm = createFauxClient([{ toolCalls: [calls[0]!] }, { toolCalls: [calls[1]!] }, { toolCalls: [calls[2]!] }, { text: "done" }]);
+    const kernel = createKernel({ llm, env, system: "s", plugins: [contextPlugin({ cwd: false })], tools: [shot], compaction: false });
+    const handle = kernel.run(createMemoryLog(), "go");
+    for await (const _event of handle.events) void _event;
+    await handle.result;
+    const last = llm.requests.at(-1)!.messages;
+    expect(refs(last).length).toBe(1);
+    expect(JSON.stringify(last)).toContain("an earlier picture is not sent again");
+  });
+
   it("takes a number that is not a whole count as the nearest count that makes sense", () => {
     const messages = [tool(image("/s/1.png")), tool(image("/s/2.png")), tool(image("/s/3.png"))];
     expect(refs(view(messages, { toolPictures: -4 }))).toEqual([]);

@@ -148,6 +148,13 @@ const MUTATIONS = [
     tests: ["packages/plugins/context/test/context.test.ts"],
   },
   {
+    id: "CONTEXT-3 the rule is written but the kernel is never given it, so every picture is sent again",
+    file: "packages/plugins/context/src/index.ts",
+    from: 'api.on("context", ({ messages }) => limitToolPictures(messages, keep));',
+    to: "void keep;",
+    tests: ["packages/plugins/context/test/context.test.ts"],
+  },
+  {
     id: "REMOTE-2 on another machine the end of a command is never seen while it runs, so it is taken for ended at once",
     file: "packages/env/src/shell/remote-machine.ts",
     // biome-ignore lint/suspicious/noTemplateCurlyInString: the text of the source that is changed
