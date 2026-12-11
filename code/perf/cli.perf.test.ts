@@ -41,9 +41,15 @@ function run(args: string[], script?: string): Promise<{ seconds: number; peakMb
   });
 }
 
+/** What was measured, shown when PERF_REPORT=1 (to set a budget from data). */
+const report = (text: string): void => {
+  if (process.env.PERF_REPORT) console.log(`PERF ${text}`);
+};
+
 describe("speed and memory of the program", () => {
   it("--version answers within a second or two", async () => {
     const { seconds } = await run(["--version"]);
+    report(`--version ${seconds.toFixed(2)} s`);
     assert.ok(seconds < 3, `${seconds.toFixed(2)} s`);
   });
 
@@ -52,6 +58,7 @@ describe("speed and memory of the program", () => {
     writeFileSync(script, JSON.stringify([{ text: "hello" }]));
     const { seconds, peakMb, code } = await run(["exec", "--yolo", "--no-browser", "hi"], script);
     assert.equal(code, 0);
+    report(`one reply: ${seconds.toFixed(2)} s, peak ${peakMb.toFixed(0)} MB`);
     assert.ok(seconds < 8, `${seconds.toFixed(2)} s`);
     assert.ok(peakMb < 300, `${peakMb.toFixed(0)} MB`);
   });
@@ -61,17 +68,25 @@ describe("speed and memory of the program", () => {
     writeFileSync(script, JSON.stringify([...Array.from({ length: 200 }, (_, n) => ({ toolCalls: [{ name: "bash", args: { command: `echo ${n}` } }] })), { text: "done" }]));
     const { seconds, peakMb, code } = await run(["exec", "--yolo", "--no-browser", "go"], script);
     assert.equal(code, 0);
+    report(`200 commands: ${seconds.toFixed(1)} s, peak ${peakMb.toFixed(0)} MB`);
     assert.ok(seconds < 120, `${seconds.toFixed(1)} s for 200 commands`);
     assert.ok(peakMb < 400, `${peakMb.toFixed(0)} MB`);
   });
 
-  it("a command that prints 50 MB does not make the program as big as the output", async () => {
-    const script = join(root, "big.json");
-    writeFileSync(script, JSON.stringify([{ toolCalls: [{ name: "bash", args: { command: "head -c 52428800 /dev/zero | tr '\\0' 'x'; echo" } }] }, { text: "done" }]));
-    const { seconds, peakMb, code } = await run(["exec", "--yolo", "--no-browser", "go"], script);
-    assert.equal(code, 0);
-    assert.ok(seconds < 60, `${seconds.toFixed(1)} s`);
-    assert.ok(peakMb < 600, `${peakMb.toFixed(0)} MB`);
+  it("a command that prints 50 MB does not make the program as big as the output, and 5 times as much output does not make it 5 times as big", async () => {
+    const printing = async (mb: number) => {
+      const script = join(root, `big${mb}.json`);
+      writeFileSync(script, JSON.stringify([{ toolCalls: [{ name: "bash", args: { command: `head -c ${mb * 1_048_576} /dev/zero | tr '\\0' 'x'; echo` } }] }, { text: "done" }]));
+      return run(["exec", "--yolo", "--no-browser", "go"], script);
+    };
+    const small = await printing(50);
+    const large = await printing(250);
+    assert.equal(small.code, 0);
+    assert.equal(large.code, 0);
+    report(`50 MB output: ${small.seconds.toFixed(1)} s, peak ${small.peakMb.toFixed(0)} MB; 250 MB: ${large.seconds.toFixed(1)} s, peak ${large.peakMb.toFixed(0)} MB`);
+    assert.ok(small.seconds < 60, `${small.seconds.toFixed(1)} s`);
+    assert.ok(small.peakMb < 600, `${small.peakMb.toFixed(0)} MB`);
+    assert.ok(large.peakMb < small.peakMb * 1.6 + 100, `${large.peakMb.toFixed(0)} MB for 250 MB of output, ${small.peakMb.toFixed(0)} MB for 50`);
   });
 
   it("the terminal screen: the first screen comes in a couple of seconds, a key shows at once when the program is idle and while a long answer is drawn", () => {
@@ -80,6 +95,7 @@ describe("speed and memory of the program", () => {
     writeFileSync(script, JSON.stringify([{ text: answer }]));
     const out = spawnSync("python3", ["-I", driver, "40", "120", root, "--", process.execPath, "--disable-warning=ExperimentalWarning", bin, "--no-browser"], { env: environment(script), encoding: "utf8", timeout: 120_000 });
     const measured = JSON.parse(out.stdout.trim().split("\n").at(-1) ?? "{}") as { first_screen_ms: number; idle_echo_ms: { p90: number }; drawing_echo_ms: { p90: number; samples: number }; rss_after_mb: number };
+    report(`screen: ${JSON.stringify(measured)}`);
     assert.ok(measured.first_screen_ms < 3000, JSON.stringify(measured));
     assert.ok(measured.idle_echo_ms.p90 < 250, JSON.stringify(measured));
     assert.ok(measured.drawing_echo_ms.samples > 5 && measured.drawing_echo_ms.p90 < 400, JSON.stringify(measured));

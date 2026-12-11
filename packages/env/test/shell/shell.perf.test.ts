@@ -23,6 +23,10 @@ const heapMb = (): number => {
   return process.memoryUsage().heapUsed / 1_048_576;
 };
 const rssMb = (): number => process.memoryUsage().rss / 1_048_576;
+/** What was measured, shown when PERF_REPORT=1 (to set a budget from data). */
+const report = (text: string): void => {
+  if (process.env.PERF_REPORT) console.log(`PERF ${text}`);
+};
 const percentile = (values: number[], p: number): number => [...values].sort((a, b) => a - b)[Math.min(values.length - 1, Math.floor(values.length * p))] as number;
 
 describe("speed of the shell", () => {
@@ -35,6 +39,7 @@ describe("speed of the shell", () => {
       times.push(performance.now() - started);
       expect(result.output).toBe(`${i}\n`);
     }
+    report(`short command: median ${percentile(times, 0.5).toFixed(1)} ms, 95th ${percentile(times, 0.95).toFixed(1)} ms`);
     expect(percentile(times, 0.5), `median ${percentile(times, 0.5).toFixed(0)} ms`).toBeLessThan(100);
     expect(percentile(times, 0.95), `95th ${percentile(times, 0.95).toFixed(0)} ms`).toBeLessThan(400);
   });
@@ -50,20 +55,35 @@ describe("speed of the shell", () => {
     }
     const first = percentile(times.slice(0, 40), 0.5);
     const last = percentile(times.slice(-40), 0.5);
+    report(`200 commands: first 40 median ${first.toFixed(1)} ms, last 40 median ${last.toFixed(1)} ms, heap growth ${(heapMb() - before).toFixed(1)} MB`);
     expect(last, `first ${first.toFixed(0)} ms, last ${last.toFixed(0)} ms`).toBeLessThan(Math.max(first * 3, 50));
     expect(heapMb() - before, "heap growth in MB").toBeLessThan(40);
   });
 });
 
 describe("memory of the shell", () => {
-  it("a command that prints 30 MB comes back in time, and the process does not grow by the size of the output", async () => {
+  /** The most the process grew while a command printed `mb` MB, and how long that took. */
+  async function printing(mb: number): Promise<{ growth: number; seconds: number; length: number }> {
+    (globalThis as { gc?: () => void }).gc?.();
     const before = rssMb();
+    let peak = before;
+    const watching = setInterval(() => {
+      peak = Math.max(peak, rssMb());
+    }, 20);
     const started = performance.now();
-    const result = await shell.exec("head -c 31457280 /dev/zero | tr '\\0' 'x'; echo", {});
-    const seconds = (performance.now() - started) / 1000;
-    expect(result.output.length).toBeGreaterThan(0);
-    expect(seconds, `${seconds.toFixed(1)} s`).toBeLessThan(20);
-    expect(rssMb() - before, "RSS growth in MB").toBeLessThan(250);
+    const result = await shell.exec(`head -c ${mb * 1_048_576} /dev/zero | tr '\\0' 'x'; echo`, {});
+    clearInterval(watching);
+    return { growth: peak - before, seconds: (performance.now() - started) / 1000, length: result.output.length };
+  }
+
+  it("a command that prints 30 MB comes back in time, and the process does not grow by the size of the output; 5 times as much output does not make it 5 times as big", async () => {
+    const small = await printing(30);
+    const large = await printing(150);
+    report(`30 MB output: ${small.seconds.toFixed(1)} s, RSS growth ${small.growth.toFixed(0)} MB; 150 MB output: ${large.seconds.toFixed(1)} s, RSS growth ${large.growth.toFixed(0)} MB`);
+    expect(small.length).toBeGreaterThan(0);
+    expect(small.seconds, `${small.seconds.toFixed(1)} s`).toBeLessThan(20);
+    expect(small.growth, "RSS growth in MB").toBeLessThan(250);
+    expect(large.growth, `${large.growth.toFixed(0)} MB for 150 MB of output (${small.growth.toFixed(0)} MB for 30)`).toBeLessThan(small.growth * 2 + 60);
   });
 });
 
@@ -97,6 +117,7 @@ describe("speed of the list of tasks (the status bar asks for it every two secon
       expect(listJobs(root).length).toBe(400);
       times.push(performance.now() - started);
     }
+    report(`listJobs 400 records: median ${percentile(times, 0.5).toFixed(1)} ms`);
     expect(percentile(times, 0.5), `median ${percentile(times, 0.5).toFixed(0)} ms`).toBeLessThan(150);
   });
 });

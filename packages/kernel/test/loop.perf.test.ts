@@ -38,6 +38,7 @@ async function conversation(turns: number): Promise<{ seconds: number; heapGrowt
 describe("the loop over a long conversation", () => {
   it("1,500 tool calls run in a reasonable time, and what stays in memory is the conversation itself (a few KB for each turn), not more", async () => {
     const { seconds, heapGrowthMb, messages } = await conversation(1500);
+    if (process.env.PERF_REPORT) console.log(`PERF 1,500 turns: ${seconds.toFixed(2)} s, heap ${heapGrowthMb.toFixed(1)} MB (${((heapGrowthMb / 1500) * 1024).toFixed(1)} KB a turn)`);
     expect(messages).toBeGreaterThan(3000);
     expect(seconds, `${seconds.toFixed(1)} s`).toBeLessThan(60);
     expect(heapGrowthMb / 1500, `${heapGrowthMb.toFixed(1)} MB for 1,500 turns`).toBeLessThan(0.1); // under 100 KB a turn
@@ -48,6 +49,7 @@ describe("the loop over a long conversation", () => {
     const large = await conversation(1200);
     const perSmall = small.seconds / 300;
     const perLarge = large.seconds / 1200;
+    if (process.env.PERF_REPORT) console.log(`PERF per turn: ${(perSmall * 1000).toFixed(2)} ms at 300, ${(perLarge * 1000).toFixed(2)} ms at 1,200`);
     expect(perLarge, `${(perSmall * 1000).toFixed(1)} ms a turn at 300 turns, ${(perLarge * 1000).toFixed(1)} ms at 1,200`).toBeLessThan(perSmall * 6 + 0.005);
   });
 });
