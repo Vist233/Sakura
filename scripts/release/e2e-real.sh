@@ -105,16 +105,23 @@ cat > $E/steps1.json <<'J'
  {"send":"/exit\r"},{"expect":"Leave again to keep them running","timeout":10},{"sleep":0.5},
  {"send":"/exit\r"},{"sleep":1.5}]
 J
-python3 -I $DRIVER $E/steps1.json $E/screen1.bin 110 30 $W -- node $CLI --no-browser --provider ds-flash > $E/drive1.txt 2>&1; code=$?
+# a NEW conversation does not see them (the tasks belong to the conversation that started them) and `/tasks all` does
+cat > $E/steps0.json <<'J'
+[{"expect":"sakuracode","timeout":15},{"sleep":1},{"send":"/tasks\r"},{"expect":"No background tasks are running","timeout":10},
+ {"send":"/tasks all\r"},{"expect":"sleep 93","timeout":10},{"expect":"conversation","timeout":5},{"sleep":0.5},{"send":"/exit\r"},{"sleep":1.5}]
+J
+python3 -I $DRIVER $E/steps0.json $E/screen0.bin 110 30 $W -- node $CLI --no-browser --provider ds-flash > $E/drive0.txt 2>&1; code0=$?
+if [ $code0 = 0 ] && alive "sleep 93" && alive "sleep 94"; then res PASS s9n "a new conversation sees no tasks of the other one, /tasks all lists them, nothing was stopped"; else res FAIL s9n "drive exit $code0; see $E/screen0.bin"; fi
+python3 -I $DRIVER $E/steps1.json $E/screen1.bin 110 30 $W -- node $CLI --no-browser --provider ds-flash --resume last > $E/drive1.txt 2>&1; code=$?
 sleep 1
-if [ $code = 0 ] && ! alive "sleep 93" && alive "sleep 94"; then res PASS s9b "screen: status bar showed 2 background, /tasks listed both, stop 1 stopped it, leaving asked once then left, the other task stayed"; else res FAIL s9b "drive exit $code; sleep93=$(alive 'sleep 93' && echo alive || echo gone) sleep94=$(alive 'sleep 94' && echo alive || echo gone); see $E/screen1.bin"; fi
+if [ $code = 0 ] && ! alive "sleep 93" && alive "sleep 94"; then res PASS s9b "screen (the conversation resumed): status bar showed 2 background, /tasks listed both, stop 1 stopped it, leaving asked once then left, the other task stayed"; else res FAIL s9b "drive exit $code; sleep93=$(alive 'sleep 93' && echo alive || echo gone) sleep94=$(alive 'sleep 94' && echo alive || echo gone); see $E/screen1.bin"; fi
 # a later session finds what the earlier one left, and stops all
 cat > $E/steps2.json <<'J'
 [{"expect":"sakuracode","timeout":15},{"expect":"1 background","timeout":10},{"send":"/tasks stop all\r"},{"expect":"Stopped 1 background task","timeout":10},{"sleep":1},{"send":"/tasks\r"},{"expect":"No background tasks are running","timeout":10},{"sleep":0.5},{"send":"/exit\r"},{"sleep":1.5}]
 J
-python3 -I $DRIVER $E/steps2.json $E/screen2.bin 110 30 $W -- node $CLI --no-browser --provider ds-flash > $E/drive2.txt 2>&1; code=$?
+python3 -I $DRIVER $E/steps2.json $E/screen2.bin 110 30 $W -- node $CLI --no-browser --provider ds-flash --resume last > $E/drive2.txt 2>&1; code=$?
 sleep 1
-if [ $code = 0 ] && ! alive "sleep 94"; then res PASS s9c "a new session found the task of the old one, stopped all, and left without a question"; else res FAIL s9c "drive exit $code; see $E/screen2.bin"; fi
+if [ $code = 0 ] && ! alive "sleep 94"; then res PASS s9c "the conversation resumed again found its task, stopped all, and left without a question"; else res FAIL s9c "drive exit $code; see $E/screen2.bin"; fi
 pkill -f "sleep 93"; pkill -f "sleep 94"
 
 }

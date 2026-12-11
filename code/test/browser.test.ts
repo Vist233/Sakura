@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { mkdir, readdir, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { openAgentSession } from "../src/agent-session.ts";
@@ -104,6 +105,18 @@ describe("the browser", () => {
     await keeper.close();
     await keeper.close();
     assert.equal(seen.closed, 1);
+  });
+
+  it("never deletes pictures: opening the browser leaves old ones where they are", async () => {
+    const old = join(sandbox.directory, "home", "browser", "shots"); // (an older version kept the pictures of all conversations directly here)
+    await mkdir(old, { recursive: true });
+    await writeFile(join(old, "old.png"), "x");
+    await utimes(join(old, "old.png"), new Date(Date.now() - 400 * 86_400_000), new Date(Date.now() - 400 * 86_400_000));
+    const { seen, load } = fakePackage();
+    const session = await open(scriptedClient([{ text: "ok" }]), { loadBrowser: load });
+    assert.deepEqual(await readdir(old), ["old.png"]);
+    assert.equal(seen.made.length, 1);
+    await session.close();
   });
 
   it("lets go of the browser when the agent cannot be built", async () => {

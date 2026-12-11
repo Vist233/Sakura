@@ -1,6 +1,5 @@
 // The browser as a plugin: the `browser` tool of the separate package sakura-agent-tools, loaded when the setting is on (it is, by default) and the package is installed. It is registered by a
 // plugin, so sub-agents have it too (each with its own tab) and the review plugin sees its calls like any other.
-import { readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { ConfigError } from "./config.ts";
 import type { Plugin, Tool } from "./framework.ts";
@@ -53,9 +52,8 @@ export interface BrowserOptions {
 /** The plugin, and how to let go of the browser (Chrome starts at the first call and is shared by the sessions that use it; the last one closes it). */
 export async function openBrowser({ directory, load = loadPackage }: BrowserOptions): Promise<{ plugin: Plugin; close(): Promise<void> }> {
   const pack = await load();
-  // one place for all sessions, so the browser can stay open when the session changes; old pictures go after a week
+  // the pictures of each conversation are in a directory of its own under this one (the tool makes it); nothing is deleted
   const shots = join(directory, "browser", "shots");
-  pruneOlderThan(shots, PICTURE_DAYS * 86_400_000);
   const window = wantsWindow(process.platform, process.env, pack);
   const tool = pack.createBrowserTool({
     shots,
@@ -79,22 +77,4 @@ export function createBrowserKeeper(): BrowserKeeper {
     },
   };
   return keeper;
-}
-
-const PICTURE_DAYS = 7;
-
-/** Removes the files of a directory that were last changed longer ago than the age; a directory that is not there or a file that cannot be removed is not an error. */
-export function pruneOlderThan(directory: string, ageMs: number, now = Date.now()): void {
-  let names: string[];
-  try {
-    names = readdirSync(directory);
-  } catch {
-    return;
-  }
-  for (const name of names) {
-    try {
-      const path = join(directory, name);
-      if (now - statSync(path).mtimeMs > ageMs) rmSync(path, { force: true });
-    } catch {}
-  }
 }

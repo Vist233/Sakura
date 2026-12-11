@@ -18,7 +18,11 @@ import type { Script } from "./support/scripted-client.ts";
 function runningIn(root: string): Array<{ id: string; directory: string }> {
   return readdirSync(root, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
-    .flatMap((entry) => listJobs(join(root, entry.name)).filter((job) => job.running).map((job) => ({ id: job.id, directory: join(root, entry.name) })));
+    .flatMap((entry) =>
+      listJobs(join(root, entry.name))
+        .filter((job) => job.running)
+        .map((job) => ({ id: job.id, directory: join(root, entry.name) })),
+    );
 }
 
 function capture() {

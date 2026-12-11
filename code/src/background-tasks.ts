@@ -18,7 +18,10 @@ let cached: { directory: string; at: number; jobs: Task[] } | undefined;
 /** What the person was last shown: `/tasks stop 2` means the task that was number 2 then, also when an earlier one has ended since. */
 let shown: Task[] = [];
 
-const runningIn = (directory: string): Task[] => listJobs(directory).filter((job) => job.running).map((job) => ({ ...job, directory }));
+const runningIn = (directory: string): Task[] =>
+  listJobs(directory)
+    .filter((job) => job.running)
+    .map((job) => ({ ...job, directory }));
 
 export function runningTasks(directory: string, now: number = Date.now()): Task[] {
   if (!cached || cached.directory !== directory || now - cached.at > CACHE_MS) cached = { directory, at: now, jobs: runningIn(directory) };
