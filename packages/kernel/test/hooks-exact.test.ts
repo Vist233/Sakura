@@ -101,6 +101,22 @@ describe("tool.before", () => {
     expect(await set.toolBefore(call, context)).toEqual({ decision: { kind: "allow" }, args: { x: 3 } });
     expect(seen).toEqual([{ x: 2 }]);
   });
+  it("a check that rewrites the arguments into anything but an object (a string, a number, null, an array) has failed: the call is denied and the plugin and the kind are named", async () => {
+    for (const [wrong, said] of [
+      ["text", "string"],
+      [42, "number"],
+      [null, "null"],
+      [[1, 2], "an array"],
+      [undefined, "undefined"],
+    ] as const) {
+      const { set, reports } = before(() => ({ kind: "rewrite", args: wrong }));
+      const outcome = await set.toolBefore(call, context);
+      expect(outcome.decision.kind, String(wrong)).toBe("deny");
+      expect(outcome.decision.kind === "deny" ? outcome.decision.reason : "", String(wrong)).toContain(`changed the arguments into ${said}, not an object`);
+      expect(outcome.args, "the arguments stay what they were").toEqual({ x: 1 });
+      expect(reports).toEqual(["p0:tool.before"]);
+    }
+  });
   it("a hook that throws denies the call and names the plugin", async () => {
     const { set, reports } = before(() => {
       throw new Error("broken");
