@@ -44,6 +44,8 @@ export interface Shell {
 
 const POLL_MS = 100;
 const DEFAULT_CAP = 5 * 1024 ** 3;
+/** One look reads at most this much: a command that writes faster than it is read costs the start of its output, not the memory of the process. */
+const MAX_READ_BYTES = 16 * 1024 ** 2;
 
 interface Running {
   record: JobRecord;
@@ -89,7 +91,7 @@ export function createShell(options: ShellOptions): Shell {
       clean: carry && carryState && state !== undefined,
       meta: (pid) => JSON.stringify({ ...record, pid, startTime: machine.startTime(pid) }),
     });
-    const decoder = new StringDecoder("utf8");
+    let decoder = new StringDecoder("utf8");
     let reading: Promise<void> = Promise.resolve();
     const running: Running = {
       record: { ...record, pid: started.pid, startTime: machine.startTime(started.pid) },
@@ -105,8 +107,9 @@ export function createShell(options: ShellOptions): Shell {
       // one look at a time: two that read from the same place would both add what they read
       look() {
         reading = reading.then(async () => {
-          const { bytes, size } = await machine.readFrom(running.record.output, running.size);
+          const { bytes, size, skipped } = await machine.readFrom(running.record.output, running.size, MAX_READ_BYTES);
           running.size = size;
+          if (skipped) decoder = new StringDecoder("utf8"); // the start of what came is left out, so a character may be cut
           if (bytes.length > 0) running.output = appendTail(running.output, decoder.write(bytes));
         });
         return reading.then(() => running.output);

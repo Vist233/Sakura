@@ -30,7 +30,8 @@ export interface Machine {
   isAlive(pid: number): boolean;
   /** A string that differs when the pid has been given to another process later (the start time of the process). Undefined when it is not running. */
   startTime(pid: number): string | undefined;
-  readFrom(path: string, offset: number): Promise<{ bytes: Uint8Array; size: number }>;
+  /** What the file holds from `offset` on, but at most the last `maxBytes` of it (a command can write faster than anyone reads); `skipped` says the start was left out. */
+  readFrom(path: string, offset: number, maxBytes: number): Promise<{ bytes: Uint8Array; size: number; skipped: boolean }>;
   readText(path: string): Promise<string | undefined>;
   writeText(path: string, text: string): Promise<void>;
   exists(path: string): Promise<boolean>;

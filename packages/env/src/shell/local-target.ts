@@ -48,19 +48,20 @@ export function createLocalMachine(): Machine {
         return undefined;
       }
     },
-    async readFrom(path, offset) {
+    async readFrom(path, offset, maxBytes) {
       let handle: Awaited<ReturnType<typeof open>>;
       try {
         handle = await open(path, "r");
       } catch {
-        return { bytes: Buffer.alloc(0), size: 0 };
+        return { bytes: Buffer.alloc(0), size: 0, skipped: false };
       }
       try {
         const { size } = await handle.stat();
-        if (size <= offset) return { bytes: Buffer.alloc(0), size };
-        const bytes = Buffer.alloc(size - offset);
-        await handle.read(bytes, 0, bytes.length, offset);
-        return { bytes, size };
+        if (size <= offset) return { bytes: Buffer.alloc(0), size, skipped: false };
+        const from = Math.max(offset, size - maxBytes);
+        const bytes = Buffer.alloc(size - from);
+        await handle.read(bytes, 0, bytes.length, from);
+        return { bytes, size, skipped: from > offset };
       } finally {
         await handle.close();
       }

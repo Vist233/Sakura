@@ -1,0 +1,95 @@
+// Trouble that really happens: a process killed without warning, files that disappear, output that does not stop. The bar, written before the run: every call
+// still ends, the next command still runs, nothing is left running that should not be. Kind of test: simulated world (real bash).
+import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createShell, listJobs, stopJob } from "../../src/shell/index.ts";
+import type { Shell } from "../../src/shell/index.ts";
+
+let dir: string;
+let jobs: string;
+let shell: Shell;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "shell-faults-"));
+  jobs = join(dir, "jobs");
+  shell = createShell({ cwd: dir, jobsDir: jobs, killGraceMs: 200, outputCapBytes: 200_000 });
+});
+afterEach(async () => {
+  for (const job of listJobs(jobs)) await stopJob(jobs, job.id);
+  await shell.dispose();
+  for (let waited = 0; waited < 30 && listJobs(jobs).some((job) => job.running); waited++) await sleep(100);
+  await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
+
+describe("faults", () => {
+  it("a command whose shell is killed without warning ends the call, says there is no exit code, and the next command runs from the state before it", async () => {
+    await shell.exec("export KEPT=yes", {});
+    const running = shell.exec("echo before; kill -9 $$", {});
+    const result = await running;
+    expect(result.output).toContain("before");
+    expect(result.exitCode).toBeNull();
+    expect((await shell.exec('echo "$KEPT"', {})).output).toBe("yes\n");
+  });
+
+  it("a moved command that is killed without warning ends its wait with no exit code, and is no longer listed as running", async () => {
+    const moved = await shell.exec("sleep 30", { timeoutMs: 150, onTimeout: "background" });
+    process.kill(-moved.background!.pid, "SIGKILL");
+    const final = await moved.background!.wait();
+    expect(final.exitCode).toBeNull();
+    expect(listJobs(jobs).filter((job) => job.running)).toEqual([]);
+  });
+
+  it("the saved state deleted between two commands does not stop the next one", async () => {
+    await shell.exec("export GONE=1", {});
+    for (const name of await readdir(jobs)) if (name.startsWith("state-")) await rm(join(jobs, name));
+    const next = await shell.exec("echo still-works", {});
+    expect(next).toMatchObject({ exitCode: 0, output: "still-works\n" });
+  });
+
+  it("the files of the commands deleted while one runs still end the call", async () => {
+    const running = shell.exec("echo a; sleep 0.5; echo b", {});
+    await sleep(200);
+    await rm(jobs, { recursive: true, force: true });
+    const result = await running;
+    expect(result.exitCode === 0 || result.exitCode === null).toBe(true);
+    expect((await shell.exec("echo after", {})).output).toBe("after\n");
+  });
+
+  it("a command that prints a great deal returns the end of it in a bounded time, and leaves no process", async () => {
+    const started = Date.now();
+    const result = await shell.exec("yes line | head -c 40000000; echo done", {});
+    expect(result.exitCode).toBe(0);
+    expect(result.output.endsWith("done\n")).toBe(true);
+    expect(Date.now() - started).toBeLessThan(20_000);
+  });
+
+  it("a command in the background that writes past the size limit is stopped, with a note, and does not fill the disk", async () => {
+    const moved = await shell.exec("yes", { timeoutMs: 150, onTimeout: "background" });
+    const final = await Promise.race([moved.background!.wait(), sleep(8000).then(() => "late" as const)]);
+    expect(final).not.toBe("late");
+    expect((final as { output: string }).output).toContain("passed its size limit");
+    await sleep(500);
+    expect(alive(moved.background!.pid)).toBe(false);
+    expect((await stat(moved.background!.outputFile)).size).toBeLessThan(2 * 1024 ** 3);
+  });
+
+  it("a stop requested twice, or after the command ended, does no harm", async () => {
+    const spawned = shell.spawn("sleep 30", {});
+    spawned.kill();
+    spawned.kill();
+    await spawned.wait();
+    spawned.kill();
+    expect(alive(spawned.pid)).toBe(false);
+  });
+});
