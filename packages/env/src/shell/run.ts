@@ -266,7 +266,13 @@ export function createShell(options: ShellOptions): Shell {
     const running = begin(command, "foreground", opts.cwd, true);
     foreground.add(running);
     try {
-      await running.ready;
+      // a cancel does not wait for a start that has not been answered (a stuck daemon, every place busy): the command is stopped when the start does answer
+      const aborted = await Promise.race([running.ready.then(() => false), new Promise<boolean>((resolve) => opts.signal?.addEventListener("abort", () => resolve(true), { once: true }))]);
+      if (aborted) {
+        running.kill();
+        foreground.delete(running);
+        return { exitCode: null, output: "", timedOut: false };
+      }
     } catch (error) {
       foreground.delete(running);
       // a machine that could not be reached says so as an error (nothing is known about the command); any other failure to start is the command's own result

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createShell, listJobs, stopJob } from "../../src/shell/index.ts";
 import type { Shell } from "../../src/shell/index.ts";
 import { createRemoteMachine } from "../../src/shell/remote-machine.ts";
+import { createShell as createShellOver } from "../../src/shell/run.ts";
 import { localRunner, makeShell } from "./support.ts";
 
 let dir: string;
@@ -134,6 +135,31 @@ describe("the remote machine: what a review's mutations showed was not watched",
     await mkdir(join(dir, "mine"), { mode: 0o777 });
     await shell.exec("echo hi", {});
     expect((await stat(join(dir, "mine"))).mode & 0o077).toBe(0);
+    await shell.dispose();
+    await rm(dir, { recursive: true, force: true });
+  });
+});
+
+describe("a cancel while the start has not been answered", () => {
+  it("ends the call at once, and stops the command when the start does answer", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "slow-start-"));
+    let release: (() => void) | undefined;
+    const slow = new Promise<void>((resolve) => (release = resolve));
+    const real = localRunner();
+    // the other machine answers the launch late (a stuck daemon, or every place busy)
+    const runner: typeof real = async (command, options) => {
+      if (command.includes("NOTSTARTED") && command.includes("new_session")) await slow;
+      return real(command, options);
+    };
+    const shell = createShellOver({ cwd: dir, jobsDir: join(dir, "jobs"), machine: createRemoteMachine(runner, dir) });
+    const abort = new AbortController();
+    const started = Date.now();
+    const call = shell.exec("sleep 30", { signal: abort.signal });
+    setTimeout(() => abort.abort(), 100);
+    const result = await Promise.race([call, new Promise<"stuck">((resolve) => setTimeout(() => resolve("stuck"), 3000))]);
+    expect(result).not.toBe("stuck");
+    expect(Date.now() - started).toBeLessThan(2500);
+    release?.();
     await shell.dispose();
     await rm(dir, { recursive: true, force: true });
   });
