@@ -1,0 +1,94 @@
+// This machine as a target of the shell module: a detached bash per command, files in a directory, signals to a process group.
+import { execFileSync, spawn } from "node:child_process";
+import { closeSync, mkdirSync, openSync, writeFileSync } from "node:fs";
+import { open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { Machine, MachineStart, Started } from "./contract.ts";
+
+export function createLocalMachine(): Machine {
+  return {
+    start({ jobDir, script, command, cwd, clean, meta }: MachineStart): Started {
+      mkdirSync(jobDir, { recursive: true, mode: 0o700 });
+      writeFileSync(join(jobDir, "script.sh"), script, { mode: 0o600 });
+      writeFileSync(join(jobDir, "cmd.sh"), command, { mode: 0o600 });
+      const out = openSync(join(jobDir, "out"), "a", 0o600);
+      try {
+        // its own session: closing the terminal of whoever started it does not reach it; its output is a file, so it does not depend on this process either
+        const child = spawn("/bin/bash", [join(jobDir, "script.sh")], { cwd, detached: true, stdio: ["ignore", out, out], env: clean ? {} : process.env });
+        const exited = new Promise<{ code: number | null }>((resolve) => {
+          child.once("error", () => resolve({ code: null }));
+          child.once("exit", (code) => resolve({ code }));
+        });
+        const pid = child.pid ?? -1;
+        writeFileSync(join(jobDir, "meta.json"), meta(pid), { mode: 0o600 });
+        return { pid, exited, release: () => child.unref() };
+      } finally {
+        closeSync(out);
+      }
+    },
+    signalGroup(pid, signal) {
+      try {
+        process.kill(-pid, signal === "TERM" ? "SIGTERM" : "SIGKILL");
+      } catch {
+        // the group is already gone
+      }
+    },
+    isAlive(pid) {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch (error) {
+        return (error as NodeJS.ErrnoException).code === "EPERM";
+      }
+    },
+    startTime(pid) {
+      try {
+        return execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || undefined;
+      } catch {
+        return undefined;
+      }
+    },
+    async readFrom(path, offset) {
+      let handle: Awaited<ReturnType<typeof open>>;
+      try {
+        handle = await open(path, "r");
+      } catch {
+        return { bytes: Buffer.alloc(0), size: 0 };
+      }
+      try {
+        const { size } = await handle.stat();
+        if (size <= offset) return { bytes: Buffer.alloc(0), size };
+        const bytes = Buffer.alloc(size - offset);
+        await handle.read(bytes, 0, bytes.length, offset);
+        return { bytes, size };
+      } finally {
+        await handle.close();
+      }
+    },
+    async readText(path) {
+      return readFile(path, "utf8").catch(() => undefined);
+    },
+    async writeText(path, text) {
+      await writeFile(`${path}.tmp`, text, { mode: 0o600 });
+      await rename(`${path}.tmp`, path);
+    },
+    async exists(path) {
+      return stat(path).then(
+        () => true,
+        () => false,
+      );
+    },
+    async remove(path) {
+      await rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    },
+    async listDirectories(dir) {
+      return (await readdir(dir, { withFileTypes: true }).catch(() => [])).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+    },
+    async ageSeconds(path) {
+      return stat(path).then(
+        (info) => (Date.now() - info.mtimeMs) / 1000,
+        () => 0,
+      );
+    },
+  };
+}

@@ -1,6 +1,7 @@
 // The application core. It owns the current agent session and decides what a submitted line means: a prompt, a slash command,
 // a shell command, or a steering/queued message while the agent works. It has no terminal I/O; it talks to the outside only
 // through the Transcript (what to show) and the Surface (what only a screen can do).
+import { runningTasks } from "./background-tasks.ts";
 import { openAgentSession } from "./agent-session.ts";
 import type { AgentSession, AgentSessionFactory, AgentSessionRequest } from "./agent-session.ts";
 import type { Settings } from "./config.ts";
@@ -460,6 +461,7 @@ export function createController(deps: ControllerDeps): Controller {
       working: driver.working,
       queued: driver.pending().length,
       scheduled: scheduler.active(),
+      background: runningTasks().length,
     }),
     pending: () => driver.pending(),
     current: () => session,

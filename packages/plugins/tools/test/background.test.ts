@@ -65,15 +65,27 @@ describe("a command started in the background", () => {
     expect(result.text).toBe("fast");
   });
 
-  it("a command in the foreground that runs past the limit is interrupted, with its output, and the shell goes on", async () => {
+  it("a command in the foreground that runs past the limit is moved to the background, with its output so far, and the next command goes on", async () => {
     const tool = quick(400);
     await run(tool, box.env, { command: "cd /tmp && export KEPT=1" });
     const result = await run(tool, box.env, { command: "echo started; sleep 30" });
-    expect(result.isError).toBe(true);
+    expect(result.isError).toBeUndefined();
     expect(result.text).toContain("started");
-    expect(result.text).toContain("was interrupted");
-    expect(result.text).toContain("background: true");
-    expect((await run(tool, box.env, { command: "echo $KEPT" })).text).toBe("1");
+    expect(result.text).toContain("was moved to the background");
+    const pid = Number(field(result.text, "pid"));
+    expect(alive(pid)).toBe(true);
+    expect((await run(tool, box.env, { command: "echo $KEPT; pwd -P" })).text).toMatch(/^1\n.*\/tmp$/);
+    process.kill(-pid, "SIGKILL");
+  });
+
+  it("tells the agent when a command that was moved to the background ends", async () => {
+    const endings: string[] = [];
+    await quick(200).execute(
+      { command: "echo a; sleep 0.8; echo b" },
+      { env: box.env, signal: new AbortController().signal, callId: "m", log: undefined as never, notify: () => undefined, watch: () => (text) => endings.push(text) },
+    );
+    for (let tries = 0; tries < 60 && endings.length === 0; tries++) await new Promise((done) => setTimeout(done, 50));
+    expect(endings[0]).toMatch(/^The background command \(pid \d+\) finished with exit code 0\. Its output is in \S+\.$/);
   });
 
   it("a command that starts with sleep N gets N extra seconds", async () => {
@@ -89,12 +101,13 @@ describe("a command started in the background", () => {
     expect(alive(pid)).toBe(false);
   });
 
-  it("dispose stops commands that are still running", async () => {
+  it("dispose leaves a command in the background running (it is stopped by name, with its pid)", async () => {
     const result = await run(quick(200), box.env, { command: "true; sleep 30", background: true });
     const pid = Number(field(result.text, "pid"));
     expect(alive(pid)).toBe(true);
     await box.env.dispose();
-    expect(alive(pid)).toBe(false);
+    expect(alive(pid)).toBe(true);
+    process.kill(-pid, "SIGKILL");
   });
 
   it("the abort signal stops a command before it is moved", async () => {

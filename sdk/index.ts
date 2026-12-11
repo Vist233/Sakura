@@ -1,7 +1,17 @@
 export { buildSystemPrompt, bundle, compose, CompositionError, corePlugins, createAgent } from "@sakura/agent";
 export type { Agent, AgentConfig, Composable, ModelConfig } from "@sakura/agent";
-export { createDockerEnvironment, createLocalEnvironment, createRemoteEnvironment, createSshEnvironment, OutsideDirectoryError, RemoteConnectionError } from "@sakura/env";
-export type { DockerOptions, LocalOptions, RemoteRunner, SshOptions } from "@sakura/env";
+export {
+  createDockerEnvironment,
+  createLocalEnvironment,
+  createRemoteEnvironment,
+  createSshEnvironment,
+  defaultJobsDir,
+  listJobs,
+  OutsideDirectoryError,
+  RemoteConnectionError,
+  stopJob,
+} from "@sakura/env";
+export type { DockerOptions, JobInfo, LocalOptions, RemoteRunner, SshOptions } from "@sakura/env";
 export type {
   CompactionConfig,
   Content,

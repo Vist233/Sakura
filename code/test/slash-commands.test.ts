@@ -31,6 +31,7 @@ function recordingHost(): { host: CommandHost; calls: string[] } {
     diff: async () => record("diff")(),
     goal: async (...args: unknown[]) => record("goal")(...args),
     mcp: () => "MCP",
+    tasks: async (...args: unknown[]) => `TASKS ${JSON.stringify(args)}`,
     schedule: record("schedule"),
     exit: record("exit"),
   } satisfies CommandHost;
@@ -117,5 +118,13 @@ describe("slash commands", () => {
   it("help lists every command", () => {
     const help = helpMarkdown();
     for (const command of COMMANDS) assert.ok(help.includes(`/${command.name}`));
+  });
+});
+
+describe("/tasks", () => {
+  it("shows what the host says, and hands over what was typed after it, also while the agent works", async () => {
+    assert.deepEqual(await run("/tasks"), ['print TASKS [""]']);
+    assert.deepEqual(await run("/tasks stop 2"), ['print TASKS ["stop 2"]']);
+    assert.equal(findCommand("tasks")?.duringRun, true);
   });
 });

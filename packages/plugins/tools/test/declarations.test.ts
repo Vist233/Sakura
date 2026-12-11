@@ -196,8 +196,8 @@ describe("bash: declaration and the wording of what it reports", () => {
       },
       required: ["command"],
     });
-    expect(declaration.description).toContain("one shell that stays");
-    expect(declaration.description).toContain("is interrupted and what it printed so far is returned");
+    expect(declaration.description).toContain("new shell that starts where the last one ended");
+    expect(declaration.description).toContain("is moved to the background, not stopped");
   });
 
   it("softLimitFor adds the seconds of a leading sleep, fractions included, and only at the start", () => {
@@ -224,11 +224,19 @@ describe("bash: declaration and the wording of what it reports", () => {
     expect(result.isError).toBe(true);
   });
 
-  it("a command that runs past the limit says after how many seconds it was interrupted and what to do instead", async () => {
+  it("a command that runs past the limit says after how many seconds it was moved to the background, and what that means", async () => {
     const result = await run(createBashTool({ softTimeoutMs: 1000 }), box.env, { command: "echo early; sleep 5" });
+    expect(result.isError).toBeUndefined();
+    expect(result.text).toMatch(/^early\n\nThe command was still running after 1 seconds and was moved to the background; it was not stopped\.\npid: \d+\nOutput is being written to: \S+\n/);
+    expect(result.text).toContain("You are told when it ends");
+    expect(result.text).toContain("variables you did not export are not in it");
+    process.kill(-Number(result.text.match(/pid: (\d+)/)![1]), "SIGKILL");
+  });
+
+  it("a limit the model chose still stops the command, as it says", async () => {
+    const result = await run(createBashTool({ softTimeoutMs: 5000 }), box.env, { command: "echo early; sleep 5", timeout: 0.5 });
     expect(result.isError).toBe(true);
-    expect(result.text).toMatch(/^early\n\[Still running after 1 seconds: interrupted\.\]\n\nThe command was still running after 1 seconds and was interrupted; the shell is as it was\. /);
-    expect(result.text).toContain("`background: true`");
+    expect(result.text).toContain("Command timed out after 0.5 seconds.");
   });
 
   it("a missing command is an error result naming the argument", async () => {
@@ -347,7 +355,6 @@ describe("bash: the rest of the wording", () => {
   it("a command killed by a signal reports that there is no exit code", async () => {
     const result = await run(createBashTool(), box.env, { command: "echo before; kill -9 $$" });
     expect(result.text).toContain("before\n");
-    expect(result.text).toContain("The shell ended");
     expect(result.text).toContain("Command exited with code unknown (killed).");
     expect(result.isError).toBe(true);
   });

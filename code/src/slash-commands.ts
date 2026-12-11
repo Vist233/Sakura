@@ -25,6 +25,8 @@ export interface CommandHost {
   diff(): Promise<void>;
   goal(argument: string | undefined): Promise<void>;
   mcp(): string;
+  /** `/tasks`: the commands running apart from the session; `/tasks stop N`. */
+  tasks(args: string): Promise<string>;
   /** `/loop` and `/in`. */
   schedule(name: "loop" | "in", args: string): void;
   exit(): void;
@@ -121,6 +123,7 @@ export const COMMANDS: SlashCommand[] = [
   },
   { name: "in", usage: "/in <duration> <prompt>", summary: "run a prompt once, later (for example /in 20m)", duringRun: true, run: (args, host) => host.schedule("in", args) },
   { name: "mcp", usage: "/mcp", summary: "show MCP servers", duringRun: true, run: (_args, host) => host.print(host.mcp()) },
+  { name: "tasks", usage: "/tasks [stop N|all]", summary: "background tasks: list them, stop one or all", duringRun: true, run: async (args, host) => host.print(await host.tasks(args)) },
   { name: "exit", aliases: ["quit", "q"], usage: "/exit", summary: "leave", duringRun: true, run: (_args, host) => host.exit() },
 ];
 

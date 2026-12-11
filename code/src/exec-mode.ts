@@ -1,5 +1,6 @@
 // Non-interactive mode (`exec`): run one prompt to the end, with no screen. Progress goes to stderr, the final reply to
 // stdout as Markdown (rendered for a terminal, raw for a pipe), or every event as a JSON line with --json.
+import { forgetTasks, leavingNote, runningTasks } from "./background-tasks.ts";
 import { writeFile } from "node:fs/promises";
 import { renderMarkdown } from "./markdown.ts";
 import { createController } from "./session-controller.ts";
@@ -122,6 +123,9 @@ export async function runExec(options: ExecOptions, deps: ExecDeps): Promise<num
   else if (result.reason === "paused") deps.stderr.write(`The run was paused (${result.pause ?? "unknown"}).\n`);
   else if (result.reason === "cancelled") deps.stderr.write("Cancelled.\n");
   if (options.outputLastMessage) await writeFile(options.outputLastMessage, `${finalMessage}\n`);
+  forgetTasks(); // the list is read once at the end, not the one of a moment ago
+  const staying = leavingNote(runningTasks());
+  if (staying !== "") deps.stderr.write(`${staying}\n`);
   await controller.close();
   return exitCodeFor(result);
 }

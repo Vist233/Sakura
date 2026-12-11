@@ -1,10 +1,10 @@
-import type { Tool, ToolContext, ToolResult } from "@sakura/kernel";
+import type { ProcessHandle, Tool, ToolContext, ToolResult } from "@sakura/kernel";
 import { DEFAULT_FOLD, foldTail } from "../fold.ts";
 import { ArgumentError, optionalBoolean, optionalNumber, requireString } from "./args.ts";
 
 export interface BashOptions {
   onOutput?: ((callId: string, output: string) => void) | undefined;
-  /** After this long a command in the foreground that is still running is interrupted. Default 600 s. */
+  /** After this long a command in the foreground that is still running is moved to the background (not stopped). Default 600 s. */
   softTimeoutMs?: number;
   /** The time left for the whole run, if it has a limit. A command in the foreground is never given more than this (at least one second). */
   remainingMs?: () => number | undefined;
@@ -32,7 +32,8 @@ export function createBashTool(options: BashOptions = {}): Tool {
       "Execute a shell command in the current working directory. Returns stdout, stderr and the exit code. " +
       "Output is truncated to the last 2000 lines or 50KB, whichever is hit first; if truncated, the full output is saved to a file and its path is shown. " +
       "Commands run without a terminal and cannot read input: always use non-interactive flags. " +
-      `Commands run in one shell that stays: cd, export, source and functions carry over to the next command. A command that is still running after ${softBase / 1000} seconds (or when the time left for the run is used up) is interrupted and what it printed so far is returned; use \`background: true\` for a long job. ` +
+      "Each command runs in a new shell that starts where the last one ended: the directory, exported variables and functions carry over to the next command; variables that were not exported, shell options and traps do not. " +
+      `A command that is still running after ${softBase / 1000} seconds is moved to the background, not stopped: you get its process id and output file, you can go on with other commands, and you are told when it ends. A command that is still running when the time left for the run is used up is interrupted. Use \`background: true\` to start a server or a long job at once. ` +
       "Set `background: true` to start a server or a long job and return at once; you are told when it ends. " +
       "To wait for something, run `sleep N`; a command that starts with `sleep N` gets N extra seconds. " +
       `Optional \`timeout\` (seconds) replaces the ${softBase / 1000} seconds: the command is interrupted when it is reached. ` +
@@ -63,13 +64,21 @@ export function createBashTool(options: BashOptions = {}): Tool {
         const left = options.remainingMs?.();
         const limitMs = left === undefined ? wanted : Math.min(wanted, Math.max(1000, left));
         const capped = limitMs < wanted;
-        const result = await env.exec(command, { signal, timeoutMs: limitMs, ...(options.onOutput ? { onOutput: (output: string) => options.onOutput!(callId, output) } : {}) });
+        // the default limit moves a slow command to the background; a limit the model chose, or what is left of the run, stops it
+        const moves = timeout === undefined && !capped;
+        const result = await env.exec(command, {
+          signal,
+          timeoutMs: limitMs,
+          ...(moves ? { onTimeout: "background" as const } : {}),
+          ...(options.onOutput ? { onOutput: (output: string) => options.onOutput!(callId, output) } : {}),
+        });
         const folded = foldTail(result.output, DEFAULT_FOLD);
         let body = folded.text === "" ? "(no output)" : folded.text;
         if (folded.truncated) {
           const saved = await saveFullOutput(env, callId, result.output);
           body = `[Output truncated: showing the last ${folded.shownLines} of ${folded.totalLines} lines.${saved ? ` Full output: ${saved}` : ""}]\n${body}`;
         }
+        if (result.background) return text(`${body}\n\n${reportMoved(result.background, Math.round(limitMs / 1000), wake, { signal, watch })}`);
         if (result.timedOut) {
           return text(
             timeout !== undefined
@@ -116,16 +125,7 @@ export function createBashTool(options: BashOptions = {}): Tool {
       const body = folded.text === "" ? "(no output)" : folded.text;
       return quick.result.exitCode === 0 ? text(body) : text(`${body}\n\nCommand exited with code ${quick.result.exitCode ?? "unknown (killed)"}.`, true);
     }
-    // tell the agent when it ends, so it does not have to keep looking at the output file
-    const ended = watch(`background command (pid ${handle.pid})`, wake === undefined ? undefined : { wake });
-    void completion.then(
-      (finished) => {
-        const how = finished.timedOut || timedOut ? "was stopped by its timeout" : finished.exitCode === null ? "was stopped" : `finished with exit code ${finished.exitCode}`;
-        // a command that was stopped because the run was cancelled must not start the agent again: whoever cancelled wanted it to stop
-        ended(`The background command (pid ${handle.pid}) ${how}. Its output is in ${handle.outputFile}.`, signal.aborted ? { wake: false } : undefined);
-      },
-      (error: unknown) => ended(`The background command (pid ${handle.pid}) could not be followed to its end: ${error instanceof Error ? error.message : String(error)}`),
-    );
+    watchEnd(handle, wake, { signal, watch }, () => timedOut);
     const seen = await env.readFile(handle.outputFile).then(
       (bytes) => new TextDecoder().decode(bytes),
       () => "",
@@ -136,6 +136,31 @@ export function createBashTool(options: BashOptions = {}): Tool {
         `pid: ${handle.pid}\nOutput is being written to: ${handle.outputFile}\n` +
         `To check progress use read on that file; to wait run \`sleep N\`; to stop it run \`kill -- -${handle.pid}\`.` +
         (tail ? `\n\nOutput so far (last lines):\n${tail}` : ""),
+    );
+  }
+
+  /** What the agent is told when a command passed its limit and went on in the background: the same things as for one it started there. */
+  function reportMoved(handle: ProcessHandle, seconds: number, wake: boolean | undefined, { signal, watch }: Pick<ToolContext, "signal" | "watch">): string {
+    watchEnd(handle, wake, { signal, watch }, () => false);
+    return (
+      `The command was still running after ${seconds} seconds and was moved to the background; it was not stopped.\n` +
+      `pid: ${handle.pid}\nOutput is being written to: ${handle.outputFile}\n` +
+      `You are told when it ends. To check progress use read on that file; to stop it run \`kill -- -${handle.pid}\`. ` +
+      "The next command runs in a new shell in the same directory with your exported variables and functions; variables you did not export are not in it."
+    );
+  }
+
+  /** Tells the agent when the command ends, so it does not have to keep looking at the output file. */
+  function watchEnd(handle: ProcessHandle, wake: boolean | undefined, { signal, watch }: Pick<ToolContext, "signal" | "watch">, timedOutBefore: () => boolean): void {
+    const completion = handle.wait();
+    const ended = watch(`background command (pid ${handle.pid})`, wake === undefined ? undefined : { wake });
+    void completion.then(
+      (finished) => {
+        const how = finished.timedOut || timedOutBefore() ? "was stopped by its timeout" : finished.exitCode === null ? "was stopped" : `finished with exit code ${finished.exitCode}`;
+        // a command that was stopped because the run was cancelled must not start the agent again: whoever cancelled wanted it to stop
+        ended(`The background command (pid ${handle.pid}) ${how}. Its output is in ${handle.outputFile}.`, signal.aborted ? { wake: false } : undefined);
+      },
+      (error: unknown) => ended(`The background command (pid ${handle.pid}) could not be followed to its end: ${error instanceof Error ? error.message : String(error)}`),
     );
   }
 }

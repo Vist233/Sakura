@@ -62,6 +62,8 @@ export interface StatusReportInput {
   medianHitRate?: number | undefined;
   /** One line on the scheduled jobs (see `scheduleSummary`). */
   scheduled?: string | undefined;
+  /** How many commands run in the background. */
+  background?: number | undefined;
 }
 
 export function statusReport(input: StatusReportInput): string {
@@ -84,6 +86,7 @@ export function statusReport(input: StatusReportInput): string {
     ["Run time limit", input.timeLimitSeconds === undefined ? "none" : `${input.timeLimitSeconds} seconds`],
     ["Output limit", input.maxTokens === undefined ? "provider default" : `${number(input.maxTokens)} tokens per request`],
     ...(input.scheduled !== undefined ? ([["Scheduled", input.scheduled]] as Array<[string, string]>) : []),
+    ...(input.background ? ([["Background tasks", `${input.background} (see /tasks)`]] as Array<[string, string]>) : []),
     ["State", input.working ? "working" : "idle"],
   ];
   return ["| Item | Value |", "|---|---|", ...rows.map(([key, value]) => `| **${key}** | ${value} |`)].join("\n");

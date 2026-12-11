@@ -14,6 +14,7 @@ import type { ShellRunner } from "./shell.ts";
 import { helpMarkdown } from "./slash-commands.ts";
 import type { CommandHost } from "./slash-commands.ts";
 import { scheduleCommand, scheduleSummary } from "./schedule.ts";
+import { runningTasks, tasksCommand } from "./background-tasks.ts";
 import type { createScheduler } from "./schedule.ts";
 import type { ContextStatus, RunResult, ThinkingLevel, UserInput } from "./framework.ts";
 import { isThinkingLevel } from "./framework.ts";
@@ -80,6 +81,7 @@ export function createCommandHost(ctx: HostContext): CommandHost {
         goal: await active.agent.goal(),
         working: driver.working,
         scheduled: scheduleSummary(scheduler),
+        background: runningTasks().length,
         idleCompaction: idleCompactionReport(deps.settings),
         timeLimitSeconds: deps.settings.timeLimitSeconds,
         maxTokens: deps.settings.maxTokens,
@@ -198,6 +200,7 @@ export function createCommandHost(ctx: HostContext): CommandHost {
       await startPrompt(argument);
     },
     mcp: () => mcpReport(requireSession().agent.mcp),
+    tasks: (args) => tasksCommand(args),
     schedule(name, args) {
       const reply = scheduleCommand(scheduler, name, args);
       if (reply.error) notice("error", reply.text);

@@ -33,7 +33,7 @@ sakuracode "explain this repository"
 | Thinking | **Medium** when the selected compatibility preset supports reasoning; otherwise no effort setting is sent. Use `--thinking off` to request no reasoning on a supported model. |
 | Idle compaction | **Off.** Turn it on with `auto_compact_idle = true`: after 15 minutes without activity, contexts of at least 20,000 tokens are compacted. Activity resets the timer; running work and a nonempty prompt defer it. Compaction when the context fills is always on. |
 | Run time limit | None unless `--time-limit` or `time_limit_seconds` is set. |
-| Command time | A command the agent runs in the foreground is interrupted after **15 minutes** (the agent can give a longer `timeout`, or run a long job with `background: true`). |
+| Command time | A command the agent runs in the foreground that is still running after **15 minutes** is **moved to the background, not stopped**: the agent is told and is told again when it ends, and goes on. A `timeout` the agent gives still stops the command. Background commands keep running when you leave: `/tasks` lists them (also the next time you start), `/tasks stop N` or `/tasks stop all` stops them, and leaving with some running asks once. Each command runs in a new shell that starts where the last one ended (directory, exported variables and functions carry over; variables that were not exported do not). |
 
 ### Is it safe to let it run commands?
 

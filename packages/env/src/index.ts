@@ -10,3 +10,5 @@ export { createShellSession } from "./shell-session.ts";
 export type { ShellProcess, ShellSession, ShellTransport } from "./shell-session.ts";
 export { createDockerEnvironment, describeDocker } from "./docker.ts";
 export type { DockerOptions } from "./docker.ts";
+export { defaultJobsDir, listJobs, stopJob } from "./shell/index.ts";
+export type { JobInfo } from "./shell/index.ts";

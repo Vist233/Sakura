@@ -1,4 +1,4 @@
-// A command started by the local environment must not outlive the process that started it, however that process ends.
+// When the process that started the commands ends, however it ends: a command it is waiting for (in the foreground) is stopped, and a command in the background is left running.
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
@@ -19,15 +19,15 @@ afterEach(() => {
 });
 
 /** Runs the fixture, waits until it says it started; `result` settles when the process has ended (it may end at once). */
-async function start(what: string, marker: string) {
-  const child = spawn(process.execPath, [script, what, marker], { stdio: ["ignore", "pipe", "ignore"] });
+async function start(what: string, marker: string, kind: "foreground" | "background" = "foreground") {
+  const child = spawn(process.execPath, [script, what, marker, kind], { stdio: ["ignore", "pipe", "ignore"] });
   const result = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => child.on("exit", (code, signal) => resolve({ code, signal })));
   await new Promise<void>((resolve) => child.stdout.on("data", (chunk) => String(chunk).includes("started") && resolve()));
   await new Promise((done) => setTimeout(done, 200)); // the shell has started the sleep
   return { child, result };
 }
 
-describe("commands of the local environment when the host process ends", () => {
+describe("a command in the foreground when the host process ends", () => {
   it("process.exit stops a command that is still running", async () => {
     const marker = unique();
     const { result } = await start("exit", marker);
@@ -52,4 +52,21 @@ describe("commands of the local environment when the host process ends", () => {
       expect(alive(marker)).toBe(false);
     });
   }
+});
+
+describe("a command in the background when the host process ends", () => {
+  it("is left running, however the host ends", async () => {
+    for (const what of ["exit", "throw"]) {
+      const marker = unique();
+      await (await start(what, marker, "background")).result;
+      expect(alive(marker)).toBe(true);
+    }
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+      const marker = unique();
+      const { child, result } = await start("wait", marker, "background");
+      child.kill(signal);
+      expect((await result).signal).toBe(signal);
+      expect(alive(marker)).toBe(true);
+    }
+  });
 });

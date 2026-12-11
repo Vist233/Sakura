@@ -1,5 +1,6 @@
 // The interactive session: connects the terminal (keys in, painted lines out) to the session controller.
 // Everything that decides what a line means lives in the controller; everything about how it looks lives in the views.
+import { runningTasks, tasksReport } from "../background-tasks.ts";
 import { pastedImagePath } from "../images.ts";
 import { complete } from "../slash-commands.ts";
 import type { SlashCommand } from "../slash-commands.ts";
@@ -66,6 +67,7 @@ export async function runTui(options: TuiOptions): Promise<number> {
   let finish!: (code: number) => void;
   const done = new Promise<number>((resolve) => (finish = resolve));
   let lastPrinted: Block | undefined;
+  let askedAboutTasks = false;
 
   const surface: Surface = {
     changed: () => schedulePaint(),
@@ -81,10 +83,21 @@ export async function runTui(options: TuiOptions): Promise<number> {
     },
     prefill: (text) => editor.set(text),
     typing: () => editor.value() !== "" || picker !== undefined,
-    exit: () => finish(0),
+    exit: () => leave(),
   };
   const approval = terminalApproval({ print: (lines) => live.print(lines), changed: schedulePaint, cancelRun: () => controller.cancel() });
   const controller = createController({ ...options.controller, transcript, surface, requestApproval: approval.request });
+
+  /** Leaving with background tasks running says so once, and the second try leaves: they keep running, and /tasks stop all stops them first. */
+  function leave() {
+    const tasks = runningTasks();
+    if (tasks.length > 0 && !askedAboutTasks) {
+      askedAboutTasks = true;
+      live.print(["", ...tasksReport(tasks).split("\n"), "", "Leave again to keep them running, or run /tasks stop all first."]);
+      return;
+    }
+    finish(0);
+  }
 
   function pick(title: string, items: readonly string[], index: number): Promise<number | undefined> {
     return new Promise((resolve) => {
@@ -235,12 +248,12 @@ export async function runTui(options: TuiOptions): Promise<number> {
     } else if (action === "interrupt") {
       if (controller.driver.working) controller.cancel();
       else if (editor.value() !== "") editor.clear();
-      else if (Date.now() - lastCtrlC < EXIT_CONFIRM_MS) finish(0);
+      else if (Date.now() - lastCtrlC < EXIT_CONFIRM_MS) leave();
       else {
         lastCtrlC = Date.now();
         showHint("Press Ctrl-C again to leave.");
       }
-    } else if (action === "eof") finish(0);
+    } else if (action === "eof") leave();
   }
 
   // ----- lifecycle -----

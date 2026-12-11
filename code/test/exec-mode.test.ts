@@ -57,6 +57,21 @@ describe("exec mode", () => {
     assert.ok(!io.out().includes("##"));
   });
 
+  it("says at the end how many background tasks are still running, and leaves them running", async () => {
+    const jobs = join(sandbox.directory, "jobs");
+    process.env.SAKURA_JOBS_DIR = jobs;
+    try {
+      const { io } = await run([{ toolCalls: [{ name: "bash", args: { command: "sleep 31", background: true } }] }, { text: "started" }]);
+      assert.match(io.err(), /1 background task is still running \(pid \d+\)\. They keep running after you leave; stop one with kill -- -PID\.\n/);
+      const { listJobs, stopJob } = await import("../src/framework.ts");
+      const running = listJobs(jobs).filter((job) => job.running);
+      assert.equal(running.length, 1);
+      for (const job of running) await stopJob(jobs, job.id);
+    } finally {
+      delete process.env.SAKURA_JOBS_DIR;
+    }
+  });
+
   it("--json writes the session line, every event and a result line", async () => {
     const { code, io } = await run([{ text: "hello", usage: { input: 100, output: 7, cacheRead: 40 } }], { json: true });
     assert.equal(code, 0);

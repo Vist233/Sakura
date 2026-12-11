@@ -28,6 +28,11 @@ describe("status line", () => {
     assert.equal(line, "deepseek-flash medium · 87% context left · strict · redaction · 2 queued · ~/project");
   });
 
+  it("shows the background tasks only while there is one", () => {
+    assert.equal(stripAnsi(formatStatusLine({ ...base, background: 0 }, 120, false)), "deepseek-flash medium · 87% context left · auto · ~/project");
+    assert.equal(stripAnsi(formatStatusLine({ ...base, background: 2 }, 120, false)), "deepseek-flash medium · 87% context left · auto · 2 background · ~/project");
+  });
+
   it("shows the scheduled jobs only while at least one is active", () => {
     assert.equal(stripAnsi(formatStatusLine({ ...base, scheduled: 0 }, 120, false)), "deepseek-flash medium · 87% context left · auto · ~/project");
     assert.equal(stripAnsi(formatStatusLine({ ...base, scheduled: 2, queued: 1 }, 120, false)), "deepseek-flash medium · 87% context left · auto · 1 queued · ⏰ 2 · ~/project");

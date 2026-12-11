@@ -1,0 +1,245 @@
+// One shell per command, started where the last one ended. A command is a process of its own, in a session of its own; its output is a file from the first byte
+// and its end is a file too. So a command that is slow is not in the way of the next one, and it does not need us to go on running.
+import { randomBytes } from "node:crypto";
+import { StringDecoder } from "node:string_decoder";
+import { join } from "node:path";
+import type { ExecResult, ProcessHandle } from "@sakura/kernel";
+import type { Machine } from "./contract.ts";
+import { pruneJobs, writeRecord } from "./jobs.ts";
+import type { JobRecord } from "./jobs.ts";
+import { commandScript } from "./script.ts";
+import { appendTail, lastChars } from "../tail.ts";
+
+export interface ShellOptions {
+  /** The directory the first command starts in. */
+  cwd: string;
+  machine: Machine;
+  /** Where the commands' directories are (their scripts, output files and records). */
+  jobsDir: string;
+  /** How long a stopped command gets to end by itself before its group is killed (default 1500). */
+  killGraceMs?: number;
+  /** False: each command starts from nothing and leaves nothing (a shell with no state). Default true. */
+  carryState?: boolean;
+  /** A command in the background that writes more than this to its output is stopped (default 5 GB). */
+  outputCapBytes?: number;
+  /** Told when a command in the foreground starts and ends, so that the host can stop it when the whole process is ended. */
+  foreground?: { started(pid: number): void; ended(pid: number): void };
+}
+
+export interface ShellExecOptions {
+  cwd?: string;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  onTimeout?: "interrupt" | "background";
+  onOutput?: (output: string) => void;
+}
+
+export interface Shell {
+  exec(command: string, options: ShellExecOptions): Promise<ExecResult>;
+  /** A command that runs apart: it does not use or change the state the foreground commands carry. */
+  spawn(command: string, options: { cwd?: string; signal?: AbortSignal }): ProcessHandle;
+  /** Stops the commands the session is waiting for. The ones in the background are left running. */
+  dispose(): Promise<void>;
+}
+
+const POLL_MS = 100;
+const DEFAULT_CAP = 5 * 1024 ** 3;
+
+interface Running {
+  record: JobRecord;
+  dir: string;
+  pid: number;
+  exited: Promise<{ code: number | null }>;
+  output: string;
+  size: number;
+  stopped: boolean;
+  /** The command went to the background: the state it saves at its end is not the state of the shell any more. */
+  moved: boolean;
+  release(): void;
+  /** Reads what the command has written since the last look; returns the output so far. */
+  look(): Promise<string>;
+  finish(): Promise<ExecResult>;
+  kill(): void;
+  done: boolean;
+}
+
+export function createShell(options: ShellOptions): Shell {
+  const { machine, jobsDir } = options;
+  const graceMs = options.killGraceMs ?? 1500;
+  const cap = options.outputCapBytes ?? DEFAULT_CAP;
+  const carryState = options.carryState !== false;
+  let state: string | undefined; // the state file of the last foreground command that ended: the next one starts from it
+  let stateNumber = 0;
+  const shellId = randomBytes(3).toString("hex");
+  let queue: Promise<unknown> = Promise.resolve();
+  let closed = false;
+  const foreground = new Set<Running>();
+  void pruneJobs(machine, jobsDir);
+
+  function begin(command: string, kind: JobRecord["kind"], cwd: string | undefined, carry: boolean): Running {
+    const id = `${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`;
+    const dir = join(jobsDir, id);
+    const stateOut = carry && carryState ? join(jobsDir, `state-${shellId}-${++stateNumber}.sh`) : undefined;
+    const record: Omit<JobRecord, "pid" | "startTime"> = { id, command, cwd: cwd ?? options.cwd, startedAt: new Date().toISOString(), kind, output: join(dir, "out") };
+    const started = machine.start({
+      jobDir: dir,
+      script: commandScript({ jobDir: dir, stateIn: carry && carryState ? state : undefined, stateOut, cwd }),
+      command,
+      cwd: options.cwd,
+      clean: carry && carryState && state !== undefined,
+      meta: (pid) => JSON.stringify({ ...record, pid, startTime: machine.startTime(pid) }),
+    });
+    const decoder = new StringDecoder("utf8");
+    let reading: Promise<void> = Promise.resolve();
+    const running: Running = {
+      record: { ...record, pid: started.pid, startTime: machine.startTime(started.pid) },
+      dir,
+      pid: started.pid,
+      exited: started.exited,
+      output: "",
+      size: 0,
+      stopped: false,
+      moved: false,
+      release: () => started.release(),
+      done: false,
+      // one look at a time: two that read from the same place would both add what they read
+      look() {
+        reading = reading.then(async () => {
+          const { bytes, size } = await machine.readFrom(running.record.output, running.size);
+          running.size = size;
+          if (bytes.length > 0) running.output = appendTail(running.output, decoder.write(bytes));
+        });
+        return reading.then(() => running.output);
+      },
+      async finish() {
+        const { code } = await running.exited;
+        await running.look();
+        running.output += decoder.end();
+        running.done = true;
+        const written = await machine.readText(join(dir, "end"));
+        const exitCode = written !== undefined && written.trim() !== "" ? Number(written) : code;
+        if (stateOut && (await machine.exists(stateOut))) {
+          if (running.moved) await machine.remove(stateOut);
+          else {
+            const old = state;
+            state = stateOut;
+            if (old) await machine.remove(old);
+          }
+        }
+        return { exitCode, output: lastChars(running.output), timedOut: false };
+      },
+      kill() {
+        running.stopped = true;
+        machine.signalGroup(started.pid, "TERM");
+        setTimeout(() => machine.signalGroup(started.pid, "KILL"), graceMs).unref();
+      },
+    };
+    if (kind === "background") started.release();
+    return running;
+  }
+
+  /** A handle for a command that goes on without us. Follows its output (for the cap) until it ends. */
+  function handleOf(running: Running, completion: Promise<ExecResult>): ProcessHandle {
+    return {
+      pid: running.pid,
+      outputFile: running.record.output,
+      wait: () => completion,
+      kill: () => running.kill(),
+      get finished() {
+        return running.done;
+      },
+    };
+  }
+
+  /** Follows a command in the background to its end: the cap on its output, and the result. */
+  function follow(running: Running): Promise<ExecResult> {
+    const timer = setInterval(() => {
+      void running.look().then(() => {
+        if (running.size > cap && !running.stopped) {
+          running.output += "\n[The output passed its size limit: the command was stopped.]";
+          running.kill();
+        }
+      });
+    }, 1000);
+    timer.unref();
+    return running
+      .finish()
+      .then((result) => (running.stopped ? { ...result, exitCode: null } : result)) // stopped by a signal of ours: there is no exit code of its own
+      .finally(() => clearInterval(timer));
+  }
+
+  async function execute(command: string, opts: ShellExecOptions): Promise<ExecResult> {
+    if (closed) return { exitCode: null, output: "the shell is closed", timedOut: false };
+    if (opts.signal?.aborted) return { exitCode: null, output: "", timedOut: false };
+    const running = begin(command, "foreground", opts.cwd, true);
+    foreground.add(running);
+    options.foreground?.started(running.pid);
+    const ended = () => {
+      foreground.delete(running);
+      options.foreground?.ended(running.pid);
+    };
+    let reason: "timeout" | "abort" | "end" = "end";
+    let interval: NodeJS.Timeout | undefined;
+    const outcome = await new Promise<"end" | "timeout" | "abort">((resolve) => {
+      void running.exited.then(() => resolve("end"));
+      const timer = opts.timeoutMs !== undefined ? setTimeout(() => resolve("timeout"), opts.timeoutMs) : undefined;
+      const onAbort = () => resolve("abort");
+      opts.signal?.addEventListener("abort", onAbort, { once: true });
+      interval = setInterval(() => {
+        void running.look().then((text) => opts.onOutput?.(lastChars(text, 20_000)));
+      }, POLL_MS);
+      void running.exited.then(() => {
+        clearTimeout(timer);
+        opts.signal?.removeEventListener("abort", onAbort);
+      });
+    });
+    reason = outcome;
+    clearInterval(interval);
+    if (reason === "end") {
+      const result = await running.finish();
+      ended();
+      await machine.remove(running.dir).catch(() => undefined);
+      return result;
+    }
+    await running.look();
+    if (reason === "timeout" && opts.onTimeout === "background") {
+      // not stopped: it becomes a command of the background, and the next command starts from the state this one started from
+      running.moved = true;
+      running.release();
+      ended();
+      await writeRecord(machine, jobsDir, { ...running.record, kind: "background" });
+      const completion = follow(running);
+      return { exitCode: null, output: lastChars(running.output), timedOut: false, background: handleOf(running, completion) };
+    }
+    running.kill();
+    const result = await running.finish();
+    ended();
+    // bash reports a command that a signal ended ("Terminated: 15"): we sent it, so it is not news
+    result.output = result.output.replace(/(^|\n)(?:[^\n]*: line \d+: )?(?:\d+ )?(?:Terminated|Killed)(?:: \d+)?(?: [^\n]*)?\n?$/, "$1");
+    const note = reason === "timeout" ? `[Still running after ${(opts.timeoutMs ?? 0) / 1000} seconds: interrupted.]` : "[Interrupted.]";
+    const text = result.output === "" || result.output.endsWith("\n") ? `${result.output}${note}` : `${result.output}\n${note}`;
+    await machine.remove(running.dir).catch(() => undefined);
+    return { exitCode: result.exitCode, output: text, timedOut: reason === "timeout" };
+  }
+
+  return {
+    exec(command, opts = {}) {
+      const result = queue.then(() => execute(command, opts));
+      queue = result.catch(() => undefined);
+      return result;
+    },
+    spawn(command, opts) {
+      const running = begin(command, "background", opts.cwd, false);
+      if (opts.signal?.aborted) running.kill();
+      opts.signal?.addEventListener("abort", () => running.kill(), { once: true });
+      return handleOf(running, follow(running));
+    },
+    async dispose() {
+      closed = true;
+      for (const running of [...foreground]) running.kill();
+      await Promise.all([...foreground].map((running) => running.exited));
+      if (state) await machine.remove(state);
+      state = undefined;
+    },
+  };
+}

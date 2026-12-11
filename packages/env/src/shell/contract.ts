@@ -1,0 +1,42 @@
+// What the shell module needs from a machine. Only this machine is built so far (local-target.ts); a container and an ssh host come next, each its own target.
+export interface Started {
+  pid: number;
+  /** Resolves when the process has ended; `code` is null when a signal ended it. */
+  exited: Promise<{ code: number | null }>;
+  /** Lets this process end without the command: from now on nothing here waits for it (it is a command of the background). */
+  release(): void;
+}
+
+export interface MachineStart {
+  /** The directory of this command's files: it is made, and the script, the command text and the output file are in it. */
+  jobDir: string;
+  /** The text of the script that bash runs. */
+  script: string;
+  /** The text of the command, kept in a file the script reads. */
+  command: string;
+  /** The directory the process starts in. */
+  cwd: string;
+  /** The text of the record kept next to the files (who, what, since when), given the pid once the process exists. */
+  meta(pid: number): string;
+  /** True: the environment of the process is only what the saved state gives it (so an `unset` is carried). False: it inherits the environment of this one. */
+  clean: boolean;
+}
+
+export interface Machine {
+  /** Starts `bash script` in a session of its own, with input from /dev/null and standard output and error appended to `<jobDir>/out`. It does not wait. */
+  start(options: MachineStart): Started;
+  /** Sends a signal to the process group of `pid`, which is also the group of what the command started. */
+  signalGroup(pid: number, signal: "TERM" | "KILL"): void;
+  isAlive(pid: number): boolean;
+  /** A string that differs when the pid has been given to another process later (the start time of the process). Undefined when it is not running. */
+  startTime(pid: number): string | undefined;
+  readFrom(path: string, offset: number): Promise<{ bytes: Uint8Array; size: number }>;
+  readText(path: string): Promise<string | undefined>;
+  writeText(path: string, text: string): Promise<void>;
+  exists(path: string): Promise<boolean>;
+  remove(path: string): Promise<void>;
+  /** The names of the directories directly inside `dir` (none if it does not exist). */
+  listDirectories(dir: string): Promise<string[]>;
+  /** Seconds since the directory was last changed. */
+  ageSeconds(path: string): Promise<number>;
+}

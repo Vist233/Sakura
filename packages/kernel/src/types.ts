@@ -160,6 +160,11 @@ export interface ExecResult {
   exitCode: number | null;
   output: string;
   timedOut: boolean;
+  /**
+   * Set when the command passed its limit with `onTimeout: "background"`: it was not stopped, it goes on running, and this is how to follow it (the same kind of
+   * handle `spawn` returns). `output` is what it had printed until then and `exitCode` is null.
+   */
+  background?: ProcessHandle;
 }
 
 export interface FileInfo {
@@ -196,11 +201,14 @@ export interface Environment {
   writeFile(path: string, data: Uint8Array | string): Promise<void>;
   stat(path: string): Promise<FileInfo | undefined>;
   list(path: string): Promise<string[]>;
-  /** Runs a command to the end. */
-  exec(command: string, options: { cwd?: string; signal?: AbortSignal; timeoutMs?: number; onOutput?: (output: string) => void }): Promise<ExecResult>;
+  /**
+   * Runs a command to the end. When `timeoutMs` passes, the command is interrupted (the default), or with `onTimeout: "background"` it is left running and the
+   * result carries its handle (an environment that cannot do this interrupts it, as it always did).
+   */
+  exec(command: string, options: { cwd?: string; signal?: AbortSignal; timeoutMs?: number; onTimeout?: "interrupt" | "background"; onOutput?: (output: string) => void }): Promise<ExecResult>;
   /** Starts a command and returns at once, so the caller can decide to wait or let it run in the background. */
   spawn(command: string, options: { cwd?: string; signal?: AbortSignal }): ProcessHandle;
-  /** Stops everything that is still running. Called when the session ends. */
+  /** Stops the commands the session is still waiting for. Called when the session ends. A command in the background (started with `spawn`, or moved there) is left running. */
   dispose(): Promise<void>;
 }
 

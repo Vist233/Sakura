@@ -81,7 +81,7 @@ describe("a confined local environment", () => {
     expect(new TextDecoder().decode(await env.readFile(handle.outputFile))).toContain("finished");
     expect(env.resolve(handle.outputFile)).toBe(handle.outputFile);
     await expect(env.writeFile(handle.outputFile, "tampered")).rejects.toBeInstanceOf(OutsideDirectoryError);
-    await expect(env.readFile(join(handle.outputFile, "..", "..", "etc"))).rejects.toBeInstanceOf(OutsideDirectoryError);
+    await expect(env.readFile(join(handle.outputFile, "..", "..", "..", "etc"))).rejects.toBeInstanceOf(OutsideDirectoryError);
   });
 
   it("says in words what it is, so the model does not waste turns", () => {
