@@ -1,7 +1,7 @@
 // The application core. It owns the current agent session and decides what a submitted line means: a prompt, a slash command,
 // a shell command, or a steering/queued message while the agent works. It has no terminal I/O; it talks to the outside only
 // through the Transcript (what to show) and the Surface (what only a screen can do).
-import { runningTasks } from "./background-tasks.ts";
+import { forgetTasks, runningTasks } from "./background-tasks.ts";
 import { openAgentSession } from "./agent-session.ts";
 import type { AgentSession, AgentSessionFactory, AgentSessionRequest } from "./agent-session.ts";
 import type { Settings } from "./config.ts";
@@ -461,7 +461,7 @@ export function createController(deps: ControllerDeps): Controller {
       working: driver.working,
       queued: driver.pending().length,
       scheduled: scheduler.active(),
-      background: runningTasks().length,
+      background: backgroundCount(driver.working),
     }),
     pending: () => driver.pending(),
     current: () => session,
@@ -471,4 +471,12 @@ export function createController(deps: ControllerDeps): Controller {
       await closeCurrent({ discardIfEmpty: true });
     },
   };
+}
+
+let wasWorking = false;
+/** The count for the status line. It is read afresh once when a run has ended (a task that the turn started shows then); otherwise the answer of a moment ago will do. */
+function backgroundCount(working: boolean): number {
+  if (wasWorking && !working) forgetTasks();
+  wasWorking = working;
+  return runningTasks().length;
 }

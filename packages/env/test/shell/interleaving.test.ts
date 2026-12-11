@@ -15,6 +15,9 @@ interface Fake {
   alive(): number[];
   statePath(pid: number): string | undefined;
   files(): string[];
+  /** The next reads of output wait until `open()` (a read that is slow, as one over a connection is). */
+  hold(): void;
+  open(): void;
 }
 
 function fakeMachine(): Fake {
@@ -24,6 +27,8 @@ function fakeMachine(): Fake {
   const dirs = new Map<number, string>();
   const stateOf = new Map<number, string>();
   let nextPid = 100;
+  let gate: Promise<void> = Promise.resolve();
+  let openGate: () => void = () => undefined;
   const fake: Fake = {
     starts: [],
     signals: [],
@@ -39,6 +44,12 @@ function fakeMachine(): Fake {
     alive: () => [...ends.keys()].filter((pid) => !ended.has(pid)),
     statePath: (pid) => stateOf.get(pid),
     files: () => [...files.keys()],
+    hold() {
+      gate = new Promise<void>((resolve) => (openGate = resolve));
+    },
+    open() {
+      openGate();
+    },
     machine: undefined as unknown as Machine,
   };
   fake.machine = {
@@ -60,7 +71,10 @@ function fakeMachine(): Fake {
     isAlive: async (pid) => !ended.has(pid),
     groupAlive: async (pid) => !ended.has(pid),
     startTime: async () => "t",
-    readFrom: async () => ({ bytes: new Uint8Array(0), size: 0, skipped: false }),
+    readFrom: async () => {
+      await gate;
+      return { bytes: new Uint8Array(0), size: 0, skipped: false };
+    },
     readText: async (path) => files.get(path),
     writeText: async (path, text) => void files.set(path, text),
     exists: async (path) => files.has(path),
@@ -168,4 +182,66 @@ describe("the orders in which a command's end, its limit, an abort and a dispose
       }
     });
   }
+});
+
+describe("the window between the limit and the move, and the end of a moved command next to the next one", () => {
+  for (const interruption of ["abort", "dispose"] as const) {
+    it(`a ${interruption} that comes while the output is read after the limit stops the command: it is not moved`, async () => {
+      const fake = fakeMachine();
+      const shell = createShell({ cwd: "/work", machine: fake.machine, jobsDir: "/jobs", killGraceMs: 50 });
+      const controller = new AbortController();
+      const running = shell.exec("one", { timeoutMs: 1000, onTimeout: "background", signal: controller.signal });
+      await vi.advanceTimersByTimeAsync(10);
+      fake.hold(); // from here a read of the output does not come back
+      await vi.advanceTimersByTimeAsync(1100); // the limit passes, and the read after it is waiting
+      if (interruption === "abort") controller.abort();
+      else void shell.dispose();
+      await vi.advanceTimersByTimeAsync(20);
+      fake.open();
+      await vi.advanceTimersByTimeAsync(500);
+      const result = await running;
+      expect(result.background).toBeUndefined();
+      expect(fake.signals.some((signal) => signal.signal === "TERM")).toBe(true);
+    });
+  }
+
+  it("a moved command that ends after the next command still leaves the next command's state as the shell's, whatever order they end in", async () => {
+    for (const order of ["first then second", "second then first"] as const) {
+      const fake = fakeMachine();
+      const shell = createShell({ cwd: "/work", machine: fake.machine, jobsDir: "/jobs", killGraceMs: 50 });
+      const moved = shell.exec("one", { timeoutMs: 500, onTimeout: "background" });
+      await vi.advanceTimersByTimeAsync(10);
+      const pid1 = fake.starts[0]!.pid;
+      await vi.advanceTimersByTimeAsync(700);
+      expect((await moved).background).toBeDefined();
+      const second = shell.exec("two", {});
+      await vi.advanceTimersByTimeAsync(50);
+      const pid2 = fake.starts[1]!.pid;
+      if (order === "first then second") {
+        fake.end(pid1);
+        await vi.advanceTimersByTimeAsync(300);
+        fake.end(pid2);
+      } else {
+        fake.end(pid2);
+        await vi.advanceTimersByTimeAsync(300);
+        fake.end(pid1);
+      }
+      await vi.advanceTimersByTimeAsync(500);
+      await second;
+      const third = shell.exec("three", {});
+      await vi.advanceTimersByTimeAsync(50);
+      const script = fake.starts[2]!.script;
+      expect(script, order).toContain(fake.statePath(pid2)!);
+      expect(script, order).not.toContain(fake.statePath(pid1)!);
+      fake.end(fake.starts[2]!.pid);
+      await vi.advanceTimersByTimeAsync(300);
+      await third;
+      await shell.dispose();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(
+        fake.files().filter((name) => /\/state-[^/]*\.sh$/.test(name)),
+        order,
+      ).toEqual([]);
+    }
+  });
 });

@@ -72,6 +72,30 @@ describe("exec mode", () => {
     }
   });
 
+  it("with --json the note about tasks goes to stderr and stdout stays JSON lines; a task of another session is not named", async () => {
+    const jobs = join(sandbox.directory, "jobs2");
+    process.env.SAKURA_JOBS_DIR = jobs;
+    const { listJobs, stopJob } = await import("../src/framework.ts");
+    try {
+      const { io } = await run([{ toolCalls: [{ name: "bash", args: { command: "sleep 32", background: true } }] }, { text: "started" }], { json: true });
+      for (const line of io.out().trim().split("\n")) JSON.parse(line); // every line of stdout is JSON
+      assert.match(io.err(), /1 background task is still running/);
+      for (const job of listJobs(jobs).filter((entry) => entry.running)) await stopJob(jobs, job.id);
+      // the same task, recorded as started by another session: it is not what this run leaves behind
+      const { createLocalEnvironment } = await import("../src/framework.ts");
+      const other = createLocalEnvironment(sandbox.directory, { jobsDir: jobs });
+      other.spawn("sleep 33", {});
+      const [task] = listJobs(jobs).filter((entry) => entry.running);
+      const { writeFile } = await import("node:fs/promises");
+      await writeFile(join(jobs, task!.id, "meta.json"), JSON.stringify({ ...task, owner: "999999" }));
+      const second = await run([{ text: "nothing started" }]);
+      assert.doesNotMatch(second.io.err(), /background task/);
+      await stopJob(jobs, task!.id);
+    } finally {
+      delete process.env.SAKURA_JOBS_DIR;
+    }
+  });
+
   it("--json writes the session line, every event and a result line", async () => {
     const { code, io } = await run([{ text: "hello", usage: { input: 100, output: 7, cacheRead: 40 } }], { json: true });
     assert.equal(code, 0);

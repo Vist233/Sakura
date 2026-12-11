@@ -3,9 +3,9 @@
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLocalMachine } from "../../src/shell/local-target.ts";
-import { createShell, listJobs, stopJob } from "../../src/shell/index.ts";
+import { createShell, defaultJobsDir, listJobs, stopJob } from "../../src/shell/index.ts";
 import type { Shell } from "../../src/shell/index.ts";
 
 let dir: string;
@@ -452,6 +452,132 @@ describe("what the third review found", () => {
 function createLocalMachineForTest() {
   return createLocalMachine();
 }
+
+describe("what the test review found missing", () => {
+  it("a task that ignores TERM is killed after the grace, and stopJob says it stopped it", async () => {
+    const spawned = shell.spawn("trap '' TERM; while :; do sleep 1; done", {});
+    await sleep(500);
+    const [job] = listJobs(jobsDir).filter((entry) => entry.running);
+    expect(await stopJob(jobsDir, job!.id, { killGraceMs: 200 })).toBe(true);
+    await sleep(600);
+    expect(alive(spawned.pid)).toBe(false);
+  });
+
+  it("stopping a task that has ended is refused, and nothing is signalled", async () => {
+    const spawned = shell.spawn("true", {});
+    await spawned.wait();
+    const [job] = listJobs(jobsDir);
+    expect(job!.running).toBe(false);
+    expect(await stopJob(jobsDir, job!.id)).toBe(false);
+  });
+
+  it("a record whose process number belongs to another process (another start time) is neither running nor stoppable", async () => {
+    await mkdir(join(jobsDir, "reused-1"), { recursive: true });
+    await writeFile(
+      join(jobsDir, "reused-1", "meta.json"),
+      JSON.stringify({
+        id: "reused-1",
+        pid: process.pid,
+        command: "x",
+        cwd: "/",
+        startedAt: new Date().toISOString(),
+        startTime: "a start time that is not this process's",
+        kind: "background",
+        output: "",
+        owner: "1",
+      }),
+    );
+    expect(listJobs(jobsDir).find((job) => job.id === "reused-1")!.running).toBe(false);
+    expect(await stopJob(jobsDir, "reused-1")).toBe(false);
+  });
+
+  it("process numbers 0, 1 and below are never signalled, even with the real start time of init", async () => {
+    const kill = vi.spyOn(process, "kill");
+    try {
+      const machine = createLocalMachineForTest();
+      for (const pid of [1, 0, -1]) await machine.signalGroup(pid, "KILL");
+      expect(kill.mock.calls.filter(([target]) => (target as number) <= 1 && (target as number) !== -1 * Number.MAX_SAFE_INTEGER)).toEqual([]);
+      const initStart = await machine.startTime(1);
+      await mkdir(join(jobsDir, "init-1"), { recursive: true });
+      await writeFile(
+        join(jobsDir, "init-1", "meta.json"),
+        JSON.stringify({ id: "init-1", pid: 1, command: "x", cwd: "/", startedAt: new Date().toISOString(), startTime: initStart ?? "t", kind: "background", output: "", owner: "1" }),
+      );
+      expect(await stopJob(jobsDir, "init-1")).toBe(false);
+    } finally {
+      kill.mockRestore();
+    }
+  });
+
+  it("lists the finished tasks with their exit codes, in the order they were started, and never a command in the foreground", async () => {
+    const first = shell.spawn("exit 7", {});
+    await sleep(15);
+    const second = shell.spawn("exit 0", {});
+    await Promise.all([first.wait(), second.wait()]);
+    const listed = listJobs(jobsDir);
+    expect(listed.map((job) => job.exitCode)).toEqual([7, 0]);
+    expect(listed.map((job) => job.pid)).toEqual([first.pid, second.pid]);
+    const running = shell.exec("sleep 2", {});
+    await sleep(300);
+    expect(listJobs(jobsDir).filter((job) => job.running)).toEqual([]); // a command the session waits for is not a task
+    await running;
+  });
+
+  it("never removes the record of a task that still runs, however old the directory is", async () => {
+    const spawned = shell.spawn("sleep 30", {});
+    const [job] = listJobs(jobsDir);
+    const old = new Date(Date.now() - 20 * 24 * 3600 * 1000);
+    await utimes(join(jobsDir, job!.id), old, old);
+    const other = createShell({ cwd: dir, jobsDir });
+    await other.exec("true", {});
+    await sleep(500);
+    expect((await readdir(jobsDir)).includes(job!.id)).toBe(true);
+    expect(alive(spawned.pid)).toBe(true);
+    await other.dispose();
+  });
+
+  it("the default directory of the tasks follows SAKURA_JOBS_DIR", () => {
+    process.env.SAKURA_JOBS_DIR = "/somewhere/else";
+    try {
+      expect(defaultJobsDir()).toBe("/somewhere/else");
+    } finally {
+      delete process.env.SAKURA_JOBS_DIR;
+    }
+    expect(defaultJobsDir()).toMatch(/sakura-jobs-/);
+  });
+
+  it("spawn starts in the directory it is given, and a signal that is already aborted stops it at once", async () => {
+    await mkdir(join(dir, "sub"));
+    await shell.spawn("pwd > here.txt", { cwd: join(dir, "sub") }).wait();
+    expect((await readFile(join(dir, "sub", "here.txt"), "utf8")).trim()).toBe(await realDir(join(dir, "sub")));
+    const controller = new AbortController();
+    controller.abort();
+    const stopped = shell.spawn("sleep 30", { signal: controller.signal });
+    await Promise.race([stopped.wait(), sleep(5000)]);
+    expect(alive(stopped.pid)).toBe(false);
+  });
+
+  it("a session with no persistent shell starts every command from nothing", async () => {
+    const { createLocalEnvironment } = await import("../../src/local.ts");
+    const env = createLocalEnvironment(dir, { persistentShell: false, jobsDir: join(dir, "np-jobs") });
+    await env.exec("cd / && export GONE=1", {});
+    expect((await env.exec('pwd; echo "[$GONE]"', {})).output).toBe(`${await realDir(dir)}\n[]\n`);
+    await env.dispose();
+  });
+
+  it("two sessions on one directory each carry their own state, and one pruning does not touch the other's", async () => {
+    const left = createShell({ cwd: dir, jobsDir });
+    const right = createShell({ cwd: dir, jobsDir });
+    await left.exec("export WHO=left", {});
+    await right.exec("export WHO=right", {});
+    await left.exec("true", {});
+    expect((await left.exec("echo $WHO", {})).output).toBe("left\n");
+    expect((await right.exec("echo $WHO", {})).output).toBe("right\n");
+    await left.dispose();
+    expect((await right.exec("echo $WHO", {})).output).toBe("right\n");
+    await right.dispose();
+  });
+});
 
 function shellQuote(text: string): string {
   return `'${text.replace(/'/g, `'\\''`)}'`;

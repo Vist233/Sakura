@@ -128,4 +128,83 @@ describe("background tasks", () => {
     assert.doesNotMatch(text, /sleep 30/);
     assert.doesNotMatch(text, /[^ -~\n]/); // English only
   });
+
+  it("`stop all` with nothing running says so; `stop N` before any list was shown uses the list as it is now", async () => {
+    const jobs = join(directory, "jobs");
+    assert.equal(await tasksCommand("stop all", jobs), "No background tasks are running.");
+    tasksReport([]); // nothing was shown yet
+    createLocalEnvironment(directory, { jobsDir: jobs }).spawn("sleep 30", {});
+    forgetTasks();
+    assert.equal(await tasksCommand("stop 1", jobs), "Stopped 1 background task.");
+  });
+
+  it("does not stop a process that is not the one that was recorded (the number was given out again), and says how many it stopped", async () => {
+    const jobs = join(directory, "jobs");
+    const spawned = createLocalEnvironment(directory, { jobsDir: jobs }).spawn("sleep 30", {});
+    forgetTasks();
+    const [job] = runningTasks(jobs);
+    tasksReport([job!]);
+    const { writeFile } = await import("node:fs/promises");
+    await writeFile(join(jobs, job!.id, "meta.json"), JSON.stringify({ ...job, startTime: "another start time" }));
+    forgetTasks();
+    const text = await tasksCommand("stop 1", jobs);
+    assert.match(text, /^Stopped 0 of 1; the others had already ended or their process was not the one recorded\./);
+    process.kill(spawned.pid, 0); // still alive
+  });
+
+  it("keeps the list of a directory apart from the list of another, and a stop makes the next reading fresh", async () => {
+    const one = join(directory, "one");
+    const two = join(directory, "two");
+    createLocalEnvironment(directory, { jobsDir: one }).spawn("sleep 30", {});
+    forgetTasks();
+    assert.equal(runningTasks(one, 0).length, 1);
+    assert.equal(runningTasks(two, 100).length, 0); // another directory: not the cached list of the first
+    assert.equal(runningTasks(one, 200).length, 1);
+    await tasksCommand("stop all", one);
+    await sleep(500);
+    assert.equal(runningTasks(one, 1_000_000).length, 0);
+  });
+
+  it("shows the age of a task in seconds, minutes and hours, and cuts and flattens its command", () => {
+    const job = (startedAt: string, command: string) => ({
+      id: "x",
+      pid: 5,
+      command,
+      cwd: "/",
+      startedAt,
+      startTime: "t",
+      kind: "background" as const,
+      output: "/o",
+      owner: String(process.pid),
+      running: true,
+    });
+    const now = Date.parse("2026-12-11T12:00:00Z");
+    const ago = (seconds: number) => new Date(now - seconds * 1000).toISOString();
+    assert.match(tasksReport([job(ago(89), "a")], now), /running for 89s/);
+    assert.match(tasksReport([job(ago(91), "a")], now), /running for 2m/);
+    assert.match(tasksReport([job(ago(5399), "a")], now), /running for 90m/);
+    assert.match(tasksReport([job(ago(5401), "a")], now), /running for 2h/);
+    const long = tasksReport([job(ago(5), `echo ${"x".repeat(100)}\n  second line`)], now);
+    assert.match(long, /`echo x{55}`/); // 60 characters of the command, whitespace flattened
+    assert.doesNotMatch(long, /second/);
+  });
+
+  it("every text of the tasks, the leave note and the reports is English (printable ASCII)", async () => {
+    const jobs = join(directory, "jobs");
+    const env = createLocalEnvironment(directory, { jobsDir: jobs });
+    env.spawn("sleep 30", {});
+    forgetTasks();
+    const texts = [
+      leavingNote(runningTasks(jobs)),
+      leavingNote([...runningTasks(jobs), ...runningTasks(jobs)]),
+      tasksReport(runningTasks(jobs)),
+      tasksReport([]),
+      await tasksCommand("", jobs),
+      await tasksCommand("stop", jobs),
+      await tasksCommand("stop 9", jobs),
+      await tasksCommand("", jobs, true),
+      await tasksCommand("stop all", jobs),
+    ];
+    for (const text of texts) assert.doesNotMatch(text, NOT_ENGLISH, text);
+  });
 });

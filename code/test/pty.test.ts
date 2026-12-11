@@ -38,6 +38,7 @@ describe("real terminal", { skip: !hasPython && "python3 is needed for the pseud
           HOME: sandbox.directory,
           TERM: "xterm-256color",
           SAKURA_HOME: join(sandbox.directory, "home"),
+          SAKURA_JOBS_DIR: join(sandbox.directory, "jobs"),
           SAKURACODE_FAUX_SCRIPT: scriptFile,
           SAKURACODE_FAUX_REVIEWER: reviewerFile,
         },
@@ -217,5 +218,74 @@ describe("real terminal", { skip: !hasPython && "python3 is needed for the pseud
     const second = await session([], [{ expect: "Resumed hi", timeout: 10 }, { send: "/exit\r" }], ["resume", "--last"], []);
     assert.equal(second.status, 0, `${second.stderr}\n${second.screen}`);
     assert.match(second.screen, /review: {5}on \(auto\)/);
+  });
+
+  describe("leaving with background tasks", () => {
+    const startTask = (marker: string) => [{ toolCalls: [{ name: "bash", args: { command: `sleep ${marker}`, background: true } }] }, { text: "started it" }];
+    const alive = (marker: string) => spawnSync("pgrep", ["-fx", `sleep ${marker}`]).status === 0;
+    /** Stops the task and waits until it has written its last files, so that the sandbox is not removed under it. */
+    const stop = async (marker: string) => {
+      spawnSync("pkill", ["-f", `sleep ${marker}`]);
+      for (let waited = 0; waited < 30 && alive(marker); waited++) await new Promise((resolve) => setTimeout(resolve, 100));
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    };
+
+    it("asks once when a task of this session is running, and the second try leaves, with the task still running", async () => {
+      for (const key of ["\u0004", "/exit\r"]) {
+        const marker = String(41000 + Math.floor(Math.random() * 900));
+        const run = await session(startTask(marker), [
+          { expect: "sakuracode" },
+          { sleep: 0.5 },
+          { send: "go\r" },
+          { expect: "started it", timeout: 15 },
+          { sleep: 0.5 },
+          { send: key },
+          { expect: "Leave again to keep them running", timeout: 10 },
+          { sleep: 0.3 },
+          { send: key },
+          { sleep: 1 },
+        ]);
+        try {
+          assert.equal(run.status, 0, run.screen);
+          assert.match(run.screen, /Leave again to keep them running, or run \/tasks stop all first\./);
+          assert.ok(alive(marker), "the task goes on after the program has ended");
+        } finally {
+          await stop(marker);
+        }
+      }
+    });
+
+    it("leaves at once when nothing runs in the background", async () => {
+      const run = await session(
+        [{ text: "plain answer" }],
+        [{ expect: "sakuracode" }, { sleep: 0.5 }, { send: "go\r" }, { expect: "plain answer", timeout: 15 }, { sleep: 0.5 }, { send: "\u0004" }, { sleep: 1 }],
+      );
+      assert.equal(run.status, 0, run.screen);
+      assert.doesNotMatch(run.screen, /Leave again/);
+    });
+
+    it("shows the task count in the status line while one runs, and /tasks stop all stops it so that leaving is not asked", async () => {
+      const marker = String(42000 + Math.floor(Math.random() * 900));
+      const run = await session(startTask(marker), [
+        { expect: "sakuracode" },
+        { sleep: 0.5 },
+        { send: "go\r" },
+        { expect: "started it", timeout: 15 },
+        { sleep: 2.5 },
+        { expect: "1 background", timeout: 10 },
+        { send: "/tasks stop all\r" },
+        { expect: "Stopped 1 background task", timeout: 10 },
+        { sleep: 1 },
+        { send: "\u0004" },
+        { sleep: 1 },
+      ]);
+      try {
+        assert.equal(run.status, 0, run.screen);
+        assert.doesNotMatch(run.screen, /Leave again/);
+        assert.ok(!alive(marker));
+      } finally {
+        await stop(marker);
+      }
+    });
   });
 });

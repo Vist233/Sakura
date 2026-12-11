@@ -77,7 +77,7 @@ const MUTATIONS = [
   {
     id: "SHELL-4 a task is stopped without checking that the process is the one that was recorded",
     file: "packages/env/src/shell/jobs.ts",
-    from: "  if (machine.isAlive(record.pid) && machine.startTime(record.pid) !== (options.expectedStart ?? record.startTime)) return false;",
+    from: "  if ((await machine.isAlive(record.pid)) && (await machine.startTime(record.pid)) !== (options.expectedStart ?? record.startTime)) return false;",
     to: "",
     tests: ["packages/env/test/shell/shell.test.ts"],
   },
@@ -98,8 +98,8 @@ const MUTATIONS = [
   {
     id: "SHELL-7 a command in the background is not stopped when its output passes the size limit",
     file: "packages/env/src/shell/run.ts",
-    from: "        if (running.size > cap && !running.stopped) {",
-    to: "        if (false) {",
+    from: "        .then(() => {\n          if (running.size > cap && !running.stopped) {",
+    to: "        .then(() => {\n          if (false) {",
     tests: ["packages/env/test/shell/faults.test.ts"],
   },
   {
@@ -119,23 +119,47 @@ const MUTATIONS = [
   {
     id: "SHELL-10 a stopped command does not take what it started with it",
     file: "packages/env/src/shell/run.ts",
-    from: '        machine.signalGroup(started.pid, "TERM");\n        setTimeout(() => {',
-    to: '        process.kill(started.pid, "SIGTERM");\n        setTimeout(() => {',
+    from: '            await machine.signalGroup(running.pid, "TERM");',
+    to: '            process.kill(running.pid, "SIGTERM");',
     tests: ["packages/env/test/shell/shell.test.ts"],
   },
   {
     id: "REMOTE-1 on another machine a stopped command is stopped without what it started (the leader only, not the group)",
     file: "packages/env/src/shell/remote-machine.ts",
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the text of the source that is changed
     from: "await here(`kill -${signal} -- -${pid} 2>/dev/null; true`);",
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the text of the source that is changed
     to: "await here(`kill -${signal} ${pid} 2>/dev/null; true`);",
     tests: ["packages/env/test/ssh-docker.test.ts", "packages/env/test/docker-real.test.ts"],
   },
   {
     id: "REMOTE-2 on another machine the end of a command is never seen while it runs, so it is taken for ended at once",
     file: "packages/env/src/shell/remote-machine.ts",
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the text of the source that is changed
     from: "elif kill -0 ${pid} 2>/dev/null; then echo running;",
     to: "elif false; then echo running;",
     tests: ["packages/env/test/environment.contract.test.ts"],
+  },
+  {
+    id: "SHELL-11 an abort that comes between the limit and the move does not stop the command: it is moved",
+    file: "packages/env/src/shell/run.ts",
+    from: 'if (reason === "timeout" && opts.onTimeout === "background" && !closed && !opts.signal?.aborted) {',
+    to: 'if (reason === "timeout" && opts.onTimeout === "background" && !closed) {',
+    tests: ["packages/env/test/shell/interleaving.test.ts"],
+  },
+  {
+    id: "SHELL-12 a dispose that comes between the limit and the move does not stop the command: it is moved",
+    file: "packages/env/src/shell/run.ts",
+    from: 'if (reason === "timeout" && opts.onTimeout === "background" && !closed && !opts.signal?.aborted) {',
+    to: 'if (reason === "timeout" && opts.onTimeout === "background" && !opts.signal?.aborted) {',
+    tests: ["packages/env/test/shell/interleaving.test.ts"],
+  },
+  {
+    id: "SHELL-13 the escalation to KILL of a task that ignores TERM is missing",
+    file: "packages/env/src/shell/jobs.ts",
+    from: '(await machine.startTime(record.pid)) === record.startTime)) await machine.signalGroup(record.pid, "KILL");',
+    to: "(await machine.startTime(record.pid)) === record.startTime)) void 0;",
+    tests: ["packages/env/test/shell/shell.test.ts"],
   },
   {
     id: "BUG-B1 next() runs the inner chain again on every call",
