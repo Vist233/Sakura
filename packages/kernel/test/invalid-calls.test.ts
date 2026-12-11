@@ -172,3 +172,30 @@ describe("a call that was not run is shown like any other call (live view and re
     ]);
   });
 });
+
+describe("a tool that returns something that is not a result", () => {
+  const INVALID = "The tool finished but returned no usable result. Check the current state before deciding what to do.";
+  const cases: Array<[string, unknown, string, boolean | undefined]> = [
+    ["a string", "plain text", "plain text", undefined],
+    ["nothing", undefined, INVALID, true],
+    ["null", null, INVALID, true],
+    ["a number", 42, INVALID, true],
+    ["an object without content", { note: "x" }, INVALID, true],
+    ["content that is not a list", { content: "text" }, INVALID, true],
+    ["a list of nothing usable", { content: [null, 7, "x", { type: 5 }, []] }, INVALID, undefined],
+    ["a list with some parts usable", { content: [null, { type: "text", text: "kept" }, { type: 5, text: "no" }, "x"] }, "kept", undefined],
+    ["a valid result", { content: [{ type: "text", text: "fine" }], isError: true }, "fine", true],
+  ];
+  for (const [name, returned, expected, isError] of cases) {
+    it(`${name}: the call has one result with the usable text, and the run goes on`, async () => {
+      const odd = { name: "odd", description: "d", parameters: { type: "object", properties: {} }, effect: "read" as const, execute: async () => returned as never };
+      const { kernel, log } = setup({ script: [{ toolCalls: [{ name: "odd", args: {}, id: "c1" }] }, { text: "done" }], tools: [odd] });
+      const { result } = await finish(kernel.run(log, "go"));
+      expect(result).toMatchObject({ reason: "done" });
+      const answers = (await log.project()).filter((message) => message.role === "tool");
+      expect(answers.length).toBe(1);
+      expect(textOf(answers[0]!)).toBe(expected);
+      expect(answers[0]!.isError).toBe(isError);
+    });
+  }
+});
