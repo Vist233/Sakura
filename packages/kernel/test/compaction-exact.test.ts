@@ -265,6 +265,23 @@ describe("planCompaction", () => {
     expect(plan?.firstKeptEntryId).toBe("e5");
   });
 
+  it("when the kept entry is gone, the entry right after the compaction is counted (not one more, not what the compaction already replaced)", () => {
+    const branch: LogEntry[] = [
+      ...branchOf([
+        ["user", 400],
+        ["assistant", 400],
+      ]),
+      { id: "c1", parentId: "e1", ts: 1, type: "compaction", summary: "s", firstKeptEntryId: "missing", tokensBefore: 1 },
+      entry("e3", "c1", msg("user", 400)),
+      entry("e4", "e3", msg("assistant", 400)),
+      entry("e5", "e4", msg("user", 400)),
+    ];
+    // 100 tokens each. After e4 there are 200: exactly enough, so e4 is the cut; it is a candidate only if e3 (the first counted) is before it
+    expect(planCompaction(branch, { reserveTokens: 100, keepRecentTokens: 200 })?.firstKeptEntryId).toBe("e4");
+    // 300 tokens are not there after the compaction: the old entries must not be counted to find them
+    expect(planCompaction(branch, { reserveTokens: 100, keepRecentTokens: 300 })?.firstKeptEntryId).toBe("e5");
+  });
+
   it("only the newest compaction decides where to start (the cut is the newest message that keeps keepRecentTokens, an assistant message, not the user message before it)", () => {
     const branch: LogEntry[] = [
       ...branchOf([
