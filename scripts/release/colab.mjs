@@ -66,7 +66,7 @@ const steps = [
   ],
   [
     "env, tools and kernel tests",
-    "cd /content/repo && npx vitest run packages/env packages/plugins/tools packages/kernel 2>&1 | sed 's/\\x1b\\[[0-9;]*m//g' | grep -E '×|FAIL|Tests |Test Files' | head -20",
+    "cd /content/repo && npx vitest run packages/env packages/plugins/tools packages/kernel packages/session packages/llm 2>&1 | sed 's/\\x1b\\[[0-9;]*m//g' | grep -E '×|FAIL|Tests |Test Files' | head -20",
   ],
   [
     "long fuzz and differential, two seeds",

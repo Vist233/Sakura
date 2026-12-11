@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { mkdtemp, readFile, writeFile, truncate, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -142,6 +143,35 @@ describe("file log: refusals", () => {
     await expect(openFileLog(path)).rejects.toThrow("already open");
     await first.close();
     await expect(openFileLog(path).then((log) => log.close())).resolves.toBeUndefined();
+  });
+
+  it("closing twice is not an error (the second close finds nothing to remove)", async () => {
+    const log = await openFileLog(join(dir, "twice.jsonl"));
+    await log.close();
+    await expect(log.close()).resolves.toBeUndefined();
+  });
+
+  // where there is /proc a lock says when its process started, and only that process holds it
+  const linux = process.platform === "linux";
+  const fieldTwentyTwo = (pid: number): string => {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]!;
+  };
+
+  it.skipIf(!linux)("writes the pid and the start time of this process into its lock (field 22 of /proc, read after the closing bracket of the name)", async () => {
+    const path = join(dir, "body.jsonl");
+    const log = await openFileLog(path);
+    expect((await readFile(`${path}.lock`, "utf8")).trim()).toBe(`${process.pid} ${fieldTwentyTwo(process.pid)}`);
+    await log.close();
+  });
+
+  it.skipIf(!linux)("a lock with the pid and the real start time of a living process is held by it; the same pid with another start time is not", async () => {
+    const held = join(dir, "held.jsonl");
+    await writeFile(`${held}.lock`, `${process.pid} ${fieldTwentyTwo(process.pid)}`);
+    await expect(openFileLog(held)).rejects.toThrow(`already open in process ${process.pid}`);
+    const reused = join(dir, "reused-here.jsonl");
+    await writeFile(`${reused}.lock`, `${process.pid} ${Number(fieldTwentyTwo(process.pid)) + 1}`);
+    await (await openFileLog(reused)).close();
   });
 
   it("takes over a lock left by a process that no longer exists", async () => {
