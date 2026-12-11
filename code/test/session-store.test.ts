@@ -74,3 +74,16 @@ describe("session store", () => {
     assert.match(sessionLabel({ id: "abcdef123456", cwd: "/", provider: "p", model: "m", createdAt: 0, updatedAt: 0 }), /untitled abcdef12/);
   });
 });
+
+describe("the title of a session", () => {
+  it("exactly the limit is kept whole, one more is cut with a mark that takes the last place", () => {
+    assert.equal(titleFromPrompt("x".repeat(60)), "x".repeat(60));
+    assert.equal(titleFromPrompt("x".repeat(61)), `${"x".repeat(59)}…`);
+    assert.equal(titleFromPrompt("abcdef", 5), "abcd…");
+    assert.equal(titleFromPrompt("abcde", 5), "abcde");
+  });
+  it("is the first line, with its spaces made one, and an untitled session is labelled with the start of its id", () => {
+    assert.equal(titleFromPrompt("  a   b \t c \nsecond line"), "a b c");
+    assert.equal(sessionLabel({ id: "0123456789abcdef", title: undefined } as never), "(untitled 01234567)");
+  });
+});
