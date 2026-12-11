@@ -80,6 +80,10 @@ const steps = [
     "cd /content/repo && npx vitest run packages/env packages/plugins/tools packages/kernel packages/session packages/llm 2>&1 | sed 's/\\x1b\\[[0-9;]*m//g' | grep -E '×|FAIL|Tests |Test Files' | head -20",
   ],
   [
+    "speed and memory on Linux (the measurements are printed)",
+    "cd /content/repo && PERF=1 PERF_REPORT=1 npx vitest run --project perf --reporter=verbose 2>&1 | sed 's/\\x1b\\[[0-9;]*m//g' | grep -E 'PERF|×|FAIL|Tests |AssertionError|expected' | head -30",
+  ],
+  [
     "long fuzz and differential, two seeds",
     "cd /content/repo && for s in 21 22; do FUZZ_SEED=$s FUZZ_ROUNDS=30 npx vitest run packages/env/test/shell/fuzz.test.ts packages/env/test/shell/differential.test.ts 2>&1 | sed 's/\\x1b\\[[0-9;]*m//g' | grep -E '×|Tests ' | head -5; done",
   ],

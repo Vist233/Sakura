@@ -9,7 +9,7 @@
   ],
   "scripts": {
     "test": "vitest run --project unit --project contract --project tools",
-    "test:perf": "vitest run --project perf",
+    "test:perf": "PERF=1 vitest run --project perf",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "check:boundaries": "node scripts/check-boundaries.mjs",
     "check:skills": "node scripts/lint-skills.mjs",
