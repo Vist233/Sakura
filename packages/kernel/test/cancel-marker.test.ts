@@ -86,3 +86,71 @@ describe("the result of a cancelled call says whether the tool had started", () 
     expect(await resultText(log)).toMatch(/cancelled before this tool finished/);
   });
 });
+
+describe("what ends a run as cancelled", () => {
+  /** A model that waits until the request is aborted, then fails in the way given. */
+  const failingAfterAbort = (fail: () => Error) => ({
+    model: { id: "waiting", contextWindow: 100_000, supportsImages: false },
+    // biome-ignore lint/correctness/useYield: it never produces an event; it fails when the request is aborted
+    async *stream(_request: unknown, signal: AbortSignal) {
+      await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+      throw fail();
+    },
+  });
+  const runWith = async (llm: unknown, cancelAfterMs?: number) => {
+    const { createKernel } = await import("../src/index.ts");
+    const { createMemoryLog } = await import("@sakura/session");
+    const log = createMemoryLog({ now: () => 1000 });
+    const kernel = createKernel({ llm: llm as never, env: (await import("./helpers.ts")).env, system: "s", compaction: false, now: () => 1000 });
+    const handle = kernel.run(log, "go");
+    if (cancelAfterMs !== undefined) setTimeout(() => handle.cancel(), cancelAfterMs);
+    return (await finish(handle)).result;
+  };
+
+  it("a request that is cancelled is cancelled, whatever way the connection then fails (not an error of the provider)", async () => {
+    expect(
+      await runWith(
+        failingAfterAbort(() => new Error("connection reset by peer")),
+        20,
+      ),
+    ).toEqual({ reason: "cancelled" });
+  });
+
+  it("an abort of the request that nobody asked for (a timeout of the client) is also a cancelled run, not an error", async () => {
+    const aborting = {
+      model: { id: "aborting", contextWindow: 100_000, supportsImages: false },
+      // biome-ignore lint/correctness/useYield: it never produces an event
+      async *stream() {
+        throw Object.assign(new Error("The operation was aborted"), { name: "AbortError" });
+      },
+    };
+    expect(await runWith(aborting)).toEqual({ reason: "cancelled" });
+  });
+});
+
+describe("a compaction that is cut short by a cancel", () => {
+  it("is not taken for a failed compaction that the run carries on from: the run ends as cancelled and says nothing of a compaction that failed", async () => {
+    const { createKernel } = await import("../src/index.ts");
+    const { createMemoryLog } = await import("@sakura/session");
+    const log = createMemoryLog({ now: () => 1000 });
+    for (let turn = 0; turn < 6; turn++) {
+      await log.append({ type: "message", message: { role: "user", content: [{ type: "text", text: `question ${turn} ${"x".repeat(2000)}` }], ts: 1 } });
+      await log.append({ type: "message", message: { role: "assistant", content: [{ type: "text", text: `answer ${turn} ${"y".repeat(2000)}` }], ts: 1 } });
+    }
+    const llm = {
+      model: { id: "waiting", contextWindow: 20_000, supportsImages: false },
+      // biome-ignore lint/correctness/useYield: it never produces an event; it fails when the request is aborted
+      async *stream(_request: unknown, signal: AbortSignal) {
+        await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+        throw new Error("connection reset by peer"); // not an abort: only the cancel says what this is
+      },
+    };
+    const kernel = createKernel({ llm: llm as never, env: (await import("./helpers.ts")).env, system: "s", compaction: { reserveTokens: 19_000, keepRecentTokens: 100 }, now: () => 1000 });
+    const handle = kernel.run(log, "one more");
+    setTimeout(() => handle.cancel(), 50);
+    const { events, result } = await finish(handle);
+    expect(result).toEqual({ reason: "cancelled" });
+    expect(events.some((event) => event.type === "compaction_end")).toBe(true); // a compaction was really started
+    expect(events.filter((event) => event.type === "plugin" && event.name === "compaction")).toEqual([]);
+  });
+});

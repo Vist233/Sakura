@@ -230,6 +230,21 @@ describe("compaction after a context overflow", () => {
     expect(outcome.result.reason).toBe("error");
   });
 
+  it("an empty summary is not a compaction: the overflow is reported, not retried as if the history had been made smaller", async () => {
+    let overflowed = false;
+    const built = await seeded((request) => {
+      if (isFirst(request)) return { text: "   " }; // the summary comes back empty
+      if (!overflowed) {
+        overflowed = true;
+        return { error: new ProviderError("context_overflow", "too long") };
+      }
+      return { text: "answer after a retry that must not happen" };
+    });
+    const outcome = await finish(built.kernel.run(built.log, "new question"));
+    expect(outcome.result).toMatchObject({ reason: "error", error: "too long" });
+    expect((await entriesOf(built.log, "compaction")).length).toBe(0);
+  });
+
   it("reports the overflow when compaction is off", async () => {
     const built = setup({ script: [{ error: new ProviderError("context_overflow", "too long") }], compaction: false });
     expect((await finish(built.kernel.run(built.log, "q"))).result).toMatchObject({ reason: "error" });

@@ -33,6 +33,27 @@ describe("request hooks that return a transform for the reply", () => {
     expect(textOf((await log.project())[1]!)).toBe("[abc]");
   });
 
+  it("what a transform releases at the end goes through the transforms after it, and not through the ones before it", async () => {
+    const holding = (): EventTransform => {
+      let held = "";
+      return {
+        push: (event: LlmEvent) => {
+          if (event.type !== "text_delta") return [event];
+          held += event.delta;
+          return [];
+        },
+        flush: () => (held ? [{ type: "text_delta" as const, delta: `[${held}]` }] : []),
+      };
+    };
+    const mark = (text: string): EventTransform => ({ push: (event) => [event.type === "text_delta" ? { ...event, delta: `${event.delta}${text}` } : event], flush: () => [] });
+    const first = plugin("first", (api) => api.on("request", (request) => ({ request, transform: mark("1") })));
+    const second = plugin("second", (api) => api.on("request", (request) => ({ request, transform: holding() })));
+    const third = plugin("third", (api) => api.on("request", (request) => ({ request, transform: mark("3") })));
+    const { log } = await runOnce({ script: [{ text: "ab", chunkSize: 1 }], plugins: [first, second, third] });
+    // "a" and "b" get "1" from the first, are held by the second and come out at the end as one piece, that the third marks; the first never sees it again
+    expect(textOf((await log.project())[1]!)).toBe("[a1b1]3");
+  });
+
   it("transforms apply in plugin order", async () => {
     const add = (mark: string): EventTransform => ({ push: (event) => [event.type === "text_delta" ? { ...event, delta: `${event.delta}${mark}` } : event], flush: () => [] });
     const a = plugin("a", (api) => api.on("request", (request) => ({ request, transform: add("1") })));
