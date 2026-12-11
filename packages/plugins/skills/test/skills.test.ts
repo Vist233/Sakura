@@ -160,3 +160,73 @@ describe("skillsPlugin", () => {
     expect(() => skillsPlugin({ dirs: [], maxBytes: -10 })).toThrow(RangeError);
   });
 });
+
+describe("exact details of the skills index", () => {
+  const skill = async (folder: string, front: string) => {
+    await mkdir(join(projectSkills, folder), { recursive: true });
+    await writeFile(join(projectSkills, folder, "SKILL.md"), `---\n${front}\n---\nbody\n`);
+  };
+  const index = async () => {
+    const plugin = skillsPlugin({ dirs: [projectSkills] });
+    const log = createMemoryLog();
+    await plugin.prepare?.({ log, env });
+    const entry = (await log.branch()).find((candidate) => candidate.type === "custom_message");
+    return { entry, text: entry?.type === "custom_message" ? entry.content.map((part) => (part.type === "text" ? part.text : "")).join("") : "" };
+  };
+
+  it("a value in quotes loses its quotes at both ends; a value that starts with a quote and does not end with one keeps it", async () => {
+    await skill("quoted", `name: "quoted-skill"\ndescription: 'says what it does'`);
+    await skill("half", `name: half-skill\ndescription: "starts with a quote only`);
+    await skill("half-single", `name: half-single\ndescription: 'ends with a quote only'`.replace("description: '", "description: ").replace(/'$/, "'"));
+    const { text } = await index();
+    expect(text).toContain("- quoted-skill: says what it does (");
+    expect(text).toContain('- half-skill: "starts with a quote only (');
+    expect(text).toContain("- half-single: ends with a quote only' (");
+  });
+
+  it("the index is a pinned message that is not read as another kind", async () => {
+    await skill("one", "name: one\ndescription: the first");
+    const log = createMemoryLog();
+    await log.append({ type: "custom_message", customType: "other_index", pinned: true, content: [{ type: "text", text: "not skills" }] });
+    await skillsPlugin({ dirs: [projectSkills] }).prepare?.({ log, env });
+    const injected = (await log.branch()).filter((entry) => entry.type === "custom_message" && entry.customType === "skills_index");
+    expect(injected.length).toBe(1);
+    expect(injected[0]).toMatchObject({ pinned: true });
+  });
+
+  it("by default 16 KB of the index are shown: exactly 16 KB whole, one byte more is cut with a note", async () => {
+    const textWith = async (bytesOfDescription: number) => {
+      await rm(projectSkills, { recursive: true, force: true });
+      await skill("big", `name: big\ndescription: ${"d".repeat(bytesOfDescription)}`);
+      return (await index()).text;
+    };
+    const header = "Available skills (read a skill's SKILL.md on demand when a task matches its description):\n\n";
+    const probe = await textWith(10);
+    const fixed = new TextEncoder().encode(probe).length - 10;
+    expect(fixed + 1).toBeGreaterThan(0);
+    const fits = await textWith(16 * 1024 - fixed);
+    expect(fits).not.toContain("cut after");
+    expect(fits.startsWith(header)).toBe(true);
+    expect(await textWith(16 * 1024 - fixed + 1)).toContain("[The skills index was cut after 16384 bytes.]");
+  });
+
+  it("a reload with the same skills adds nothing; with a changed one, adds a new pinned message", async () => {
+    await skill("one", "name: one\ndescription: first");
+    const plugin = skillsPlugin({ dirs: [projectSkills] });
+    const log = createMemoryLog();
+    await plugin.prepare?.({ log, env });
+    expect(await plugin.reload({ log, env })).toBe(false);
+    await skill("two", "name: two\ndescription: second");
+    expect(await plugin.reload({ log, env })).toBe(true);
+    const injected = (await log.branch()).filter((entry) => entry.type === "custom_message");
+    expect(injected.length).toBe(2);
+    expect(injected.every((entry) => entry.type === "custom_message" && entry.pinned === true)).toBe(true);
+  });
+
+  it("blank directories in the list are not scanned (they would mean the current directory)", async () => {
+    await mkdir(join(root, "stray"), { recursive: true });
+    await writeFile(join(root, "stray", "SKILL.md"), "---\nname: stray\ndescription: should not be found\n---\n");
+    const plugin = skillsPlugin({ dirs: ["", "   "] });
+    expect(await plugin.discover(createLocalEnvironment(root))).toEqual([]);
+  });
+});
