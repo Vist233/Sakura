@@ -3,7 +3,7 @@
 // survivors). A survivor is a missing test, a test that does not check what its name says, or a change that does not change the behaviour (an equivalent mutant): each is read by
 // a person. The file is changed in place and put back (`git checkout`), so run it on a tree where the file has no uncommitted changes.
 //   node scripts/auto-mutate.mjs <source file> "<test file> [<test file> ...]" [--limit 60] [--seed 1] [--runner vitest|node]
-//   FILTER=<regex> only the lines whose text matches
+//   FILTER=<regex> only the lines whose text matches; MUTATION_TIMEOUT_MS=<ms> the time one run of the tests may take (a change can make a loop that never ends)
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
@@ -75,7 +75,7 @@ const runTests = () => {
     values.runner === "node"
       ? ["node", ["--disable-warning=ExperimentalWarning", "--import", "./test/support/isolate-home.ts", "--test", "--test-timeout=120000", ...tests.split(" ")]]
       : ["npx", ["vitest", "run", "--bail", "1", ...tests.split(" ")]];
-  return spawnSync(command[0], command[1], { cwd, encoding: "utf8", timeout: 300_000, env: { ...process.env, FUZZ_ROUNDS: "2", FUZZ_STEPS: "8" } }).status;
+  return spawnSync(command[0], command[1], { cwd, encoding: "utf8", timeout: Number(process.env.MUTATION_TIMEOUT_MS ?? 300_000), env: { ...process.env, FUZZ_ROUNDS: "2", FUZZ_STEPS: "8" } }).status;
 };
 
 if (runTests() !== 0) {
