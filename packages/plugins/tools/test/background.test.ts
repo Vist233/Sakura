@@ -287,26 +287,26 @@ describe("bash: wake", () => {
     expect(JSON.stringify(result.content)).toContain("quick");
   });
 
-  it("a command stopped because the run was cancelled reports its end without waking the agent, even when it asked to", async () => {
-    const endings: Array<{ text: string; ending: unknown }> = [];
+  it("cancelling the run after a command is running in the background does not stop it: a task outlives the turn that started it", async () => {
     const controller = new AbortController();
-    const tool = quick(100);
-    await tool.execute(
-      { command: "echo a; sleep 20", wake: true, background: true },
-      {
-        env: box.env,
-        signal: controller.signal,
-        callId: "w",
-        log: undefined as never,
-        notify: () => undefined,
-        watch: () => (text, ending) => endings.push({ text, ending }),
-      },
+    const result = await quick(100).execute(
+      { command: "echo a; sleep 20", background: true },
+      { env: box.env, signal: controller.signal, callId: "w", log: undefined as never, notify: () => undefined, watch: () => () => undefined },
     );
+    const pid = Number(field(result.content.map((part) => ("text" in part ? part.text : "")).join(""), "pid"));
     controller.abort();
-    for (let tries = 0; tries < 60 && endings.length === 0; tries++) await new Promise((done) => setTimeout(done, 50));
-    expect(endings).toHaveLength(1);
-    expect(endings[0]!.text).toContain("was stopped");
-    expect(endings[0]!.ending).toEqual({ wake: false });
+    await new Promise((done) => setTimeout(done, 600));
+    expect(alive(pid)).toBe(true);
+    process.kill(-pid, "SIGKILL");
+  });
+
+  it("cancelling the run while the command is being started stops it, and says that it was killed", async () => {
+    const controller = new AbortController();
+    const pending = run(createBashTool({ backgroundGraceMs: 1500 }), box.env, { command: "echo a; sleep 20", background: true }, controller.signal);
+    setTimeout(() => controller.abort(), 300);
+    const result = await pending;
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("Command exited with code unknown (killed).");
   });
 
   it("a command that ends by itself reports its end without taking back the wish", async () => {

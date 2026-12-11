@@ -106,7 +106,11 @@ export function createBashTool(options: BashOptions = {}): Tool {
     timeout: number | undefined,
     { env, signal, watch }: Pick<ToolContext, "env" | "signal" | "watch">,
   ): Promise<ToolResult> {
-    const handle = env.spawn(command, { signal });
+    // the run's signal stops the command only while it is being started: a task that is running in the background outlives the turn that started it
+    const handle = env.spawn(command, {});
+    const stopWithRun = () => handle.kill();
+    if (signal.aborted) stopWithRun();
+    else signal.addEventListener("abort", stopWithRun, { once: true });
     let timedOut = false;
     const hardTimer =
       timeout !== undefined
@@ -120,6 +124,7 @@ export function createBashTool(options: BashOptions = {}): Tool {
         : undefined;
     const completion = handle.wait().finally(() => clearTimeout(hardTimer));
     const quick = await Promise.race([completion.then((result) => ({ result })), new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), graceMs))]);
+    signal.removeEventListener("abort", stopWithRun);
     if (quick) {
       const folded = foldTail(quick.result.output, DEFAULT_FOLD);
       const body = folded.text === "" ? "(no output)" : folded.text;
