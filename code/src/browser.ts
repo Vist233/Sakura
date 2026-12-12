@@ -6,7 +6,7 @@ import type { Plugin, Tool } from "./framework.ts";
 
 /** What is used of sakura-agent-tools/browser. */
 export interface BrowserPackage {
-  createBrowserTool(options: { shots: string; chrome: { profile: string; headless?: boolean } }): Tool & { close(): Promise<void> };
+  createBrowserTool(options: { shots: string; idleMinutes: number; chrome: { profile: string; headless?: boolean } }): Tool & { close(): Promise<void> };
   /** The virtual screen program of this machine, on Linux. */
   findScreen?(): string | undefined;
 }
@@ -57,6 +57,7 @@ export async function openBrowser({ directory, load = loadPackage }: BrowserOpti
   const window = wantsWindow(process.platform, process.env, pack);
   const tool = pack.createBrowserTool({
     shots,
+    idleMinutes: 0, // the browser is the person's to close (or the end of Sakura Code): it is not closed for being left alone
     chrome: { profile: join(directory, "browser"), ...(window ? { headless: false } : {}) },
   });
   return { plugin: { name: "browser", setup: (api) => api.registerTool(tool) }, close: () => tool.close() };

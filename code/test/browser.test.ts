@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { openAgentSession } from "../src/agent-session.ts";
 import { BrowserPackageMissing, loadFailure, wantsWindow } from "../src/browser.ts";
-import { createBrowserKeeper } from "../src/browser.ts";
+import { createBrowserKeeper, openBrowser } from "../src/browser.ts";
 import type { BrowserPackage } from "../src/browser.ts";
 import { ConfigError, DEFAULT_SETTINGS, parseConfig, resolveSettings } from "../src/config.ts";
 import { createLocalEnvironment } from "../src/framework.ts";
@@ -57,6 +57,13 @@ describe("the browser", () => {
       ...over,
     });
 
+  it("the browser is never closed for being idle (idleMinutes 0): it stays until Sakura Code is left", async () => {
+    const { seen, load } = fakePackage();
+    const opened = await openBrowser({ directory: sandbox.directory, load });
+    assert.equal((seen.made[0] as { idleMinutes?: number }).idleMinutes, 0);
+    await opened.close();
+  });
+
   it("is on by default, and off by the flag or the file; asked for only when the flag or the file says on", () => {
     const resolved = (file: string, flags: { browser?: boolean } = {}) => {
       const { browser, browserAsked } = resolveSettings({ file: parseConfig(file), env: {}, flags });
@@ -80,6 +87,7 @@ describe("the browser", () => {
     assert.deepEqual(seen.made, [
       {
         shots: join(sandbox.directory, "home", "browser", "shots"),
+        idleMinutes: 0,
         chrome: {
           profile: join(sandbox.directory, "home", "browser"),
           ...(wantsWindow(process.platform, process.env, {}) ? { headless: false } : {}),
