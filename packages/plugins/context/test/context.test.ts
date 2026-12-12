@@ -320,7 +320,7 @@ describe("pictures in tool results (a picture costs about width x height / 750 t
   const user = (...parts: Message["content"]): Message => ({ role: "user", content: parts, ts: 0 });
   const text = (value: string): Message["content"][number] => ({ type: "text", text: value });
   /** The messages the plugin's `context` hook gives back for these. */
-  function view(messages: Message[], options: Parameters<typeof contextPlugin>[0] = {}): Message[] {
+  function view(messages: Message[], options: Parameters<typeof contextPlugin>[0] = { toolPictures: "round" }): Message[] {
     let hook: ((input: { messages: Message[] }) => Message[] | void) | undefined;
     const on = (name: string, handler: unknown): void => {
       if (name === "context") hook = handler as typeof hook;
@@ -331,12 +331,21 @@ describe("pictures in tool results (a picture costs about width x height / 750 t
   const refs = (messages: Message[]) => messages.flatMap((m) => m.content.flatMap((p) => (p.type === "image" ? [p.ref] : [])));
   const texts = (messages: Message[]) => messages.map(textOf);
 
-  it("keeps the newest tool picture and turns the older ones into a note with the path", () => {
-    const out = view([tool(text("one"), image("/s/1.png")), tool(text("two"), image("/s/2.png")), tool(text("three"), image("/s/3.png"))]);
-    expect(refs(out)).toEqual(["/s/3.png"]);
-    expect(texts(out)[0]).toContain("/s/1.png");
-    expect(texts(out)[0]).toMatch(/open it with the read tool/);
-    expect(texts(out)[1]).toContain("/s/2.png");
+  it("keeps the tool pictures of the round that is going on (after the last user message) and turns the older ones into a note with the path", () => {
+    const out = view([user(text("one")), tool(image("/s/1.png")), user(text("two")), tool(image("/s/2.png")), tool(image("/s/3.png"))]);
+    expect(refs(out)).toEqual(["/s/2.png", "/s/3.png"]);
+    expect(texts(out)[1]).toContain("/s/1.png");
+    expect(texts(out)[1]).toMatch(/open it with the read tool/);
+  });
+
+  it("is off unless it is asked for: every picture of a tool is sent, as without the rule", () => {
+    const messages = [user(text("one")), tool(image("/s/1.png")), user(text("two")), tool(image("/s/2.png"))];
+    expect(view(messages, {})).toBe(messages);
+    expect(view(messages, { cwd: false })).toBe(messages);
+  });
+
+  it("with no user message every picture is of the round that is going on", () => {
+    expect(refs(view([tool(image("/s/1.png")), tool(image("/s/2.png"))]))).toEqual(["/s/1.png", "/s/2.png"]);
   });
 
   it("does not touch pictures the user attached, and does not count them", () => {
@@ -344,19 +353,12 @@ describe("pictures in tool results (a picture costs about width x height / 750 t
     expect(refs(view(messages))).toEqual(["/u/a.png", "/u/b.png", "/s/2.png"]);
   });
 
-  it("keeps as many as the option says", () => {
-    const messages = [tool(image("/s/1.png")), tool(image("/s/2.png")), tool(image("/s/3.png"))];
-    expect(refs(view(messages, { toolPictures: 2 }))).toEqual(["/s/2.png", "/s/3.png"]);
-    expect(refs(view(messages, { toolPictures: 0 }))).toEqual([]);
-    expect(refs(view(messages, { toolPictures: Number.POSITIVE_INFINITY }))).toEqual(["/s/1.png", "/s/2.png", "/s/3.png"]);
-  });
-
   it("changes nothing when there is nothing to change, and never changes its input", () => {
-    const only = [tool(image("/s/1.png"))];
+    const only = [user(text("go")), tool(image("/s/1.png"))];
     expect(view(only)).toBe(only);
     const none = [user(text("hi"))];
     expect(view(none)).toBe(none);
-    const many = [tool(image("/s/1.png")), tool(image("/s/2.png"))];
+    const many = [tool(image("/s/1.png")), user(text("next")), tool(image("/s/2.png"))];
     const before = JSON.stringify(many);
     view(many);
     expect(JSON.stringify(many)).toBe(before);
@@ -364,14 +366,14 @@ describe("pictures in tool results (a picture costs about width x height / 750 t
 
   it("never puts a picture that is the data itself into the note, and does not call a read picture a screenshot", () => {
     const big = `data:image/png;base64,${"A".repeat(5000)}`;
-    const out = view([tool(image(big)), tool(image("/work/photo.png")), tool(image("/s/3.png"))]);
+    const out = view([tool(image(big)), tool(image("/work/photo.png")), user(text("next")), tool(image("/s/3.png"))]);
     expect(texts(out)[0]!.length).toBeLessThan(200);
     expect(texts(out)[0]).not.toContain("AAAA");
     expect(texts(out)[1]).toContain("/work/photo.png");
     expect(texts(out)[1]).not.toMatch(/screenshot/);
   });
 
-  it("is applied by the kernel to the requests the model gets (a scripted model sees one picture, not three)", async () => {
+  it("is applied by the kernel to the requests the model gets (a scripted model sees the pictures of the round that is going on, not of the earlier rounds)", async () => {
     const shot = {
       name: "shot",
       description: "a picture",
@@ -386,20 +388,23 @@ describe("pictures in tool results (a picture costs about width x height / 750 t
     };
     const calls = [1, 2, 3].map((n) => ({ name: "shot", args: {}, id: `c${n}` }));
     const llm = createFauxClient([{ toolCalls: [calls[0]!] }, { toolCalls: [calls[1]!] }, { toolCalls: [calls[2]!] }, { text: "done" }]);
-    const kernel = createKernel({ llm, env, system: "s", plugins: [contextPlugin({ cwd: false })], tools: [shot], compaction: false });
+    const kernel = createKernel({ llm, env, system: "s", plugins: [contextPlugin({ cwd: false, toolPictures: "round" })], tools: [shot], compaction: false });
     const handle = kernel.run(createMemoryLog(), "go");
     for await (const _event of handle.events) void _event;
     await handle.result;
     const last = llm.requests.at(-1)!.messages;
-    expect(refs(last).length).toBe(1);
-    expect(JSON.stringify(last)).toContain("an earlier picture is not sent again");
-  });
-
-  it("takes a number that is not a whole count as the nearest count that makes sense", () => {
-    const messages = [tool(image("/s/1.png")), tool(image("/s/2.png")), tool(image("/s/3.png"))];
-    expect(refs(view(messages, { toolPictures: -4 }))).toEqual([]);
-    expect(refs(view(messages, { toolPictures: 1.9 }))).toEqual(["/s/3.png"]);
-    expect(refs(view(messages, { toolPictures: Number.NaN }))).toEqual(["/s/3.png"]);
+    expect(refs(last).length).toBe(3); // one round: all three are of it
+    const log = createMemoryLog();
+    const again = createFauxClient([{ toolCalls: [calls[0]!] }, { text: "a" }, { toolCalls: [calls[1]!] }, { text: "b" }]);
+    const second = createKernel({ llm: again, env, system: "s", plugins: [contextPlugin({ cwd: false, toolPictures: "round" })], tools: [shot], compaction: false });
+    for (const prompt of ["first", "second"]) {
+      const run = second.run(log, prompt);
+      for await (const _event of run.events) void _event;
+      await run.result;
+    }
+    const seen = again.requests.at(-1)!.messages;
+    expect(refs(seen).length).toBe(1); // the picture of the first round is a note now
+    expect(JSON.stringify(seen)).toContain("an earlier picture is not sent again");
   });
 
   it("gives the same text for the same history", () => {
@@ -408,7 +413,7 @@ describe("pictures in tool results (a picture costs about width x height / 750 t
   });
 
   for (const seed of range(30)) {
-    it(`at most N tool pictures, every text kept, order kept (seed ${seed})`, () => {
+    it(`only the tool pictures after the last user message stay, every text kept, order kept (seed ${seed})`, () => {
       const rng = createRng(seed);
       const messages: Message[] = [];
       for (let i = 0; i < rng.int(1, 12); i++) {
@@ -416,14 +421,12 @@ describe("pictures in tool results (a picture costs about width x height / 750 t
         for (let k = 0; k < rng.int(0, 3); k++) parts.push(image(`/p/${i}-${k}.png`));
         messages.push(rng.int(0, 2) === 0 ? user(...parts) : tool(...parts));
       }
-      const keep = rng.int(0, 3);
-      const out = view(messages, { toolPictures: keep });
-      const toolRefs = refs(out.filter((m) => m.role === "tool"));
-      expect(toolRefs.length).toBeLessThanOrEqual(keep);
+      const out = view(messages);
+      const lastUser = messages.map((m) => m.role).lastIndexOf("user");
+      const wanted = refs(messages.slice(lastUser + 1).filter((m) => m.role === "tool"));
+      expect(refs(out.filter((m) => m.role === "tool"))).toEqual(wanted);
       expect(refs(out.filter((m) => m.role === "user"))).toEqual(refs(messages.filter((m) => m.role === "user")));
       for (const [i, m] of messages.entries()) expect(texts(out)[i]).toContain(textOf(m));
-      const wanted = refs(messages.filter((m) => m.role === "tool")).slice(-keep || undefined);
-      expect(toolRefs).toEqual(keep === 0 ? [] : wanted);
     });
   }
 });

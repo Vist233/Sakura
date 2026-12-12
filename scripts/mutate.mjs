@@ -136,22 +136,22 @@ const MUTATIONS = [
   {
     id: "CONTEXT-1 every picture of a tool result is sent again, as before the rule",
     file: "packages/plugins/context/src/index.ts",
-    from: 'part.type === "image" && ++seen > keep ? laterPicture(part.ref) : part',
+    from: 'part.type === "image" ? laterPicture(part.ref) : part',
     to: "part",
     tests: ["packages/plugins/context/test/context.test.ts"],
   },
   {
-    id: "CONTEXT-2 the pictures the user attached are counted and cut like those of tools",
+    id: "CONTEXT-2 the pictures the user attached are cut like those of tools",
     file: "packages/plugins/context/src/index.ts",
-    from: 'if (message.role !== "tool") continue;',
-    to: "",
+    from: 'message.role === "tool" && i < round',
+    to: "i < round",
     tests: ["packages/plugins/context/test/context.test.ts"],
   },
   {
     id: "CONTEXT-3 the rule is written but the kernel is never given it, so every picture is sent again",
     file: "packages/plugins/context/src/index.ts",
-    from: 'api.on("context", ({ messages }) => limitToolPictures(messages, keep));',
-    to: "void keep;",
+    from: 'api.on("context", ({ messages }) => limitToolPictures(messages));',
+    to: "void limitToolPictures;",
     tests: ["packages/plugins/context/test/context.test.ts"],
   },
   {

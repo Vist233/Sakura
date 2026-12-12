@@ -8,8 +8,11 @@ export interface ContextOptions {
   fileName?: string;
   /** Longer files are cut with a note. Default 32 KB. */
   maxBytes?: number;
-  /** How many pictures in tool results (browser screenshots, image files that were read) are sent; the older ones become a note with their path. Default 1. Pictures the user attached are always sent. */
-  toolPictures?: number;
+  /**
+   * "round": the pictures of tool results (browser screenshots, image files that were read) are sent only from the round that is going on
+   * (after the last user message); the older ones become a note with their path. Left out, every picture is sent. Pictures the user attached are always sent.
+   */
+  toolPictures?: "round";
 }
 
 export interface ContextPlugin extends Plugin {
@@ -28,18 +31,18 @@ const laterPicture = (ref: string): Content => ({
   text: ref.startsWith("data:") ? "[an earlier picture is not sent again]" : `[an earlier picture is not sent again: ${ref}; open it with the read tool if you need to see it]`,
 });
 
-/** The messages with only the newest `keep` pictures of tool results as pictures; when nothing changes it is the same array. */
-function limitToolPictures(messages: Message[], keep: number): Message[] {
-  let seen = 0;
-  const out = [...messages];
-  for (let i = out.length - 1; i >= 0; i--) {
-    const message = out[i]!;
-    if (message.role !== "tool") continue;
-    const content: Content[] = [];
-    for (const part of [...message.content].reverse()) content.push(part.type === "image" && ++seen > keep ? laterPicture(part.ref) : part);
-    content.reverse();
-    if (content.some((part, k) => part !== message.content[k])) out[i] = { ...message, content };
-  }
+/**
+ * The messages with the pictures of tool results (browser screenshots, image files that were read) only from the round that is going on,
+ * that is after the last user message; the older ones become a note with their path. Pictures the user attached are never touched.
+ * When nothing changes it is the same array.
+ */
+function limitToolPictures(messages: Message[]): Message[] {
+  const round = messages.findLastIndex((message) => message.role === "user") + 1;
+  const out = messages.map((message, i) =>
+    message.role === "tool" && i < round && message.content.some((part) => part.type === "image")
+      ? { ...message, content: message.content.map((part): Content => (part.type === "image" ? laterPicture(part.ref) : part)) }
+      : message,
+  );
   return out.some((message, i) => message !== messages[i]) ? out : messages;
 }
 
@@ -103,9 +106,7 @@ export function contextPlugin(options: ContextOptions = {}): ContextPlugin {
     name: "context",
     compensates: "models start every session knowing nothing about the project's rules",
     setup(api) {
-      const asked = options.toolPictures ?? 1;
-      const keep = Number.isNaN(asked) ? 1 : Math.max(0, Math.floor(asked));
-      api.on("context", ({ messages }) => limitToolPictures(messages, keep));
+      if (options.toolPictures === "round") api.on("context", ({ messages }) => limitToolPictures(messages));
     },
     async prepare({ log, env }) {
       if ((await pinnedTexts(log)).length > 0) return;
