@@ -120,7 +120,8 @@ describe("remote environment: commands", () => {
   });
   it("a long command can be killed and its whole process group goes", async () => {
     const handle = env.spawn("sleep 30", {});
-    await new Promise((resolve) => setTimeout(resolve, 600));
+    for (let waited = 0; waited < 100 && !(handle.pid > 0); waited++) await new Promise((resolve) => setTimeout(resolve, 100)); // the pid is known when the start has (a slow runner takes seconds)
+    await new Promise((resolve) => setTimeout(resolve, 300));
     expect(handle.pid).toBeGreaterThan(0);
     expect(alive(handle.pid)).toBe(true);
     handle.kill();
