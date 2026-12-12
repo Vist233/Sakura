@@ -86,7 +86,7 @@ export async function runTui(options: TuiOptions): Promise<number> {
     exit: () => leave(),
   };
   const approval = terminalApproval({ print: (lines) => live.print(lines), changed: schedulePaint, cancelRun: () => controller.cancel() });
-  const controller = createController({ ...options.controller, transcript, surface, requestApproval: approval.request });
+  const controller = createController({ ...options.controller, startWithoutKey: true, transcript, surface, requestApproval: approval.request });
 
   /** Leaving with background tasks running says so once, and the second try leaves: they keep running, and /tasks stop all stops them first. */
   function leave() {

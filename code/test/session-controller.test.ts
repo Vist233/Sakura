@@ -1012,4 +1012,60 @@ describe("session controller", () => {
       await controller.close();
     });
   });
+
+  describe("a start without the key of the provider (the screen opens; the model is changed from inside)", () => {
+    const bare = (settings: Partial<Settings>, startWithoutKey: boolean) => {
+      const transcript = createTranscript();
+      const controller = createController({
+        settings: { ...DEFAULT_SETTINGS, browser: false, permissions: "full-access", ...settings },
+        cwd: sandbox.directory,
+        home: undefined,
+        env: { SAKURA_DISABLE_MEMORY: "1", SAKURA_DISABLE_SKILLS: "1" },
+        store: createSessionStore(join(sandbox.directory, "sessions")),
+        transcript,
+        surface: { changed() {}, pickSession: async () => undefined, clearScreen() {}, prefill() {}, exit() {} },
+        ...(startWithoutKey ? { startWithoutKey } : {}),
+      });
+      return { controller, transcript };
+    };
+    const notices = (transcript: Transcript) => transcript.blocks().flatMap((block) => (block.kind === "notice" ? [`${block.level}: ${block.text}`] : []));
+
+    it("starts, and says in one warning which variable is missing and how to change the model", async () => {
+      const { controller, transcript } = bare({ provider: "deepseek" }, true);
+      await controller.start();
+      const said = notices(transcript);
+      assert.equal(said.length, 1);
+      assert.match(said[0] ?? "", /^warn: .*DEEPSEEK_API_KEY.*\/model/);
+      await controller.close();
+    });
+
+    it("starts when no provider is chosen and no key is set anywhere, and it names a variable too", async () => {
+      const { controller, transcript } = bare({}, true);
+      await controller.start();
+      assert.match(notices(transcript)[0] ?? "", /^warn: .*_API_KEY/);
+      await controller.close();
+    });
+
+    it("still fails at the start when it is not asked for (exec, ACP), and for a provider that does not exist", async () => {
+      await assert.rejects(bare({ provider: "deepseek" }, false).controller.start(), /DEEPSEEK_API_KEY/);
+      await assert.rejects(async () => bare({ provider: "no-such" }, true), /unknown provider "no-such"/);
+    });
+
+    it("says nothing when the key is there", async () => {
+      const transcript = createTranscript();
+      const controller = createController({
+        settings: { ...DEFAULT_SETTINGS, browser: false, permissions: "full-access", provider: "deepseek" },
+        cwd: sandbox.directory,
+        home: undefined,
+        env: { SAKURA_DISABLE_MEMORY: "1", SAKURA_DISABLE_SKILLS: "1", DEEPSEEK_API_KEY: "test-only" },
+        store: createSessionStore(join(sandbox.directory, "sessions")),
+        transcript,
+        surface: { changed() {}, pickSession: async () => undefined, clearScreen() {}, prefill() {}, exit() {} },
+        startWithoutKey: true,
+      });
+      await controller.start();
+      assert.deepEqual(notices(transcript), []);
+      await controller.close();
+    });
+  });
 });

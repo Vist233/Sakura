@@ -22,6 +22,8 @@ export interface AgentSessionRequest {
   provider: string;
   model?: string | undefined;
   sessionId: string;
+  /** See `ModelRequest.keyOptional`. */
+  keyOptional?: boolean;
   sessionFile: string;
   /** Where the tools start. Nothing is restricted to it: the agent may go anywhere. */
   cwd: string;
@@ -168,8 +170,8 @@ async function browserFor({ settings, env, makeEnvironment, loadBrowser, browser
   }
 }
 
-function modelForSession({ settings, provider, model, sessionId, env, onRetry }: AgentSessionRequest): ModelConfig {
-  const config = buildModelConfig({ settings, provider, model, sessionId, env });
+function modelForSession({ settings, provider, model, sessionId, env, onRetry, keyOptional }: AgentSessionRequest): ModelConfig {
+  const config = buildModelConfig({ settings, provider, model, sessionId, env, ...(keyOptional ? { keyOptional } : {}) });
   if (!onRetry) return config;
   return {
     ...config,

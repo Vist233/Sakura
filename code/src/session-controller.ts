@@ -66,6 +66,8 @@ export interface ControllerDeps {
   makeEnvironment?: () => Promise<Environment>;
   /** Time for scheduled prompts (tests move it by hand). */
   clock?: Clock;
+  /** Open when the key of the provider is missing, and say so (the screen: the model is changed from inside). Otherwise a missing key stops the start. */
+  startWithoutKey?: boolean;
 }
 
 export interface StartOptions {
@@ -117,7 +119,7 @@ export function createController(deps: ControllerDeps): Controller {
   let contextVersion = 0;
   const firstImages = [...(deps.images ?? [])];
   let choice: Choice = {
-    provider: deps.clients ? "scripted" : chooseProvider(deps.settings, deps.env),
+    provider: deps.clients ? "scripted" : chooseProvider(deps.settings, deps.env, deps.startWithoutKey),
     model: deps.settings.model,
     permissions: deps.settings.permissions,
     redaction: deps.settings.redaction,
@@ -163,10 +165,13 @@ export function createController(deps: ControllerDeps): Controller {
       onRetry: (message) => notice("warn", message),
       extraPlugins: [schedulePlugin(scheduler)],
       browserKeeper,
+      ...(deps.startWithoutKey ? { keyOptional: true } : {}),
       ...(deps.makeEnvironment ? { makeEnvironment: deps.makeEnvironment } : {}),
       ...(deps.clients ? { clients: deps.clients } : {}),
     });
     session = opened;
+    const keyEnv = allProviders(deps.settings)[next.provider]?.keyEnv;
+    if (deps.startWithoutKey && !deps.clients && keyEnv && !deps.env[keyEnv]) notice("warn", `${keyEnv} is not set, so ${next.provider} cannot answer yet. Set it, or pick another model with /model.`);
     // the jobs belong to the conversation: another session brings its own (a change of model or permissions keeps them)
     if (scheduleLoadedFor !== target.id) {
       scheduleLoadedFor = target.id;

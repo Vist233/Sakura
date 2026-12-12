@@ -46,14 +46,15 @@ export function listProviders(settings: Pick<Settings, "providers">, env: Enviro
   }));
 }
 
-/** The provider to use: the one the user chose, else the first one whose key is set. */
-export function chooseProvider(settings: Pick<Settings, "provider" | "providers">, env: Environment): string {
+/** The provider to use: the one the user chose, else the first one whose key is set; with `withoutKey`, else the first one there is. */
+export function chooseProvider(settings: Pick<Settings, "provider" | "providers">, env: Environment, withoutKey = false): string {
   const all = allProviders(settings);
   if (settings.provider !== undefined) {
     if (!(settings.provider in all)) throw new ProviderSetupError(`unknown provider "${settings.provider}" (known: ${Object.keys(all).join(", ")})`);
     return settings.provider;
   }
   const withKey = listProviders(settings, env).find((entry) => entry.keyPresent);
+  if (!withKey && withoutKey) return Object.keys(all)[0] as string;
   if (!withKey) {
     const needed = Object.values(all).map((definition) => definition.keyEnv);
     throw new ProviderSetupError(`no API key found; set one of: ${needed.join(", ")} (\`sakuracode providers\` shows what is set)`);
@@ -66,6 +67,8 @@ export interface ModelRequest {
   provider: string;
   /** Overrides the provider's default model. */
   model?: string | undefined;
+  /** A missing key is not an error here: the first request will fail instead (the screen of a person opens, and the model is changed from inside). */
+  keyOptional?: boolean;
   /** Goes into the session header when the provider wants one. */
   sessionId: string;
   env: Environment;
@@ -85,8 +88,8 @@ export function providerThinkingLevels(definition: ProviderDefinition | undefine
 export function buildModelConfig(request: ModelRequest): ModelConfig {
   const definition = allProviders(request.settings)[request.provider];
   if (!definition) throw new ProviderSetupError(`unknown provider "${request.provider}"`);
-  const apiKey = request.env[definition.keyEnv];
-  if (!apiKey) throw new ProviderSetupError(`provider "${request.provider}" needs the environment variable ${definition.keyEnv}`);
+  const apiKey = request.env[definition.keyEnv] ?? "";
+  if (!apiKey && !request.keyOptional) throw new ProviderSetupError(`provider "${request.provider}" needs the environment variable ${definition.keyEnv}`);
   const model = request.model ?? definition.model;
   const compat = providerCompat(definition);
   if (definition.compat !== undefined && !compat)
