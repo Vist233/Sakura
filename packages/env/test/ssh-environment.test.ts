@@ -113,7 +113,7 @@ describe("the ssh environment: when the connection is not there", () => {
   it("a command whose answer is lost is not reported as ended, and says where its output is", async () => {
     const env = await make();
     process.env.FAKE_SSH_DROP_MATCH = "S:running"; // the look at whether it has ended: the connection drops there
-    const handle = env.spawn("sleep 0.4; echo finished > evidence.txt", {});
+    const handle = env.spawn("sleep 3; echo finished > evidence.txt", {}); // long enough that the first look finds it running, also on a slow runner
     const error = await handle.wait().catch((caught) => caught);
     expect(error).toBeInstanceOf(RemoteConnectionError);
     expect(error.message).toContain(handle.outputFile);
