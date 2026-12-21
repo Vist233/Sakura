@@ -41,4 +41,10 @@ describe("createTree", () => {
     const tree = createTree([entry("b", "gone"), entry("c", "b")]);
     expect(ids(tree.branch())).toEqual(["b", "c"]);
   });
+  it("a cycle in parent pointers (self-loop or duplicate id) stops instead of overflowing", () => {
+    const selfLoop = createTree([entry("a", "a")]);
+    expect(ids(selfLoop.branch())).toEqual(["a"]);
+    const twoCycle = createTree([entry("a", "b"), entry("b", "a")]);
+    expect(ids(twoCycle.branch())).toEqual(["a", "b"]);
+  });
 });

@@ -117,7 +117,7 @@ function parseFile(text: string): Parsed {
  */
 export async function openFileLog(path: string, options: LogOptions & { cwd?: string } = {}): Promise<FileLog> {
   const now = options.now ?? Date.now;
-  const newId = options.newId ?? (() => randomUUID().slice(0, 8));
+  const newId = options.newId ?? (() => randomUUID().replaceAll("-", "").slice(0, 16));
   await mkdir(dirname(path), { recursive: true });
   const lockPath = `${path}.lock`;
   const mine = lockBody();

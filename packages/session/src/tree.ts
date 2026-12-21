@@ -20,10 +20,12 @@ export function createTree(initial: readonly LogEntry[]) {
       if (id !== null && !byId.has(id)) throw new Error(`no entry with id ${id}`);
       leaf = id;
     },
-    /** From the root to the leaf. */
+    /** From the root to the leaf. Stops on any cycle (e.g. a corrupted log or duplicate id). */
     branch(): LogEntry[] {
       const path: LogEntry[] = [];
-      for (let at = leaf; at !== null; ) {
+      const seen = new Set<string>();
+      for (let at = leaf; at !== null && !seen.has(at); ) {
+        seen.add(at);
         const entry = byId.get(at);
         if (!entry) break;
         path.push(entry);

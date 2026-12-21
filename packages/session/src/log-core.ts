@@ -30,7 +30,7 @@ export interface Storage {
  */
 export function createLog(tree: ReturnType<typeof createTree>, storage: Storage, options: LogOptions = {}) {
   const now = options.now ?? Date.now;
-  const newId = options.newId ?? (() => randomUUID().slice(0, 8));
+  const newId = options.newId ?? (() => randomUUID().replaceAll("-", "").slice(0, 16));
   // Appends run one after another, each starting from where the one before ended. A failed one is reported to its caller and not to the next.
   let queue: Promise<unknown> = Promise.resolve();
 
