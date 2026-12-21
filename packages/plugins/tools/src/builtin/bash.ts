@@ -1,4 +1,5 @@
 import type { ProcessHandle, Tool, ToolContext, ToolResult } from "@sakura/kernel";
+import { saveArtifact } from "../artifacts.ts";
 import { DEFAULT_FOLD, foldTail } from "../fold.ts";
 import { ArgumentError, optionalBoolean, optionalNumber, requireString } from "./args.ts";
 
@@ -75,7 +76,8 @@ export function createBashTool(options: BashOptions = {}): Tool {
         const folded = foldTail(result.output, DEFAULT_FOLD);
         let body = folded.text === "" ? "(no output)" : folded.text;
         if (folded.truncated) {
-          const saved = await saveFullOutput(env, callId, result.output);
+          const savedPath = await saveArtifact(env, ".sakura/artifacts", `bash-${callId}.log`, result.output);
+          const saved = savedPath ? env.resolve(savedPath) : undefined;
           body = `[Output truncated: showing the last ${folded.shownLines} of ${folded.totalLines} lines.${saved ? ` Full output: ${saved}` : ""}]\n${body}`;
         }
         if (result.background) return text(`${body}\n\n${reportMoved(result.background, Math.round(limitMs / 1000), wake, { signal, watch })}`);
@@ -179,17 +181,6 @@ export function createBashTool(options: BashOptions = {}): Tool {
       },
       (error: unknown) => ended(`The background command (pid ${handle.pid}) could not be followed to its end: ${error instanceof Error ? error.message : String(error)}`),
     );
-  }
-}
-
-/** Keeps what was cut from a long output where the model can read it. Undefined when it cannot be saved. */
-async function saveFullOutput(env: ToolContext["env"], callId: string, output: string): Promise<string | undefined> {
-  try {
-    const path = `.sakura/artifacts/bash-${callId.replace(/[^A-Za-z0-9_.-]/g, "_")}.log`;
-    await env.writeFile(path, output);
-    return env.resolve(path);
-  } catch {
-    return undefined;
   }
 }
 

@@ -100,7 +100,7 @@ export function parseShell(command: string): ParsedShell {
       } else endWord();
       let end = index;
       if (command[end + 1] === ">") end++;
-      if (char === ">" || (char === "<" && false)) {
+      if (char === ">") {
         if (command[end + 1] === "&") {
           end++; // 2>&1 style duplication: no file is written
           while (command[end + 1] && /[0-9-]/.test(command[end + 1] as string)) end++;

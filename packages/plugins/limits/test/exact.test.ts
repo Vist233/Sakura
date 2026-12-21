@@ -38,9 +38,10 @@ describe("limits: exactly at the limit pauses, one below does not", () => {
     expect(paused(turnEnd({ maxTokens: 100 }, { output: 100 }))).toBe(true);
     expect(paused(turnEnd({ maxTokens: 100 }, { cacheWrite: 100 }))).toBe(true);
   });
-  it("cost needs prices; without prices it never pauses; at the limit it does", () => {
+  it("cost needs prices: a cost limit without them is refused (it could never be reached); at the limit it pauses", () => {
     const prices = { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 } as never;
-    expect(paused(turnEnd({ maxCostUsd: 1 }, { input: 5_000_000 }))).toBe(false);
+    expect(() => limitsPlugin({ maxCostUsd: 1 })).toThrow(/needs prices/);
+    expect(() => limitsPlugin({ maxTokens: 10 }).update({ maxCostUsd: 1 })).toThrow(/needs prices/);
     expect(paused(turnEnd({ maxCostUsd: 3, prices }, { input: 1_000_000, output: 999_999 }))).toBe(false);
     expect(paused(turnEnd({ maxCostUsd: 3, prices }, { input: 1_000_000, output: 1_000_000 }))).toBe(true);
   });

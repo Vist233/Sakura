@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { undoLastUserMessage } from "../src/session-history.ts";
@@ -355,4 +355,52 @@ describe("plugin settings across session resumes", () => {
       }
     });
   }
+});
+
+describe("the memory of a project reached through a link", () => {
+  it("memory an older version kept under the linked path's key is moved once to the real path's key; one already there is never replaced", async () => {
+    const area = await makeSandbox();
+    try {
+      const home = area.directory;
+      const root = join(home, ".sakura");
+      const real = join(home, "real-project");
+      mkdirSync(real, { recursive: true });
+      const linked = join(home, "linked-project");
+      symlinkSync(real, linked);
+      const keyDir = (key: string) => join(root, "projects", key, "memory");
+      const old = keyDir(projectMemoryKey(linked, { links: "kept" }));
+      mkdirSync(old, { recursive: true });
+      writeFileSync(join(old, "MEMORY.md"), "KEPT_UNDER_THE_LINK");
+      const ask = async (cwd: string) => {
+        const client = scriptedClient([{ text: "ok" }]);
+        const session = await openAgentSession({
+          settings: { ...DEFAULT_SETTINGS, browser: false, memory: true, skills: false },
+          provider: "scripted",
+          sessionId: `s-${Math.random()}`,
+          sessionFile: join(home, `${Math.random()}.jsonl`),
+          cwd,
+          permissions: "full-access",
+          redaction: false,
+          env: { HOME: home, SAKURA_HOME: root },
+          clients: { agent: client, reviewer: scriptedClient([]) },
+        });
+        try {
+          await createRunDriver(createTranscript()).run(session.agent, "hi");
+          return JSON.stringify(client.requests.at(-1)!.messages);
+        } finally {
+          await session.close();
+        }
+      };
+      assert.match(await ask(linked), /KEPT_UNDER_THE_LINK/, "found through the link");
+      assert.match(await ask(real), /KEPT_UNDER_THE_LINK/, "and through the real path: one memory");
+      // a memory under the real key is never replaced by one left under a link
+      mkdirSync(old, { recursive: true });
+      writeFileSync(join(old, "MEMORY.md"), "AN_OLD_COPY");
+      const now = await ask(linked);
+      assert.match(now, /KEPT_UNDER_THE_LINK/);
+      assert.doesNotMatch(now, /AN_OLD_COPY/);
+    } finally {
+      await area.cleanup();
+    }
+  });
 });

@@ -133,18 +133,25 @@ export function agentsPlugin(options: AgentsOptions): Plugin {
           child.handle?.queue(input.message);
           return text(`Sub-agent ${child.id} is still working; your message was queued and will be handled when it finishes its current work.`);
         }
+        if (input.background !== true && signal.aborted) return text(`Sub-agent ${child.id} was cancelled before starting.`, true);
         if (running(registry) >= maxRunning) return text(`Too many sub-agents are running (${maxRunning}). Wait for one to finish or stop one.`, true);
         start(child, input.message);
       } else {
         const name = typeof input.agent === "string" ? input.agent : GENERAL.name;
         const definition = definitions.find((candidate) => candidate.name === name);
         if (!definition) return text(`Unknown kind of sub-agent '${name}'. Available: ${definitions.map((candidate) => candidate.name).join(", ")}.`, true);
+        if (input.background !== true && signal.aborted) return text("Cancelled before sub-agent started.", true);
         if (registry.size >= maxRegistered) return text(`There are already ${maxRegistered} sub-agents. Reuse one with "to", or stop ones you no longer need.`, true);
         if (running(registry) >= maxRunning) return text(`Too many sub-agents are running (${maxRunning}). Wait for one to finish or stop one.`, true);
         const id = `${definition.name}-${++counter}`;
         const maxTurns = typeof input.max_turns === "number" ? input.max_turns : definition.maxTurns;
+        const childLog = await openLog(id);
+        // Re-check after await: concurrent delegates may have filled the slots, or the parent may have aborted.
+        if (input.background !== true && signal.aborted) return text("Cancelled before sub-agent started.", true);
+        if (registry.size >= maxRegistered) return text(`There are already ${maxRegistered} sub-agents. Reuse one with "to", or stop ones you no longer need.`, true);
+        if (running(registry) >= maxRunning) return text(`Too many sub-agents are running (${maxRunning}). Wait for one to finish or stop one.`, true);
         const kernel = options.createChild({ definition, ...(definition.model ? { model: definition.model } : {}), ...(maxTurns !== undefined ? { maxTurns } : {}) });
-        child = { id, definition, kernel, log: await openLog(id), status: "idle", done: Promise.resolve({ reason: "done" }), note: "" };
+        child = { id, definition, kernel, log: childLog, status: "idle", done: Promise.resolve({ reason: "done" }), note: "" };
         registry.set(id, child);
         start(child, input.message);
       }
@@ -159,7 +166,8 @@ export function agentsPlugin(options: AgentsOptions): Plugin {
         return text(`Started sub-agent ${child.id} in the background. Continue with your own work; look at it with agent_view when you need its result.`);
       }
       const onAbort = () => child!.handle?.cancel(); // a cancelled parent stops the sub-agent it is waiting for
-      signal.addEventListener("abort", onAbort, { once: true });
+      if (signal.aborted) onAbort();
+      else signal.addEventListener("abort", onAbort, { once: true });
       const result = await child.done;
       signal.removeEventListener("abort", onAbort);
       const answer = await finalAnswer(child.log);
@@ -198,20 +206,22 @@ export function agentsPlugin(options: AgentsOptions): Plugin {
       const child = registry.get(input.id);
       if (!child) return text(`There is no sub-agent with id '${input.id}'.`, true);
       if (typeof input.wait_seconds === "number" && input.wait_seconds > 0 && child.status === "running") {
-        await Promise.race([
-          child.done,
-          new Promise((resolve) => {
-            const timer = setTimeout(resolve, (input.wait_seconds as number) * 1000);
-            signal.addEventListener(
-              "abort",
-              () => {
-                clearTimeout(timer);
-                resolve(undefined);
-              },
-              { once: true },
-            );
-          }),
-        ]);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let onAbort: (() => void) | undefined;
+        try {
+          await Promise.race([
+            child.done,
+            new Promise((resolve) => {
+              timer = setTimeout(resolve, (input.wait_seconds as number) * 1000);
+              onAbort = () => resolve(undefined);
+              if (signal.aborted) resolve(undefined);
+              else signal.addEventListener("abort", onAbort, { once: true });
+            }),
+          ]);
+        } finally {
+          if (timer !== undefined) clearTimeout(timer);
+          if (onAbort) signal.removeEventListener("abort", onAbort);
+        }
       }
       const entries = await child.log.branch();
       const body = renderChild(summarize(child.id, child.definition.name, child.status, entries), entries, {

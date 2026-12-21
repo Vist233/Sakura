@@ -9,7 +9,7 @@ export interface ViewOptions {
   maxChars?: number;
 }
 
-export type ChildStatus = "running" | "idle" | "completed" | "failed" | "stopped";
+export type ChildStatus = "running" | "idle" | "failed" | "stopped";
 
 export interface ChildSummary {
   id: string;

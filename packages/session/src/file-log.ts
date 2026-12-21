@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { appendFile, mkdir, open, readFile, rm, truncate, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, truncate, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { LogEntry } from "@sakura/kernel";
+import { releaseLock, takeLock } from "./file-lock.ts";
 import { createLog } from "./log-core.ts";
 import type { LogOptions, RewindableLog } from "./log-core.ts";
 import { createTree } from "./tree.ts";
@@ -53,23 +54,16 @@ function lockBody(): string {
   return started === undefined ? String(process.pid) : `${process.pid} ${started}`;
 }
 
-async function acquireLock(lockPath: string): Promise<void> {
-  try {
-    const handle = await open(lockPath, "wx");
-    await handle.writeFile(lockBody());
-    await handle.close();
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    const [pidText = "", recorded] = ((await readFile(lockPath, "utf8").catch(() => "")) as string).trim().split(/\s+/);
+/** The session's lock: held while its process lives (and, where there is /proc, is the same process: a reused pid is not the holder). */
+async function acquireLock(lockPath: string, mine: string): Promise<void> {
+  const held = await takeLock(lockPath, mine, ({ body }) => {
+    const [pidText = "", recorded] = body.trim().split(/\s+/);
     const owner = Number.parseInt(pidText, 10);
     const alive = Number.isFinite(owner) && isProcessAlive(owner);
     // The recorded start time tells the original process from an unrelated one that got the same pid after a restart.
-    const sameProcess = recorded !== undefined && alive && startTimeOf(owner) === recorded;
-    if (alive && (recorded === undefined || sameProcess)) {
-      throw new Error(`session is already open in process ${owner}`);
-    }
-    await writeFile(lockPath, lockBody()); // stale: the process is gone, or a new container reused its pid
-  }
+    return !(alive && (recorded === undefined || startTimeOf(owner) === recorded));
+  });
+  if (!held.taken) throw new Error(`session is already open in process ${Number.parseInt(held.holder, 10)}`);
 }
 
 interface Parsed {
@@ -126,7 +120,8 @@ export async function openFileLog(path: string, options: LogOptions & { cwd?: st
   const newId = options.newId ?? (() => randomUUID().slice(0, 8));
   await mkdir(dirname(path), { recursive: true });
   const lockPath = `${path}.lock`;
-  await acquireLock(lockPath);
+  const mine = lockBody();
+  await acquireLock(lockPath, mine);
 
   let header: SessionHeader;
   let entries: LogEntry[];
@@ -152,7 +147,7 @@ export async function openFileLog(path: string, options: LogOptions & { cwd?: st
       if (size < Buffer.byteLength(existing)) await truncate(path, size);
     }
   } catch (error) {
-    await rm(lockPath, { force: true });
+    await releaseLock(lockPath, mine);
     throw error;
   }
 
@@ -192,7 +187,7 @@ export async function openFileLog(path: string, options: LogOptions & { cwd?: st
     leaf: log.leaf,
     async close() {
       await log.settled();
-      await rm(lockPath, { force: true });
+      await releaseLock(lockPath, mine);
     },
   };
 }

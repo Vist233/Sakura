@@ -18,17 +18,25 @@ interface Fake {
   /** The next reads of output wait until `open()` (a read that is slow, as one over a connection is). */
   hold(): void;
   open(): void;
+  /** The next writeText to a moved marker waits until `openWrite()` (for testing dispose during the move). */
+  holdWrite(): void;
+  openWrite(): void;
+  /** Simulates the OS giving a finished pid to an unrelated process (different startTime). */
+  reusePid(pid: number): void;
 }
 
 function fakeMachine(): Fake {
   const files = new Map<string, string>();
   const ends = new Map<number, (info: { code: number | null }) => void>();
   const ended = new Set<number>();
+  const reused = new Set<number>();
   const dirs = new Map<number, string>();
   const stateOf = new Map<number, string>();
   let nextPid = 100;
   let gate: Promise<void> = Promise.resolve();
   let openGate: () => void = () => undefined;
+  let writeGate: Promise<void> = Promise.resolve();
+  let openWriteGate: () => void = () => undefined;
   const fake: Fake = {
     starts: [],
     signals: [],
@@ -50,6 +58,15 @@ function fakeMachine(): Fake {
     open() {
       openGate();
     },
+    holdWrite() {
+      writeGate = new Promise<void>((resolve) => (openWriteGate = resolve));
+    },
+    openWrite() {
+      openWriteGate();
+    },
+    reusePid(pid) {
+      reused.add(pid);
+    },
     machine: undefined as unknown as Machine,
   };
   fake.machine = {
@@ -68,15 +85,18 @@ function fakeMachine(): Fake {
       if (signal === "TERM") fake.end(pid, 143);
       if (signal === "KILL") fake.end(pid, 137);
     },
-    isAlive: async (pid) => !ended.has(pid),
-    groupAlive: async (pid) => !ended.has(pid),
-    startTime: async () => "t",
+    isAlive: async (pid) => !ended.has(pid) || reused.has(pid),
+    groupAlive: async (pid) => !ended.has(pid) || reused.has(pid),
+    startTime: async (pid) => (reused.has(pid) ? "other" : "t"),
     readFrom: async () => {
       await gate;
       return { bytes: new Uint8Array(0), size: 0, skipped: false };
     },
     readText: async (path) => files.get(path),
-    writeText: async (path, text) => void files.set(path, text),
+    writeText: async (path, text) => {
+      if (path.endsWith("/moved")) await writeGate;
+      files.set(path, text);
+    },
     exists: async (path) => files.has(path),
     remove: async (path) => {
       for (const key of [...files.keys()]) if (key === path || key.startsWith(`${path}/`)) files.delete(key);
@@ -243,5 +263,53 @@ describe("the window between the limit and the move, and the end of a moved comm
         order,
       ).toEqual([]);
     }
+  });
+
+  it("dispose while writing the moved marker does not kill a command already committed to the background", async () => {
+    const fake = fakeMachine();
+    const shell = createShell({ cwd: "/work", machine: fake.machine, jobsDir: "/jobs", killGraceMs: 50 });
+    const running = shell.exec("one", { timeoutMs: 500, onTimeout: "background" });
+    await vi.advanceTimersByTimeAsync(10);
+    fake.holdWrite();
+    await vi.advanceTimersByTimeAsync(600); // limit passes, running.moved = true, now awaiting writeText("moved")
+    const disposing = shell.dispose();
+    await vi.advanceTimersByTimeAsync(20);
+    fake.openWrite();
+    await vi.advanceTimersByTimeAsync(100);
+    const result = await running;
+    await disposing;
+    expect(result.background).toBeDefined();
+    expect(fake.signals).toEqual([]);
+  });
+
+  it("kill() never signals a reused pid on TERM or after the KILL grace timer", async () => {
+    // Case 1: pid reused after TERM, before KILL grace timer fires.
+    const fake = fakeMachine();
+    const shell = createShell({ cwd: "/work", machine: fake.machine, jobsDir: "/jobs", killGraceMs: 50 });
+    const controller = new AbortController();
+    const running = shell.exec("one", { signal: controller.signal });
+    await vi.advanceTimersByTimeAsync(10);
+    const pid = fake.starts[0]!.pid;
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fake.signals).toEqual([{ pid, signal: "TERM" }]);
+    fake.reusePid(pid);
+    await vi.advanceTimersByTimeAsync(100);
+    await running;
+    expect(fake.signals).toEqual([{ pid, signal: "TERM" }]);
+    await shell.dispose();
+
+    // Case 2: process exited and pid reused before TERM is ever sent.
+    const fake2 = fakeMachine();
+    const shell2 = createShell({ cwd: "/work", machine: fake2.machine, jobsDir: "/jobs", killGraceMs: 50 });
+    const handle = shell2.spawn("bg", {});
+    await vi.advanceTimersByTimeAsync(10);
+    const pid2 = fake2.starts[0]!.pid;
+    fake2.end(pid2, 0);
+    fake2.reusePid(pid2);
+    handle.kill();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(fake2.signals).toEqual([]);
+    await shell2.dispose();
   });
 });

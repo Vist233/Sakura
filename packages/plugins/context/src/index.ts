@@ -1,4 +1,5 @@
 import type { Content, Environment, Log, Message, Plugin } from "@sakura/kernel";
+import { pinnedIndex } from "@sakura/session";
 
 export interface ContextOptions {
   /** Load the AGENTS.md in the working directory. Default true. */
@@ -18,7 +19,7 @@ export interface ContextOptions {
 export interface ContextPlugin extends Plugin {
   /**
    * Read the files again and, if they changed, add a new pinned message that replaces the earlier
-   * instructions. Called by hand, and by the kernel after every compaction; nothing else re-reads files.
+   * instructions (withdrawn). Called by hand; also done on open or resume and after every compaction.
    */
   reload(context: { log: Log; env: Environment }): Promise<boolean>;
 }
@@ -64,8 +65,9 @@ async function readSource(env: Environment, source: Source, maxBytes: number): P
 /**
  * Puts project instructions (AGENTS.md) at the start of the conversation as a pinned message, once.
  * They survive compaction and are not summarised. Only the AGENTS.md name is understood; there is no
- * parent-directory search, no per-directory loading and no @path includes. A changed file replaces the instructions after the next compaction;
- * a file that is removed or emptied does not take them back.
+ * parent-directory search, no per-directory loading and no @path includes. The files are read when a session is opened or resumed, after
+ * every compaction and on reload: a changed file replaces the instructions (the old ones are withdrawn, not sent beside the new), a file
+ * that is removed or emptied withdraws them.
  */
 export function contextPlugin(options: ContextOptions = {}): ContextPlugin {
   const fileName = options.fileName ?? "AGENTS.md";
@@ -83,24 +85,8 @@ export function contextPlugin(options: ContextOptions = {}): ContextPlugin {
     return parts.length > 0 ? parts.join("\n\n---\n\n") : undefined;
   }
 
-  const pinnedTexts = async (log: Log): Promise<string[]> =>
-    (await log.branch()).flatMap((entry) =>
-      entry.type === "custom_message" && entry.customType === CUSTOM_TYPE ? [entry.content.map((part) => (part.type === "text" ? part.text : "")).join("")] : [],
-    );
-
-  /** Reads the files again; if they changed, adds a new pinned message that replaces the earlier instructions. */
-  async function reloadInstructions({ log, env }: { log: Log; env: Environment }): Promise<boolean> {
-    const earlier = await pinnedTexts(log);
-    const text = await load(env);
-    if (text === undefined || text === earlier.at(-1)?.replace(/^These instructions replace all earlier project instructions\.\n\n/, "")) return false;
-    await log.append({
-      type: "custom_message",
-      customType: CUSTOM_TYPE,
-      pinned: true,
-      content: [{ type: "text", text: `These instructions replace all earlier project instructions.\n\n${text}` }],
-    });
-    return true;
-  }
+  // one pinned message with the instructions; a changed file replaces it, a removed one withdraws it (the shared rule, @sakura/session)
+  const pinned = pinnedIndex(CUSTOM_TYPE, "These instructions replace all earlier project instructions.\n\n", load);
 
   return {
     name: "context",
@@ -108,14 +94,8 @@ export function contextPlugin(options: ContextOptions = {}): ContextPlugin {
     setup(api) {
       if (options.toolPictures === "round") api.on("context", ({ messages }) => limitToolPictures(messages));
     },
-    async prepare({ log, env }) {
-      if ((await pinnedTexts(log)).length > 0) return;
-      const text = await load(env);
-      if (text) await log.append({ type: "custom_message", customType: CUSTOM_TYPE, pinned: true, content: [{ type: "text", text }] });
-    },
-    async afterCompaction(context) {
-      await reloadInstructions(context);
-    },
-    reload: (context) => reloadInstructions(context),
+    prepare: pinned.prepare,
+    afterCompaction: pinned.afterCompaction,
+    reload: pinned.reload,
   };
 }

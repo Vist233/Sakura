@@ -108,9 +108,7 @@ describe("exact edges of the notes", () => {
     expect(lastOf(3)).toContain("close to a limit");
   });
 
-  it("money is shown only when there is a limit for it and prices to count it with", async () => {
-    const noPrices = await runWith({ maxTokens: 1000, maxCostUsd: 1 }, 1);
-    expect(noPrices.lastOf(1)).toMatch(/^\[Limits: \d+ of 1000 tokens used\.\]$/);
+  it("money is shown only when there is a limit for it", async () => {
     const noLimit = await runWith({ maxTokens: 1000, prices: { input: 1, output: 1 } }, 1);
     expect(noLimit.lastOf(1)).toMatch(/^\[Limits: \d+ of 1000 tokens used\.\]$/);
   });

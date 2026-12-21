@@ -1,14 +1,17 @@
-import { pinnedIndex } from "@sakura/session";
-import { createHash } from "node:crypto";
-import { mkdir, open, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { pinnedIndex, readLock, releaseLock, takeLock } from "@sakura/session";
+import type { LockBody } from "@sakura/session";
+import { createHash, randomBytes } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { realpathSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import type { Environment, Log, Plugin } from "@sakura/kernel";
 export { createMemoryConsolidator, DEFAULT_CONSOLIDATION_PROMPT, extractTranscript } from "./consolidator.ts";
 export type { MemoryConsolidatorOptions } from "./consolidator.ts";
 
 export interface ConsolidationOptions {
   /** Callback that performs the actual memory consolidation (e.g., spawns a detached runner). */
-  run: (context: { dir: string; indexPath: string; reason: "manual" | "cooldown_and_sessions" | "index_threshold" }) => Promise<void> | void;
+  /** Must stop when `signal` fires (at half the lock's time): after that its lock may belong to another run. */
+  run: (context: { dir: string; indexPath: string; reason: "manual" | "cooldown_and_sessions" | "index_threshold"; signal: AbortSignal }) => Promise<void> | void;
   /** Minimum milliseconds between automatic runs when triggered by session count. Default 24 hours. */
   cooldownMs?: number;
   /** Minimum recent sessions required alongside the cooldown gate. Default 5. */
@@ -122,44 +125,37 @@ async function readLastConsolidatedAt(statePath: string): Promise<number | undef
   }
 }
 
-async function isLockActive(lockPath: string, nowMs: number, lockTimeoutMs: number): Promise<boolean> {
-  try {
-    const info = await stat(lockPath);
-    const raw = await readFile(lockPath, "utf8").catch(() => "");
-    const parsed = Number(raw.trim());
-    const lockTs = Number.isFinite(parsed) && parsed > 0 ? parsed : info.mtimeMs;
-    return nowMs - lockTs < lockTimeoutMs;
-  } catch {
-    return false;
-  }
+/** When a lock was taken: the time it starts with (`<ms> <token of the run>`; older versions wrote the time alone), else its file's time. */
+function takenAt({ body, mtimeMs }: LockBody): number {
+  const parsed = Number(body.trim().split(/\s+/)[0]);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : mtimeMs;
 }
 
-async function acquireLock(dir: string, lockPath: string, nowMs: number, lockTimeoutMs: number): Promise<boolean> {
-  await mkdir(dir, { recursive: true });
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const handle = await open(lockPath, "wx");
-      try {
-        await handle.writeFile(`${nowMs}\n`, "utf8");
-      } finally {
-        await handle.close();
-      }
-      return true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      if (await isLockActive(lockPath, nowMs, lockTimeoutMs)) return false;
-      await rm(lockPath, { force: true });
-    }
-  }
-  return false;
+async function isLockActive(lockPath: string, nowMs: number, lockTimeoutMs: number): Promise<boolean> {
+  const lock = await readLock(lockPath);
+  return lock !== undefined && nowMs - takenAt(lock) < lockTimeoutMs;
 }
 
 /**
- * Deterministic, collision-resistant directory name for a project path: a short sanitized basename
- * followed by a hash of the resolved path.
+ * The path with its links resolved, so that one project has one memory whichever way it was reached (an editor may pass a linked path;
+ * macOS /tmp is /private/tmp). A path that is not there yet is resolved through its nearest parent that is, so its key does not change
+ * when it is made.
  */
-export function projectMemoryKey(cwd: string): string {
-  const normalized = resolve(cwd);
+function realPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    const parent = dirname(path);
+    return parent === path ? path : join(realPath(parent), basename(path));
+  }
+}
+
+/**
+ * Deterministic, collision-resistant directory name for a project path: a short sanitized basename followed by a hash of the path with
+ * its links resolved. `{ links: "kept" }` gives the key an older version used (the path as given), to find memory kept under it.
+ */
+export function projectMemoryKey(cwd: string, options: { links?: "resolved" | "kept" } = {}): string {
+  const normalized = options.links === "kept" ? resolve(cwd) : realPath(resolve(cwd));
   const base = basename(normalized)
     .replace(/[^a-zA-Z0-9._-]+/g, "-")
     .replace(/^-+|-+$/g, "")
@@ -254,15 +250,18 @@ export function memoryPlugin(options: MemoryOptions): MemoryPlugin {
     if (!force && !status.due) return { ran: false, reason: status.reason, status };
 
     const nowMs = now();
-    if (!(await acquireLock(dir, lockPath, nowMs, lockTimeoutMs))) {
+    const mine = `${nowMs} ${process.pid}-${randomBytes(6).toString("hex")}\n`;
+    await mkdir(dir, { recursive: true });
+    if (!(await takeLock(lockPath, mine, (lock) => nowMs - takenAt(lock) >= lockTimeoutMs)).taken) {
       return { ran: false, reason: "locked", status: { ...status, due: false, locked: true, reason: "locked" } };
     }
     const triggerReason: "manual" | "cooldown_and_sessions" | "index_threshold" = force ? "manual" : status.reason === "index_threshold" ? "index_threshold" : "cooldown_and_sessions";
     try {
-      await cfg.run({ dir, indexPath, reason: triggerReason });
+      // bounded well inside the lock's time: a run still going when its lock may be taken over would be a second writer
+      await cfg.run({ dir, indexPath, reason: triggerReason, signal: AbortSignal.timeout(Math.floor(lockTimeoutMs / 2)) });
       await writeFile(statePath, JSON.stringify({ lastConsolidatedAt: now() }), "utf8");
     } finally {
-      await rm(lockPath, { force: true });
+      await releaseLock(lockPath, mine);
     }
     const after = await consolidationStatus({ ...(input?.recentSessions !== undefined ? { recentSessions: input.recentSessions } : {}) });
     return { ran: true, reason: triggerReason, status: after };

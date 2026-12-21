@@ -117,9 +117,8 @@ describe("cost budget", () => {
     });
   }
 
-  it("ignores the cost limit when no prices are given", async () => {
-    const { run } = harness({ maxCostUsd: 0.0000001 }, [{ text: "x", usage: { input: 1e6, output: 1e6 } }]);
-    expect((await run("go")).reason).toBe("done");
+  it("refuses a cost limit with no prices, instead of running without the limit that was asked for", () => {
+    expect(() => harness({ maxCostUsd: 0.0000001 }, [{ text: "x" }])).toThrow(/needs prices/);
   });
 });
 

@@ -4,6 +4,8 @@ export { openFileLog } from "./file-log.ts";
 export { forkLog } from "./fork.ts";
 export type { ForkOptions } from "./fork.ts";
 export type { FileLog, SessionHeader } from "./file-log.ts";
+export { readLock, releaseLock, takeLock } from "./file-lock.ts";
+export type { IsStale, LockBody } from "./file-lock.ts";
 
 import type { Environment, Log } from "@sakura/kernel";
 

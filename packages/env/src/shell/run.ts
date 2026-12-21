@@ -23,7 +23,7 @@ export interface ShellOptions {
   /** A command in the background that writes more than this to its output is stopped (default 5 GB). */
   outputCapBytes?: number;
   /** Told when a command in the foreground starts and ends, so that the host can stop it when the whole process is ended. */
-  foreground?: { started(pid: number): void; ended(pid: number): void };
+  foreground?: { started(pid: number, startTime?: string): void; ended(pid: number): void };
 }
 
 export interface ShellExecOptions {
@@ -71,6 +71,12 @@ interface Running {
   finish(): Promise<ExecResult>;
   kill(): void;
   done: boolean;
+}
+
+async function isSameGroup(machine: Machine, pid: number | undefined, startTime: string | undefined): Promise<boolean> {
+  if (pid === undefined || !(await machine.groupAlive(pid))) return false;
+  if (!startTime) return true;
+  return !(await machine.isAlive(pid)) || (await machine.startTime(pid)) === startTime;
 }
 
 export function createShell(options: ShellOptions): Shell {
@@ -176,12 +182,11 @@ export function createShell(options: ShellOptions): Shell {
         // a stop that cannot be done (the machine cannot be reached) is not an error of whoever asked: what the command did is said by its own end
         void running.ready
           .then(async () => {
-            if (running.done && !(await machine.groupAlive(running.pid))) return; // nothing is left of it: the number may belong to another process now
+            if (!(await isSameGroup(machine, running.pid, running.record.startTime))) return; // nothing is left of it, or the pid now belongs to another process
             await machine.signalGroup(running.pid, "TERM");
             setTimeout(() => {
-              // a group keeps its number while anything of it lives
-              void machine
-                .groupAlive(running.pid)
+              // a group keeps its number while anything of it lives, and its leader must still be ours
+              void isSameGroup(machine, running.pid, running.record.startTime)
                 .then(async (alive) => {
                   if (alive) await machine.signalGroup(running.pid, "KILL");
                 })
@@ -279,7 +284,7 @@ export function createShell(options: ShellOptions): Shell {
       if (error instanceof Error && error.name === "RemoteConnectionError") throw error;
       return { exitCode: null, output: error instanceof Error ? error.message : String(error), timedOut: false };
     }
-    options.foreground?.started(running.pid);
+    options.foreground?.started(running.pid, running.record.startTime);
     const ended = () => {
       foreground.delete(running);
       options.foreground?.ended(running.pid);
@@ -325,7 +330,7 @@ export function createShell(options: ShellOptions): Shell {
       const result = await running.finish();
       ended();
       // what the command started with `&` goes on after it: it is then a command of the background, found in the list and stopped by name, not lost with its files
-      if (await machine.groupAlive(running.pid))
+      if (await isSameGroup(machine, running.pid, running.record.startTime))
         await Promise.all([writeRecord(machine, jobsDir, { ...running.record, kind: "background" }), running.stale ? machine.remove(running.stale) : undefined]).catch(() => undefined);
       else await Promise.all([machine.remove(running.dir), running.stale ? machine.remove(running.stale) : undefined]).catch(() => undefined);
       return result;
@@ -335,9 +340,9 @@ export function createShell(options: ShellOptions): Shell {
     if (reason === "timeout" && opts.onTimeout === "background" && !closed && !opts.signal?.aborted) {
       // not stopped: it becomes a command of the background, and the next command starts from the state this one started from
       running.moved = true;
-      await machine.writeText(`${running.dir}/moved`, "").catch(() => undefined); // the script then does not save its state: this host may be gone when the command ends
       running.release();
       ended();
+      await machine.writeText(`${running.dir}/moved`, "").catch(() => undefined); // the script then does not save its state: this host may be gone when the command ends
       await writeRecord(machine, jobsDir, { ...running.record, kind: "background" }).catch(() => undefined); // not listed, but it goes on and its end is still reported
       const completion = follow(running);
       completion.catch(() => undefined); // a caller that never waits must not cause an unhandled rejection

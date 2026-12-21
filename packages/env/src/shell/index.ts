@@ -18,7 +18,7 @@ export interface LocalShellOptions {
   killGraceMs?: number;
   carryState?: boolean;
   outputCapBytes?: number;
-  foreground?: { started(pid: number): void; ended(pid: number): void };
+  foreground?: { started(pid: number, startTime?: string): void; ended(pid: number): void };
   /** Optional OS-level process sandbox wrapping every spawned shell command. */
   sandbox?: LocalSandbox;
 }

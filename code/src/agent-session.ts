@@ -1,6 +1,6 @@
 // Creating and closing a framework agent for one choice of provider, model, permissions and session file.
 // Switching the provider or the permissions means closing this and opening another on the same session file.
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, rename } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { tasksDirectory } from "./background-tasks.ts";
@@ -121,7 +121,7 @@ export async function openAgentSession(request: AgentSessionRequest): Promise<Ag
   let memory: MemoryPlugin | undefined;
   let skills: Plugin | undefined;
   try {
-    memory = defaultMemoryPlugin(request, guards.reviewClient, () => agentRef, consolidationAbort.signal);
+    memory = await defaultMemoryPlugin(request, guards.reviewClient, () => agentRef, consolidationAbort.signal);
     skills = defaultSkillsPlugin(request);
   } catch (error) {
     await environment?.dispose();
@@ -268,10 +268,23 @@ async function readSessionJsonlTranscript(file: string, maxChars = 12_000): Prom
   }
 }
 
-function defaultMemoryPlugin(request: AgentSessionRequest, client: LlmClient, getAgent: () => Agent | undefined, signal: AbortSignal): MemoryPlugin | undefined {
+/**
+ * Memory kept by an older version under the key of the path as given (a linked path) moves, once, to the key of the real path. One
+ * rename: it never replaces a memory that is already there, and of two sessions doing it at once one moves it and the other finds it moved.
+ */
+async function moveLinkedMemory(root: string, cwd: string): Promise<void> {
+  const from = join(root, "projects", projectMemoryKey(cwd, { links: "kept" }));
+  const to = join(root, "projects", projectMemoryKey(cwd));
+  if (from === to) return;
+  await mkdir(dirname(to), { recursive: true });
+  await rename(from, to).catch(() => undefined); // gone (nothing kept, or moved by another) or a memory already there: both are left as they are
+}
+
+async function defaultMemoryPlugin(request: AgentSessionRequest, client: LlmClient, getAgent: () => Agent | undefined, signal: AbortSignal): Promise<MemoryPlugin | undefined> {
   if (!request.settings.memory) return undefined;
   const root = configDirectory(request.env, homedir());
   const dir = join(root, "projects", projectMemoryKey(request.cwd), "memory");
+  await moveLinkedMemory(root, request.cwd);
   const store = createSessionStore(dirname(request.sessionFile));
   const readSources = async (): Promise<string[]> => {
     const metas = (await store.list({ cwd: request.cwd }))

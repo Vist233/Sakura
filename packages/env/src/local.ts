@@ -5,6 +5,7 @@ import { createLocalSandbox } from "./sandbox.ts";
 import type { SandboxOptions } from "./sandbox.ts";
 import { createShell } from "./shell/index.ts";
 import type { Environment, FileInfo } from "@sakura/kernel";
+import { localFacts } from "./shell/local-target.ts";
 
 function killGroup(pid: number | undefined, signal: NodeJS.Signals): void {
   if (pid === undefined) return;
@@ -19,16 +20,21 @@ function killGroup(pid: number | undefined, signal: NodeJS.Signals): void {
 // setsid for example, leaves the group and is not reached by that; to stop everything, run the commands in a container.)
 // They would also outlive a host process that is stopped without closing the environment
 // (Ctrl-C, process.exit, a script that ends while a background command still runs). Every group still running is stopped when the host exits.
-const liveGroups = new Set<number>();
+const liveGroups = new Map<number, string | undefined>();
 let exitHooked = false;
 
 function stopAllGroups(): void {
-  for (const pid of liveGroups) killGroup(pid, "SIGKILL");
+  for (const [pid, startTime] of liveGroups) {
+    if (!localFacts.groupAlive(pid)) continue;
+    // a process that exited and had its pid reused must not be killed by the exit hook
+    if (startTime && localFacts.isAlive(pid) && localFacts.startTime(pid) !== startTime) continue;
+    killGroup(pid, "SIGKILL");
+  }
 }
 
-function trackGroup(pid: number): void {
+function trackGroup(pid: number, startTime?: string): void {
   hookExit();
-  liveGroups.add(pid);
+  liveGroups.set(pid, startTime);
 }
 function untrackGroup(pid: number): void {
   liveGroups.delete(pid);

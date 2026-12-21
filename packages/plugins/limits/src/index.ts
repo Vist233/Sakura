@@ -63,6 +63,11 @@ function describeLimits(measures: readonly Measure[], warnAt: number): string | 
  * so limits keep counting across restarts.
  */
 export function limitsPlugin(options: LimitsOptions = {}): LimitsPlugin {
+  // a spending limit with no prices could never be reached: refuse it instead of running without the limit that was asked for
+  const needsPrices = (next: { maxCostUsd?: number | undefined }) => {
+    if (next.maxCostUsd !== undefined && options.prices === undefined) throw new Error("limits: maxCostUsd needs prices (the cost of a token) to be counted");
+  };
+  needsPrices(options);
   const budget: Budget = { ...options };
   const now = options.now ?? Date.now;
   const pauseOn = new Set<ProviderErrorKind>(options.pauseOn ?? ["quota", "rate_limit"]);
@@ -91,7 +96,10 @@ export function limitsPlugin(options: LimitsOptions = {}): LimitsPlugin {
   return {
     name: "limits",
     compensates: "models do not know what they cost",
-    update: (next) => Object.assign(budget, next),
+    update: (next) => {
+      needsPrices(next);
+      return Object.assign(budget, next);
+    },
     remainingMs: () => (budget.maxRunSeconds === undefined ? undefined : Math.max(0, budget.maxRunSeconds * 1000 - (now() - runStartedAt))),
     setup(api) {
       api.on("event", (event) => {

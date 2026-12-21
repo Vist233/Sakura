@@ -110,12 +110,12 @@ describe("calling", () => {
     expect(textOf(result as never)).toContain("protocol failure");
   });
 
-  it("long text keeps the head and the tail", async () => {
+  it("long text is passed on whole: the tools plugin saves it to a file and shows a preview (one rule for every tool, not a second cut here)", async () => {
     const connection = await connect({ fake: config() });
     const result = await find(connection, "mcp__fake__big").execute({}, context());
     const text = textOf(result as never);
-    expect(text.length).toBeLessThan(21_000);
-    expect(text).toContain("output cut");
+    expect(text.length).toBeGreaterThan(21_000);
+    expect(text).not.toContain("output cut");
   });
 
   it("images are not forwarded as raw data but do not break the result", async () => {
@@ -272,11 +272,9 @@ describe("what comes back, exactly", () => {
   it("an error without a message says the request failed", async () =>
     expect(await call("bare_error")).toEqual({ content: [{ type: "text", text: "MCP call failed: request failed" }], isError: true }));
 
-  it("text of exactly 20000 bytes is kept whole; one more is cut in the middle", async () => {
-    const whole = await call("slow_n", { n: 20_000 });
-    expect(textOf(whole as never)).toBe("x".repeat(20_000));
+  it("text of any length is passed on whole (the tools plugin is the one place that shortens long output)", async () => {
     const over = await call("slow_n", { n: 20_001 });
-    expect(textOf(over as never)).toBe(`${"x".repeat(10_000)}\n[... output cut: 1 characters omitted ...]\n${"x".repeat(10_000)}`);
+    expect(textOf(over as never)).toBe("x".repeat(20_001));
   });
 });
 

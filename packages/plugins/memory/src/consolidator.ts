@@ -97,13 +97,13 @@ async function atomicWrite(path: string, content: string): Promise<void> {
  */
 export function createMemoryConsolidator(
   options: MemoryConsolidatorOptions,
-): (context: { dir: string; indexPath: string; reason: "manual" | "cooldown_and_sessions" | "index_threshold" }) => Promise<void> {
+): (context: { dir: string; indexPath: string; reason: "manual" | "cooldown_and_sessions" | "index_threshold"; signal?: AbortSignal }) => Promise<void> {
   const system = options.prompt ?? DEFAULT_CONSOLIDATION_PROMPT;
   const maxTokens = options.maxOutputTokens ?? 8000;
   const thinking = options.thinking ?? "low";
   const maxSourceChars = options.maxSourceChars ?? 60_000;
 
-  return async ({ indexPath }) => {
+  return async ({ indexPath, signal: runSignal }) => {
     const existing = await readExistingIndex(indexPath);
     const rawSources = (await options.readSources()).map((s) => s.trim()).filter((s) => s.length > 0);
     if (rawSources.length === 0 && existing.length === 0) return;
@@ -118,7 +118,8 @@ export function createMemoryConsolidator(
     if (combinedSources) parts.push(`New chronological sessions:\n\n${combinedSources}`);
     parts.push("Produce the updated, consolidated MEMORY.md now.");
 
-    const signal = options.signal ?? new AbortController().signal;
+    const signals = [options.signal, runSignal].filter((one): one is AbortSignal => one !== undefined);
+    const signal = signals.length ? AbortSignal.any(signals) : new AbortController().signal;
     if (signal.aborted) throw new Error("memory consolidation aborted");
     let output = "";
     let stopReason: string | undefined;

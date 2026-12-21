@@ -32,7 +32,6 @@ interface Rpc {
 }
 
 const PROTOCOL_VERSION = "2025-06-18";
-const MAX_TEXT_BYTES = 20_000;
 
 /** A JSON-RPC 2.0 client over a child process that speaks one JSON message per line. */
 function openRpc(config: McpServerConfig): Promise<Rpc> {
@@ -122,17 +121,12 @@ function openRpc(config: McpServerConfig): Promise<Rpc> {
   });
 }
 
-function cut(value: string): string {
-  if (Buffer.byteLength(value) <= MAX_TEXT_BYTES) return value;
-  const half = MAX_TEXT_BYTES / 2;
-  return `${value.slice(0, half)}\n[... output cut: ${value.length - MAX_TEXT_BYTES} characters omitted ...]\n${value.slice(-half)}`;
-}
-
 function toContent(parts: unknown): Content[] {
   if (!Array.isArray(parts)) return [{ type: "text", text: "(no content)" }];
   const content: Content[] = [];
   for (const part of parts as Array<Record<string, any>>) {
-    if (part.type === "text" && typeof part.text === "string") content.push({ type: "text", text: cut(part.text) });
+    if (part.type === "text" && typeof part.text === "string")
+      content.push({ type: "text", text: part.text }); // whole: the tools plugin saves a long output to a file and shows a preview
     else content.push({ type: "text", text: `[${String(part.type)} content not shown]` });
   }
   return content.length > 0 ? content : [{ type: "text", text: "(no output)" }];

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -328,5 +328,17 @@ describe("memory consolidation gates and countdown", () => {
     });
     await expect(failing.consolidate({ force: true })).rejects.toThrow("boom");
     expect((await failing.consolidationStatus()).locked).toBe(false);
+  });
+});
+
+describe("the memory of a project", () => {
+  it("is one memory whichever way the project was reached: a linked path gives the key of the real one", async () => {
+    const real = join(root, "project");
+    await mkdir(real);
+    await symlink(real, join(root, "link"));
+    expect(projectMemoryKey(join(root, "link"))).toBe(projectMemoryKey(real));
+    expect(projectMemoryKey(join(root, "link", "made-later")), "a path not made yet: resolved through its parent, so the key stays when it is made").toBe(projectMemoryKey(join(real, "made-later")));
+    expect(projectMemoryKey(join(root, "link"), { links: "kept" }), "the key an older version used").not.toBe(projectMemoryKey(real));
+    expect(projectMemoryKey(join(root, "not-there-yet"))).toMatch(/^not-there-yet-[0-9a-f]{12}$/);
   });
 });

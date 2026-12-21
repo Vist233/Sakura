@@ -172,9 +172,10 @@ describe("reload", () => {
     expect(await plugin.reload({ log, env })).toBe(false);
     const { llm } = await run(plugin, log, "b");
     const pinned = llm.requests[0]!.messages.filter((message) => textOf(message).includes("Instructions from"));
-    expect(pinned).toHaveLength(2);
-    expect(textOf(pinned[1]!)).toContain("replace all earlier project instructions");
-    expect(textOf(pinned[1]!)).toContain("version two");
+    expect(pinned, "the old instructions are withdrawn, not sent beside the new").toHaveLength(1);
+    expect(textOf(pinned[0]!)).toContain("replace all earlier project instructions");
+    expect(textOf(pinned[0]!)).toContain("version two");
+    expect(textOf(pinned[0]!)).not.toContain("version one");
   });
   it("does nothing when the file disappeared", async () => {
     await writeFile(join(dir, "AGENTS.md"), "rules");
@@ -287,18 +288,28 @@ describe("context: exact wording and the size limit", () => {
 });
 
 describe("context: what happens to the instructions when the file changes", () => {
-  it("a file that is removed or emptied does not take the instructions back, also after a reload", async () => {
-    await writeFile(join(dir, "AGENTS.md"), "Always answer in French.");
-    const plugin = contextPlugin();
+  it("a file that is removed or emptied withdraws the instructions: the model no longer gets them", async () => {
+    for (const remove of [() => rm(join(dir, "AGENTS.md")), () => writeFile(join(dir, "AGENTS.md"), "   \n")]) {
+      await writeFile(join(dir, "AGENTS.md"), "Always answer in French.");
+      const plugin = contextPlugin();
+      const log = createMemoryLog();
+      await run(plugin, log);
+      await remove();
+      expect(await plugin.reload({ log, env })).toBe(false);
+      const { llm } = await run(plugin, log, "again");
+      expect(llm.requests[0]!.messages.map(textOf).some((message) => message.includes("Always answer in French."))).toBe(false);
+    }
+  });
+
+  it("a resumed session gets the file as it is now, once", async () => {
+    await writeFile(join(dir, "AGENTS.md"), "Use tabs.");
     const log = createMemoryLog();
-    await run(plugin, log);
-    await rm(join(dir, "AGENTS.md"));
-    expect(await plugin.reload({ log, env })).toBe(false);
-    await writeFile(join(dir, "AGENTS.md"), "   \n");
-    expect(await plugin.reload({ log, env })).toBe(false);
-    const pinned = (await log.branch()).filter((entry) => entry.type === "custom_message" && entry.pinned);
-    expect(pinned).toHaveLength(1);
-    expect(JSON.stringify(pinned[0])).toContain("Always answer in French.");
+    await run(contextPlugin(), log);
+    await writeFile(join(dir, "AGENTS.md"), "Use spaces.");
+    const { llm } = await run(contextPlugin(), log, "resumed"); // a new plugin on the same log: the session reopened
+    const sent = llm.requests[0]!.messages.map(textOf).filter((message) => message.includes("Instructions from"));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain("Use spaces.");
   });
 
   it("a changed file replaces the instructions, and the new text says so", async () => {

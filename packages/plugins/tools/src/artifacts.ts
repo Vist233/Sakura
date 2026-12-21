@@ -1,5 +1,5 @@
 import type { Content, Environment, Plugin, ToolResult } from "@sakura/kernel";
-import { foldHead, foldTail } from "./fold.ts";
+import { DEFAULT_FOLD, foldHead, foldTail } from "./fold.ts";
 import type { FoldLimits } from "./fold.ts";
 
 export interface FoldRule extends FoldLimits {
@@ -18,7 +18,7 @@ export interface ToolsPluginOptions {
   directory?: string;
 }
 
-const DEFAULT_RULE: FoldRule = { keep: "both", maxLines: 2000, maxBytes: 50 * 1024 };
+const DEFAULT_RULE: FoldRule = { keep: "both", ...DEFAULT_FOLD };
 const textOf = (content: Content[]): string => content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
 
 /** A short version of `text` that follows the rule, or undefined when it already fits. */
@@ -33,6 +33,17 @@ export function preview(text: string, rule: FoldRule): { text: string; totalLine
   const end = foldTail(text, half);
   const omitted = Math.max(0, totalLines - start.shownLines - end.shownLines);
   return { text: `${start.text}\n[... ${omitted} lines left out ...]\n${end.text}`, totalLines };
+}
+
+/** Saves a full tool output under `directory` and returns its path, or undefined if writing fails. */
+export async function saveArtifact(env: Environment, directory: string, filename: string, content: string): Promise<string | undefined> {
+  const path = `${directory}/${filename.replace(/[^A-Za-z0-9_.-]/g, "_")}`;
+  try {
+    await env.writeFile(path, content);
+    return path;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -62,13 +73,8 @@ export function toolsPlugin(options: ToolsPluginOptions = {}): Plugin {
 
         let where = "";
         if (env) {
-          const path = `${directory}/${call.id.replace(/[^A-Za-z0-9_.-]/g, "_")}.txt`;
-          try {
-            await env.writeFile(path, full);
-            where = ` The full output (${short.totalLines} lines) is saved in ${path}; use read with offset and limit to look at the part you need.`;
-          } catch {
-            where = " The rest could not be saved.";
-          }
+          const path = await saveArtifact(env, directory, `${call.id}.txt`, full);
+          where = path ? ` The full output (${short.totalLines} lines) is saved in ${path}; use read with offset and limit to look at the part you need.` : " The rest could not be saved.";
         }
         const images = result.content.filter((part) => part.type === "image");
         return { ...result, content: [{ type: "text", text: `${short.text}\n\n[The output was too long to show in full.${where}]` }, ...images] };

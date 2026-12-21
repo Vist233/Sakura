@@ -90,7 +90,9 @@ for (const result of results) console.log(`${result.status.padEnd(5)} ${String(r
 const failed = results.some((result) => result.status === "FAIL");
 if (!failed && tier === "release") {
   console.log("\nStill by hand for a release (they need a model key or a second machine):");
-  console.log("  sh scripts/release/e2e-real.sh        the real CLI with a real model: state, limits, signals, background tasks, --docker, the terminal screen");
+  console.log(
+    "  bash scripts/release/e2e.sh           the real CLI with a real model (DeepSeek by default): mech s1-s16 (state, limits, signals, background tasks, --docker, --sandbox, memory, the screen) and tasks t1-t8",
+  );
   console.log("  node scripts/release/colab.mjs        the heavy and timing tests, and the CLI over a real sshd, on a Colab machine");
   if (values.colab) {
     console.log("\n== Colab\n");
