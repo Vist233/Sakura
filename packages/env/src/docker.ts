@@ -15,7 +15,7 @@ export interface DockerOptions {
 }
 
 /** What the model is told about where its tools run, in a container. */
-export function describeDocker(container: string, cwd: string): string {
+function describeDocker(container: string, cwd: string): string {
   return (
     `a container (${container}), not the computer that runs you. Each command runs in a new shell that starts where the last one ended (the first in ${cwd}): the directory, exported variables and functions carry over to the next command; variables that were not exported do not. ` +
     "A command that runs too long can be moved to the background instead of being stopped. Commands in the background run apart and keep running when the session ends, as long as the container does; a container that stops ends them. " +

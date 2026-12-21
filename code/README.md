@@ -26,8 +26,8 @@ sakuracode "explain this repository"
 | Working directory | The agent starts in the directory where you launched the command and **may go anywhere**. Nothing is restricted to the directory and no outside-directory rule is enabled. (`-C DIR` only changes where it starts.) |
 | Review | **On.** The default uses hard rules and a reviewer model. Select `manual` to approve or reject each tool call yourself. |
 | Redaction | **Off.** Turn it on with `--redact`, `redaction = true` in the config, or `/redaction on`. It hides secrets from the model provider; the session file on disk keeps the real values. |
-| Memory | **On.** Loads the project's bounded `MEMORY.md` index (up to 200 lines / 25 KB) from `~/.sakura/projects/<key>/memory/` when present. Set `SAKURA_DISABLE_MEMORY=1` to turn it off. |
-| Skills | **On.** Loads a compact `name + description` index from `.agents/skills/`, `~/.sakura/skills/`, and `~/.agents/skills/` (`SKILL.md` frontmatter); full skill files are read on demand. Set `SAKURA_DISABLE_SKILLS=1` to turn it off. |
+| Memory | **On.** Loads `~/.sakura/memory/MEMORY.md` and `~/.sakura/projects/<key>/memory/MEMORY.md` together (200 lines / 25 KB each). Under `--sandbox` only the project index loads. Only the project file is consolidated automatically. Disable both loading and consolidation with `--no-memory` or `memory = false`. |
+| Skills | **On.** Loads a compact `name + description` index from `.agents/skills/`, `~/.sakura/skills/`, and `~/.agents/skills/` (`SKILL.md` frontmatter); full skill files are read on demand. Only accessible files are used. Disable with `--no-skills` or `skills = false`. |
 | Browser | **On when the package `sakura-agent-tools` is installed** (it is a dependency: `npm install -g sakuracode` brings it): the agent gets a Chrome it drives, with a window that opens behind your work. `--no-browser` or `browser = false` turns it off (see [Browser](#browser)). |
 | Output | Markdown. |
 | Thinking | **Medium** when the selected compatibility preset supports reasoning; otherwise no effort setting is sent. Use `--thinking off` to request no reasoning on a supported model. |
@@ -37,7 +37,9 @@ sakuracode "explain this repository"
 
 ### Is it safe to let it run commands?
 
-It is **not sandboxed**: the agent runs with your user's permissions and may read and change files anywhere you can, and run any command. What stands between it and your machine is the automatic review (hard rules first, then a reviewer model), which checks writes, command expansions, credential access and catastrophic patterns, refuses what it judges harmful, and records every decision in the session file. A review is a judgement, not a wall: for untrusted work run sakuracode inside a container or virtual machine you provide. The conversation, including the content of files the agent reads, is sent to the model provider you chose (the reviewer is a second request to the same provider unless you configure another); with `--redact`, secrets are replaced by placeholders before a request leaves, while the session file on your disk keeps the real values.
+By default it is **not sandboxed**: the agent runs with your user's permissions and may read and change files anywhere you can, and run any command. What stands between it and your machine is the automatic review (hard rules first, then a reviewer model), which checks writes, command expansions, credential access and catastrophic patterns, refuses what it judges harmful, and records every decision in the session file. A review is a judgement, not a wall: for untrusted work run sakuracode inside a container or virtual machine you provide. The conversation, including the content of files the agent reads, is sent to the model provider you chose (the reviewer is a second request to the same provider unless you configure another); with `--redact`, secrets are replaced by placeholders before a request leaves, while the session file on your disk keeps the real values.
+
+`--sandbox` (off by default; macOS Seatbelt, Linux bubblewrap) confines **shell commands** and the file tools: writes only in the working directory and a private temporary directory, no reading of `~/.ssh`, `~/.aws`, `~/.sakura` and similar, keys and agent sockets removed from the environment, and with `--no-sandbox-network` no network (a server started inside cannot listen either). In the working directory, `.git` and `.agents` stay **read-only**, because git runs hooks and config commands, and later sessions read skills, outside the sandbox with your rights; so `git commit` does not work inside it (on macOS `git init` does not either; on Linux a `.git` or `.agents` that did not exist when the session started is not protected). What it does not cover: the browser (off under `--sandbox`; `--browser` with it is an error, because the browser and the code given to it run outside), MCP servers (refused under `--sandbox`), the review and the requests to the model provider, and files you run yourself later (`package.json` scripts, `.envrc`, a `Makefile`). It limits what commands do now; it is not a container.
 
 ## Install and run
 
@@ -126,7 +128,7 @@ sakuracode acp                      # serve the Agent Client Protocol on stdin/s
 | `--ssh HOST` | run the tools on another machine over ssh (a name from `~/.ssh/config` or `user@host`); the agent and the session stay here |
 | `--docker CONTAINER` | run the tools in a running container (`docker exec`) |
 | `--time-limit SECONDS` | how long one run may take: the agent sees the time left and is asked to finish near the end (also `time_limit_seconds` in the config) |
-| `--browser`, `--no-browser` | ask for the browser (it is an error when the package is missing, or with `--ssh` or `--docker`), or turn it off; see [Browser](#browser) |
+| `--browser`, `--no-browser` | ask for the browser (it is an error when the package is missing, or with `--ssh`, `--docker` or `--sandbox`), or turn it off; see [Browser](#browser) |
 | `--resume REF` | continue a session (id, id prefix, `last`) |
 | `--json` | `exec`: events as JSON lines (first line `session`, last line `result`) |
 | `--raw` | `exec`: write the Markdown as it is even on a terminal |
@@ -289,7 +291,7 @@ args = ["-y", "some-mcp-server"]
 
 ### Browser
 
-The browser is on by default when `sakura-agent-tools` is installed (a dependency of sakuracode, so a normal install has it); without it, or with `--ssh` or `--docker`, sakuracode simply has no browser and says nothing. Ask for it with `--browser` (or `browser = true`) and a missing package or a remote machine becomes an error. `--no-browser` turns it off. If Chrome or Chromium is not installed, the tool says so and the agent asks you; it never installs one. The agent gets one tool, `browser`, whose input is Playwright code; names and tabs stay between calls.
+The browser is on by default when `sakura-agent-tools` is installed (a dependency of sakuracode, so a normal install has it); without it, or with `--ssh`, `--docker` or `--sandbox`, sakuracode simply has no browser and says nothing. Ask for it with `--browser` (or `browser = true`) and a missing package, a remote machine or the sandbox becomes an error. `--no-browser` turns it off. If Chrome or Chromium is not installed, the tool says so and the agent asks you; it never installs one. The agent gets one tool, `browser`, whose input is Playwright code; names and tabs stay between calls.
 
 * It has a window by default, so you can watch and sign in; on macOS it opens behind what you are doing and never takes your keyboard (on Linux a window needs a display or Xvfb; without either there is none; on Windows the window is also shown). Say "close the window" and the agent works without one (the tool's `window` parameter); `BROWSER_USE_HEADLESS=1` in the environment means no window at all (scripts and tests).
 * Chrome (or Chromium) must be installed. macOS and Linux are supported.

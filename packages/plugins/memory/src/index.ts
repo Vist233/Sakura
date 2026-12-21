@@ -1,7 +1,10 @@
+import { pinnedIndex } from "@sakura/session";
 import { createHash } from "node:crypto";
 import { mkdir, open, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import type { Environment, Log, Plugin } from "@sakura/kernel";
+export { createMemoryConsolidator, DEFAULT_CONSOLIDATION_PROMPT, extractTranscript } from "./consolidator.ts";
+export type { MemoryConsolidatorOptions } from "./consolidator.ts";
 
 export interface ConsolidationOptions {
   /** Callback that performs the actual memory consolidation (e.g., spawns a detached runner). */
@@ -40,6 +43,10 @@ export interface ConsolidationResult {
 export interface MemoryOptions {
   /** Directory holding the memory index and topic files. */
   dir: string;
+  /** Optional read-only memory shared by projects. */
+  globalDir?: string;
+  /** Read trusted application state locally, independently of the tool environment. */
+  hostFiles?: boolean;
   /** Name of the index file inside `dir`. Default "MEMORY.md". */
   indexFile?: string;
   /** Maximum lines read from the index file. Default 200. */
@@ -195,31 +202,29 @@ export function memoryPlugin(options: MemoryOptions): MemoryPlugin {
   const lockPath = join(dir, LOCK_FILE);
   const statePath = join(dir, STATE_FILE);
 
-  async function load(env: Environment): Promise<string | undefined> {
-    const info = await env.stat(indexPath);
-    if (!info?.isFile) return undefined;
-    const bytes = await env.readFile(indexPath);
+  async function readLayer(env: Environment, directory: string): Promise<string | undefined> {
+    const path = join(directory, indexFile);
+    let bytes: Uint8Array;
+    if (options.hostFiles) {
+      try {
+        bytes = await readFile(path);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+        throw error;
+      }
+    } else {
+      if (!(await env.stat(path))?.isFile) return undefined;
+      bytes = await env.readFile(path);
+    }
     const { text, note } = truncateContent(bytes, maxLines, maxBytes);
-    if (text === "") return undefined;
-    return `Memory index from ${indexPath} (directory: ${dir}):\n\n${text}${note}`;
+    return text ? `Memory index from ${path} (directory: ${directory}):\n\n${text}${note}` : undefined;
   }
 
-  const pinnedTexts = async (log: Log): Promise<string[]> =>
-    (await log.branch()).flatMap((entry) =>
-      entry.type === "custom_message" && entry.customType === CUSTOM_TYPE ? [entry.content.map((part) => (part.type === "text" ? part.text : "")).join("")] : [],
-    );
-
-  async function reloadMemory({ log, env }: { log: Log; env: Environment }): Promise<boolean> {
-    const earlier = await pinnedTexts(log);
-    const text = await load(env);
-    if (text === undefined || text === earlier.at(-1)?.replace(REPLACE_PREFIX, "")) return false;
-    await log.append({
-      type: "custom_message",
-      customType: CUSTOM_TYPE,
-      pinned: true,
-      content: [{ type: "text", text: `${REPLACE_PREFIX}${text}` }],
-    });
-    return true;
+  async function load(env: Environment): Promise<string | undefined> {
+    const global = options.globalDir ? await readLayer(env, options.globalDir) : undefined;
+    const project = await readLayer(env, dir);
+    if (!global) return project;
+    return `## Global memory\n${global}` + (project ? `\n\n## Project memory\n${project}` : "");
   }
 
   async function consolidationStatus(input?: { recentSessions?: number }): Promise<ConsolidationStatus> {
@@ -267,15 +272,7 @@ export function memoryPlugin(options: MemoryOptions): MemoryPlugin {
     name: "memory",
     compensates: "models start every session without persistent notes from earlier sessions",
     setup: () => undefined,
-    async prepare({ log, env }) {
-      if ((await pinnedTexts(log)).length > 0) return;
-      const text = await load(env);
-      if (text) await log.append({ type: "custom_message", customType: CUSTOM_TYPE, pinned: true, content: [{ type: "text", text }] });
-    },
-    async afterCompaction(context) {
-      await reloadMemory(context);
-    },
-    reload: (context) => reloadMemory(context),
+    ...pinnedIndex(CUSTOM_TYPE, REPLACE_PREFIX, load),
     consolidationStatus,
     consolidate,
   };

@@ -67,6 +67,7 @@ export interface Guards {
   /** Plugins to add after the core plugins. */
   plugins: Plugin[];
   /** The model client the reviewer should use (wrapped by redaction when that is on). */
+  reviewClient: LlmClient;
   tools: PermissionPreset["tools"];
 }
 
@@ -79,11 +80,11 @@ export function buildGuards(options: GuardOptions): Guards {
   const plugins: Plugin[] = [];
   const redaction = options.redaction ? redactionPlugin() : undefined;
   if (redaction) plugins.push(redaction);
+  const reviewClient = redaction ? redaction.wrap(options.reviewLlm) : options.reviewLlm;
   if (options.permissions === "manual") {
     plugins.push(reviewPlugin({ manual: manualAuthorizer(options.requestApproval) }));
   } else if (preset.review) {
-    const llm = redaction ? redaction.wrap(options.reviewLlm) : options.reviewLlm;
-    plugins.push(reviewPlugin({ llm, directoryRules: false, ...(preset.breakerConsecutive !== undefined ? { breaker: { consecutive: preset.breakerConsecutive } } : {}) }));
+    plugins.push(reviewPlugin({ llm: reviewClient, directoryRules: false, ...(preset.breakerConsecutive !== undefined ? { breaker: { consecutive: preset.breakerConsecutive } } : {}) }));
   }
-  return { plugins, tools: preset.tools };
+  return { plugins, reviewClient, tools: preset.tools };
 }

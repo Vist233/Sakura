@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { undoLastUserMessage } from "../src/session-history.ts";
 import { openAgentSession } from "../src/agent-session.ts";
 import { DEFAULT_SETTINGS } from "../src/config.ts";
 import { tasksDirectory } from "../src/background-tasks.ts";
-import { projectMemoryKey } from "../src/framework.ts";
+import { isLocalSandboxAvailable, projectMemoryKey } from "../src/framework.ts";
 import { createRunDriver } from "../src/run-driver.ts";
 import { createTranscript } from "../src/transcript.ts";
 import { makeSandbox } from "./support/harness.ts";
@@ -169,7 +170,7 @@ describe("agent session", () => {
     }
   });
 
-  it("loads the project MEMORY.md by default and skips it when SAKURA_DISABLE_MEMORY=1", async () => {
+  it("loads the project MEMORY.md by default and skips it when memory is disabled", async () => {
     const sakuraHome = join(sandbox.directory, ".sakura-home");
     const memoryDir = join(sakuraHome, "projects", projectMemoryKey(sandbox.directory), "memory");
     mkdirSync(memoryDir, { recursive: true });
@@ -198,14 +199,14 @@ describe("agent session", () => {
 
     const disabledClient = scriptedClient([{ text: "ok" }]);
     const disabled = await openAgentSession({
-      settings: { ...DEFAULT_SETTINGS, browser: false }, // what these tests count is the built-in tools, whether or not the optional browser package is installed here
+      settings: { ...DEFAULT_SETTINGS, memory: false, browser: false }, // what these tests count is the built-in tools, whether or not the optional browser package is installed here
       provider: "scripted",
       sessionId: "mem-off",
       sessionFile: join(sandbox.directory, "mem-off.jsonl"),
       cwd: sandbox.directory,
       permissions: "full-access",
       redaction: false,
-      env: { SAKURA_HOME: sakuraHome, SAKURA_DISABLE_MEMORY: "1" },
+      env: { SAKURA_HOME: sakuraHome },
       clients: { agent: disabledClient, reviewer: scriptedClient([]) },
     });
     try {
@@ -219,7 +220,7 @@ describe("agent session", () => {
     }
   });
 
-  it("loads project, ~/.sakura/skills, and ~/.agents/skills SKILL.md indexes with proper priority and skips them when SAKURA_DISABLE_SKILLS=1", async () => {
+  it("loads project, ~/.sakura/skills, and ~/.agents/skills SKILL.md indexes with proper priority and skips them when skills are disabled", async () => {
     const fakeHome = join(sandbox.directory, "fake-home");
     const sakuraHome = join(fakeHome, ".sakura");
     const projectSkillDir = join(sandbox.directory, ".agents", "skills", "repo-demo");
@@ -263,14 +264,14 @@ describe("agent session", () => {
 
     const disabledClient = scriptedClient([{ text: "ok" }]);
     const disabled = await openAgentSession({
-      settings: { ...DEFAULT_SETTINGS, browser: false }, // what these tests count is the built-in tools, whether or not the optional browser package is installed here
+      settings: { ...DEFAULT_SETTINGS, skills: false, browser: false }, // what these tests count is the built-in tools, whether or not the optional browser package is installed here
       provider: "scripted",
       sessionId: "skills-off",
       sessionFile: join(sandbox.directory, "skills-off.jsonl"),
       cwd: sandbox.directory,
       permissions: "full-access",
       redaction: false,
-      env: { HOME: fakeHome, SAKURA_HOME: sakuraHome, SAKURA_DISABLE_SKILLS: "1" },
+      env: { HOME: fakeHome, SAKURA_HOME: sakuraHome },
       clients: { agent: disabledClient, reviewer: scriptedClient([]) },
     });
     try {
@@ -284,4 +285,74 @@ describe("agent session", () => {
       await disabled.close();
     }
   });
+});
+
+describe("plugin settings across session resumes", () => {
+  for (const confined of [false, true]) {
+    it(`refreshes project memory and skills on resume (sandbox=${confined})`, { skip: confined && !isLocalSandboxAvailable() }, async () => {
+      const area = await makeSandbox();
+      const home = area.directory;
+      const cwd = join(home, "project");
+      const root = join(home, ".sakura");
+      const projectDir = join(root, "projects", projectMemoryKey(cwd), "memory");
+      function put(dir: string, name: string, content: string) {
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, name), content);
+      }
+      put(projectDir, "MEMORY.md", "PROJECT_NOTE");
+      put(join(root, "memory"), "MEMORY.md", "GLOBAL_NOTE");
+      for (const [base, name] of [
+        [join(cwd, ".agents"), "local-demo"],
+        [root, "home-demo"],
+      ] as const)
+        put(join(base, "skills", name), "SKILL.md", `---\nname: ${name}\ndescription: ${name} workflow\n---\n`);
+      async function ask(memory: boolean, skills: boolean, sandbox: boolean, undo = false) {
+        const client = scriptedClient([{ text: "ok" }, { text: "done" }]);
+        const session = await openAgentSession({
+          settings: { ...DEFAULT_SETTINGS, browser: false, memory, skills, sandbox },
+          provider: "scripted",
+          sessionId: "resume",
+          sessionFile: join(home, "resume.jsonl"),
+          cwd,
+          permissions: "full-access",
+          redaction: false,
+          env: { HOME: home, SAKURA_HOME: root },
+          clients: { agent: client, reviewer: scriptedClient([]) },
+        });
+        try {
+          await createRunDriver(createTranscript()).run(session.agent, "hi");
+          if (undo) {
+            await undoLastUserMessage(session.agent);
+            await undoLastUserMessage(session.agent);
+            await createRunDriver(createTranscript()).run(session.agent, "again");
+          }
+          return client.requests
+            .at(-1)!
+            .messages.map((m) => m.content.map((p) => (p.type === "text" ? p.text : "")).join(""))
+            .join("\n");
+        } finally {
+          await session.close();
+        }
+      }
+      try {
+        const first = await ask(true, true, false);
+        assert.match(first, /GLOBAL_NOTE[\s\S]*PROJECT_NOTE/);
+        assert.match(first, /home-demo workflow/);
+        const next = await ask(true, true, confined, true);
+        assert.equal(next.includes("GLOBAL_NOTE"), !confined);
+        assert.equal(next.includes("home-demo workflow"), !confined);
+        assert.match(next, /local-demo workflow/);
+        assert.equal(next.split("PROJECT_NOTE").length, 2);
+        const skillsOnly = await ask(false, true, confined);
+        assert.doesNotMatch(skillsOnly, /PROJECT_NOTE|GLOBAL_NOTE/);
+        assert.match(skillsOnly, /local-demo workflow/);
+        const memoryOnly = await ask(true, false, confined);
+        assert.match(memoryOnly, /PROJECT_NOTE/);
+        assert.doesNotMatch(memoryOnly, /local-demo workflow|home-demo workflow/);
+        assert.doesNotMatch(await ask(false, false, false, true), /PROJECT_NOTE|GLOBAL_NOTE|local-demo workflow|home-demo workflow/);
+      } finally {
+        await area.cleanup();
+      }
+    });
+  }
 });

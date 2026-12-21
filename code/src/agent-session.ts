@@ -1,7 +1,8 @@
 // Creating and closing a framework agent for one choice of provider, model, permissions and session file.
 // Switching the provider or the permissions means closing this and opening another on the same session file.
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { tasksDirectory } from "./background-tasks.ts";
 import { openBrowser } from "./browser.ts";
 import { BrowserPackageMissing } from "./browser.ts";
@@ -12,10 +13,22 @@ import type { RequestApproval } from "./manual-approval.ts";
 import { ConfigError, configDirectory } from "./config.ts";
 import type { Settings } from "./config.ts";
 import { allProviders, buildModelConfig, providerThinkingLevels } from "./providers.ts";
+import { createSessionStore } from "./session-store.ts";
 import { resolveThinkingLevel } from "./thinking.ts";
 import { createToolOutputObserver } from "./tool-output.ts";
-import { corePlugins, createAgent, createChatClient, createLocalEnvironment, limitsPlugin, memoryPlugin, projectMemoryKey, skillsPlugin } from "./framework.ts";
-import type { Agent, AgentConfig, Environment, LlmClient, ModelConfig, Plugin, ThinkingLevel } from "./framework.ts";
+import {
+  corePlugins,
+  createAgent,
+  createChatClient,
+  createLocalEnvironment,
+  createMemoryConsolidator,
+  extractTranscript,
+  limitsPlugin,
+  memoryPlugin,
+  projectMemoryKey,
+  skillsPlugin,
+} from "./framework.ts";
+import type { Agent, AgentConfig, Environment, LlmClient, MemoryPlugin, ModelConfig, Plugin, ThinkingLevel } from "./framework.ts";
 
 export interface AgentSessionRequest {
   settings: Settings;
@@ -47,6 +60,8 @@ export interface AgentSessionRequest {
   extraPlugins?: Plugin[];
   /** Told once for every automatic retry of a model request (the reason is the provider's own error text, never the request). */
   onRetry?: (message: string) => void;
+  /** A warning for the person that comes from outside a run (a failed background memory consolidation). */
+  onNotice?: (message: string) => void;
 }
 
 export interface AgentSession {
@@ -76,6 +91,9 @@ export async function openAgentSession(request: AgentSessionRequest): Promise<Ag
   const reviewClient = request.clients?.reviewer ?? agentClient;
   const guards = buildGuards({ permissions: request.permissions, redaction: request.redaction, reviewLlm: reviewClient, requestApproval: request.requestApproval });
 
+  if (request.settings.sandbox && request.makeEnvironment) throw new ConfigError("--sandbox applies to this machine only and cannot be combined with --ssh or --docker");
+  if (request.settings.sandbox && Object.keys(request.settings.mcpServers).length > 0)
+    throw new ConfigError("--sandbox cannot be combined with MCP servers (stdio MCP processes run outside the OS sandbox)");
   if (guards.tools !== undefined && request.settings.browserAsked)
     throw new ConfigError("the browser is not in this permission preset (it names its own tools); use another preset or leave out --browser");
   const browser = guards.tools === undefined ? await browserFor(request) : undefined; // a preset that names its tools has only those
@@ -86,22 +104,41 @@ export async function openAgentSession(request: AgentSessionRequest): Promise<Ag
   let environment: Awaited<ReturnType<NonNullable<AgentSessionRequest["makeEnvironment"]>>> | undefined;
   try {
     // the commands of this machine keep their files, and their tasks that outlive the session, in the directory of the conversation
-    environment = request.makeEnvironment ? await request.makeEnvironment() : createLocalEnvironment(request.cwd, { jobsDir: tasksDirectory(request.sessionId) });
+    environment = request.makeEnvironment
+      ? await request.makeEnvironment()
+      : createLocalEnvironment(request.cwd, {
+          jobsDir: tasksDirectory(request.sessionId),
+          ...(request.settings.sandbox ? { sandbox: { allowNetwork: request.settings.sandboxNetwork, extraDeniedReadDirs: [configDirectory(request.env, homedir())] } } : {}),
+        });
   } catch (error) {
     await letGo();
     throw error;
   }
   const output = createToolOutputObserver();
-  let memory: Plugin | undefined;
+  const consolidationAbort = new AbortController();
+  let inFlightConsolidation: Promise<unknown> | undefined;
+  let agentRef: Agent | undefined;
+  let memory: MemoryPlugin | undefined;
   let skills: Plugin | undefined;
   try {
-    memory = defaultMemoryPlugin(request);
+    memory = defaultMemoryPlugin(request, guards.reviewClient, () => agentRef, consolidationAbort.signal);
     skills = defaultSkillsPlugin(request);
   } catch (error) {
     await environment?.dispose();
     await letGo();
     throw error;
   }
+  const autoConsolidate = memory
+    ? autoConsolidationPlugin(
+        memory,
+        request,
+        consolidationAbort.signal,
+        (p) => {
+          inFlightConsolidation = p;
+        },
+        () => agentRef,
+      )
+    : undefined;
   const config: AgentConfig = {
     model: modelConfig ?? agentClient,
     ...(environment ? { environment } : {}),
@@ -109,8 +146,9 @@ export async function openAgentSession(request: AgentSessionRequest): Promise<Ag
     sessionFile: request.sessionFile,
     plugins: [
       ...withTimeLimit(corePlugins(), request.timeLimitSeconds),
-      ...(memory ? [memory] : []),
-      ...(skills ? [skills] : []),
+      memory ?? withdrawIndex("memory_index"),
+      ...(autoConsolidate ? [autoConsolidate] : []),
+      skills ?? withdrawIndex("skills_index"),
       ...(browser ? [browser.plugin] : []),
       ...guards.plugins,
       output.plugin,
@@ -127,6 +165,7 @@ export async function openAgentSession(request: AgentSessionRequest): Promise<Ag
   let agent: Agent;
   try {
     agent = await createAgent(config);
+    agentRef = agent;
   } catch (error) {
     await environment?.dispose();
     await letGo();
@@ -143,7 +182,9 @@ export async function openAgentSession(request: AgentSessionRequest): Promise<Ag
     browser: browser !== undefined,
     sessionId: request.sessionId,
     close: async () => {
+      consolidationAbort.abort();
       try {
+        await inFlightConsolidation?.catch(() => undefined);
         await agent.close();
       } finally {
         await letGo(); // a browser that stays open keeps the profile locked for the next session
@@ -158,6 +199,11 @@ async function browserFor({ settings, env, makeEnvironment, loadBrowser, browser
   if (makeEnvironment) {
     if (!settings.browserAsked) return undefined;
     throw new ConfigError("the browser runs on this machine, so it does not go with --ssh or --docker: files it saves would not be where the other tools look");
+  }
+  // the browser, and the code the agent gives it, run outside the OS sandbox with the person's rights (docs/76)
+  if (settings.sandbox) {
+    if (!settings.browserAsked) return undefined;
+    throw new ConfigError("--sandbox cannot be combined with --browser (the browser runs outside the OS sandbox)");
   }
   if (browserKeeper?.current) return browserKeeper.current;
   try {
@@ -191,14 +237,132 @@ function withTimeLimit(plugins: Plugin[], seconds: number | undefined): Plugin[]
   return seconds === undefined ? plugins : plugins.map((plugin) => (plugin.name === "limits" ? limitsPlugin({ maxRunSeconds: seconds }) : plugin));
 }
 
-function defaultMemoryPlugin(request: AgentSessionRequest): Plugin | undefined {
-  if (request.env.SAKURA_DISABLE_MEMORY === "1") return undefined;
-  const dir = join(configDirectory(request.env, homedir()), "projects", projectMemoryKey(request.cwd), "memory");
-  return memoryPlugin({ dir });
+const MAX_CONSOLIDATION_SESSIONS = 8;
+
+async function readSessionJsonlTranscript(file: string, maxChars = 12_000): Promise<string> {
+  try {
+    const raw = await readFile(file, "utf8");
+    const lines: string[] = [];
+    for (const row of raw.split(/\r?\n/)) {
+      if (!row.trim()) continue;
+      let parsed: { type?: string; message?: { role?: string; content?: Array<{ type?: string; text?: string }> } };
+      try {
+        parsed = JSON.parse(row);
+      } catch {
+        continue;
+      }
+      if (parsed.type !== "message") continue;
+      const role = parsed.message?.role;
+      if (role !== "user" && role !== "assistant") continue;
+      const text = (parsed.message?.content ?? [])
+        .filter((part) => part.type === "text" && typeof part.text === "string")
+        .map((part) => part.text)
+        .join("")
+        .trim();
+      if (text) lines.push(`${role}: ${text}`);
+    }
+    const joined = lines.join("\n");
+    return joined.length <= maxChars ? joined : joined.slice(joined.length - maxChars);
+  } catch {
+    return "";
+  }
+}
+
+function defaultMemoryPlugin(request: AgentSessionRequest, client: LlmClient, getAgent: () => Agent | undefined, signal: AbortSignal): MemoryPlugin | undefined {
+  if (!request.settings.memory) return undefined;
+  const root = configDirectory(request.env, homedir());
+  const dir = join(root, "projects", projectMemoryKey(request.cwd), "memory");
+  const store = createSessionStore(dirname(request.sessionFile));
+  const readSources = async (): Promise<string[]> => {
+    const metas = (await store.list({ cwd: request.cwd }))
+      .filter((meta) => meta.id !== request.sessionId)
+      .slice(0, MAX_CONSOLIDATION_SESSIONS)
+      .reverse();
+    const sources: string[] = [];
+    for (const meta of metas) {
+      const text = await readSessionJsonlTranscript(store.sessionFile(meta.id));
+      if (text) sources.push(text);
+    }
+    const currentAgent = getAgent();
+    if (currentAgent) {
+      const current = await extractTranscript(currentAgent.log);
+      if (current) sources.push(current);
+    }
+    return sources;
+  };
+  return memoryPlugin({
+    dir,
+    hostFiles: true,
+    ...(!request.settings.sandbox ? { globalDir: join(root, "memory") } : {}),
+    consolidation: {
+      run: createMemoryConsolidator({ client, readSources, signal }),
+    },
+  });
+}
+
+function autoConsolidationPlugin(
+  memory: MemoryPlugin,
+  request: AgentSessionRequest,
+  signal: AbortSignal,
+  track: (promise: Promise<unknown> | undefined) => void,
+  getAgent: () => Agent | undefined,
+): Plugin {
+  const store = createSessionStore(dirname(request.sessionFile));
+  let attempted = false;
+  let running = false;
+  return {
+    name: "memory-auto-consolidate",
+    compensates: "background memory consolidation keeps MEMORY.md current without blocking user turns",
+    setup(api) {
+      api.on("event", (event) => {
+        if (event.type !== "run_end" || attempted || running || signal.aborted) return;
+        running = true;
+        const job = store
+          .get(request.sessionId)
+          .then(async (owner) => {
+            if (owner && owner.cwd !== request.cwd) return;
+            const metas = await store.list({ cwd: request.cwd });
+            if (signal.aborted) return;
+            return memory.consolidate({ recentSessions: metas.length }).then((res) => {
+              if (res.ran) attempted = true;
+            });
+          })
+          .catch(async (error: unknown) => {
+            if (signal.aborted) return; // the session is closing: a cancelled consolidation is not a failure
+            attempted = true; // once per session, not after every run
+            const reason = error instanceof Error ? error.message : String(error);
+            await getAgent()
+              ?.log.append({ type: "custom", customType: "memory_consolidation", data: { ok: false, error: reason } })
+              .catch(() => undefined);
+            request.onNotice?.(`Memory consolidation failed (${reason.slice(0, 200)}); MEMORY.md was not changed.`);
+          })
+          .finally(() => {
+            running = false;
+            track(undefined);
+          });
+        track(job);
+      });
+    },
+  };
+}
+
+// Turning off an index also hides the pinned copy from an earlier session.
+function withdrawIndex(customType: string): Plugin {
+  return {
+    name: `disable-${customType}`,
+    setup() {},
+    async prepare({ log }) {
+      const entries = await log.branch();
+      const withdrawn = new Set(entries.flatMap((entry) => (entry.type === "context_edit" && entry.replacement === null ? [entry.targetId] : [])));
+      for (const entry of entries) {
+        if (entry.type === "custom_message" && entry.customType === customType && !withdrawn.has(entry.id)) await log.append({ type: "context_edit", targetId: entry.id, replacement: null });
+      }
+    },
+  };
 }
 
 function defaultSkillsPlugin(request: AgentSessionRequest): Plugin | undefined {
-  if (request.env.SAKURA_DISABLE_SKILLS === "1") return undefined;
+  if (!request.settings.skills) return undefined;
   const home = request.env.HOME || homedir();
   const dirs = [join(request.cwd, ".agents", "skills"), join(configDirectory(request.env, home), "skills"), join(home, ".agents", "skills")];
   return skillsPlugin({ dirs });

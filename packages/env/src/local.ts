@@ -1,6 +1,8 @@
 import { mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { isInside, OutsideDirectoryError, realLocation } from "./confine.ts";
+import { createLocalSandbox } from "./sandbox.ts";
+import type { SandboxOptions } from "./sandbox.ts";
 import { createShell } from "./shell/index.ts";
 import type { Environment, FileInfo } from "@sakura/kernel";
 
@@ -63,12 +65,15 @@ export interface LocalOptions {
   persistentShell?: boolean;
   /** Where the files of the commands are kept (their output, and what lists them for a later session). Default: a directory of this user in the temporary directory. */
   jobsDir?: string;
+  /** OS-level process sandbox (macOS Seatbelt / Linux bwrap). Forces `confine: true` and fails closed if the host primitive is unavailable. */
+  sandbox?: boolean | SandboxOptions;
 }
 
 /** The environment tools run in by default: this machine, with the permissions of this process. It confines nothing unless `confine` is set. */
 export function createLocalEnvironment(cwd: string, options: LocalOptions = {}): Environment {
   const root = resolve(cwd);
-  const confine = options.confine === true;
+  const sandboxOpts = options.sandbox === true ? {} : options.sandbox || undefined;
+  const confine = options.confine === true || sandboxOpts !== undefined;
   /** Where the output files of the commands of this environment are: outside the working directory, and the model is told to read them. */
   let outputRoot: string | undefined;
   // only the output file of a command (`<dir>/<id>/out`): not the state files, which hold the environment, nor what other commands keep there
@@ -88,17 +93,26 @@ export function createLocalEnvironment(cwd: string, options: LocalOptions = {}):
     }
     if (confine) {
       realRoot ??= realpath(root);
-      if (!isInside(await realRoot, await realLocation(absolute, root))) throw new OutsideDirectoryError(absolute, root);
+      const real = await realLocation(absolute, root);
+      if (!isInside(await realRoot, real) || sandbox?.isDenied(real)) throw new OutsideDirectoryError(absolute, root);
+      if (forWriting && sandbox?.isReadOnly(real)) throw new Error(`${absolute} is read-only in the sandbox: .git and .agents run or are read later outside it`);
     }
     return absolute;
   };
-  // Every command is a process of its own, started where the last one ended (src/shell). Commands in the background are left running when the session ends.
-  const shell = createShell({
-    cwd: root,
-    ...(options.jobsDir !== undefined ? { jobsDir: options.jobsDir } : {}),
-    carryState: options.persistentShell !== false,
-    foreground: { started: trackGroup, ended: untrackGroup },
-  });
+  const sandbox = sandboxOpts ? createLocalSandbox(root, options.jobsDir, sandboxOpts) : undefined;
+  let shell: ReturnType<typeof createShell>;
+  try {
+    // Every command is a process of its own, started where the last one ended (src/shell). Commands in the background are left running when the session ends.
+    shell = createShell({
+      cwd: root,
+      ...(sandbox ? { jobsDir: sandbox.jobsDir, sandbox } : options.jobsDir !== undefined ? { jobsDir: options.jobsDir } : {}),
+      carryState: options.persistentShell !== false,
+      foreground: { started: trackGroup, ended: untrackGroup },
+    });
+  } catch (error) {
+    sandbox?.cleanup();
+    throw error;
+  }
   outputRoot = resolve(shell.jobsDirectory); // the output files of the commands: the model reads them, also in a confined environment
 
   return {
@@ -134,6 +148,12 @@ export function createLocalEnvironment(cwd: string, options: LocalOptions = {}):
         ...(options.signal ? { signal: options.signal } : {}),
         ...(options.onOutput ? { onOutput: options.onOutput } : {}),
       }),
-    dispose: () => shell.dispose(),
+    dispose: async () => {
+      try {
+        await shell.dispose();
+      } finally {
+        sandbox?.cleanup();
+      }
+    },
   };
 }

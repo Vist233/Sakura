@@ -1,3 +1,4 @@
+import { pinnedIndex } from "@sakura/session";
 import { join } from "node:path";
 import type { Environment, Log, Plugin } from "@sakura/kernel";
 
@@ -112,37 +113,11 @@ export function skillsPlugin(options: SkillsOptions): SkillsPlugin {
     return entries.length > 0 ? renderIndex(entries, maxBytes) : undefined;
   }
 
-  const pinnedTexts = async (log: Log): Promise<string[]> =>
-    (await log.branch()).flatMap((entry) =>
-      entry.type === "custom_message" && entry.customType === CUSTOM_TYPE ? [entry.content.map((part) => (part.type === "text" ? part.text : "")).join("")] : [],
-    );
-
-  async function reloadSkills({ log, env }: { log: Log; env: Environment }): Promise<boolean> {
-    const earlier = await pinnedTexts(log);
-    const text = await load(env);
-    if (text === undefined || text === earlier.at(-1)?.replace(REPLACE_PREFIX, "")) return false;
-    await log.append({
-      type: "custom_message",
-      customType: CUSTOM_TYPE,
-      pinned: true,
-      content: [{ type: "text", text: `${REPLACE_PREFIX}${text}` }],
-    });
-    return true;
-  }
-
   return {
     name: "skills",
     compensates: "models do not know which reusable local skills exist until an index is surfaced",
     setup: () => undefined,
-    async prepare({ log, env }) {
-      if ((await pinnedTexts(log)).length > 0) return;
-      const text = await load(env);
-      if (text) await log.append({ type: "custom_message", customType: CUSTOM_TYPE, pinned: true, content: [{ type: "text", text }] });
-    },
-    async afterCompaction(context) {
-      await reloadSkills(context);
-    },
-    reload: (context) => reloadSkills(context),
+    ...pinnedIndex(CUSTOM_TYPE, REPLACE_PREFIX, load),
     discover,
   };
 }

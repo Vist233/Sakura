@@ -3,6 +3,7 @@ import { chmodSync, lstatSync, mkdirSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createLocalMachine } from "./local-target.ts";
+import type { LocalSandbox } from "../sandbox.ts";
 import { createShell as createShellOn } from "./run.ts";
 import type { Shell, ShellExecOptions } from "./run.ts";
 
@@ -18,6 +19,8 @@ export interface LocalShellOptions {
   carryState?: boolean;
   outputCapBytes?: number;
   foreground?: { started(pid: number): void; ended(pid: number): void };
+  /** Optional OS-level process sandbox wrapping every spawned shell command. */
+  sandbox?: LocalSandbox;
 }
 
 /** Whether the path is a directory of this user, or is not there yet (a shared /tmp: somebody else may have made the name first). */
@@ -55,5 +58,5 @@ function privateDirectory(given: string): string {
 }
 
 export function createShell(options: LocalShellOptions): Shell {
-  return createShellOn({ ...options, machine: createLocalMachine(), jobsDir: privateDirectory(options.jobsDir ?? defaultJobsDir()) });
+  return createShellOn({ ...options, machine: createLocalMachine(options.sandbox ? { sandbox: options.sandbox } : undefined), jobsDir: privateDirectory(options.jobsDir ?? defaultJobsDir()) });
 }

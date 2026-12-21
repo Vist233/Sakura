@@ -57,6 +57,12 @@ export interface SettingsLayer {
   timeLimitSeconds?: number | undefined;
   /** The agent has the browser tool (on by default, and only when the package is there). It has a window, opened behind what the person is doing; the agent can close it with the tool\u0027s `window` parameter. */
   browser?: boolean | undefined;
+  memory?: boolean | undefined;
+  skills?: boolean | undefined;
+  /** Confine local tools and spawned commands to cwd using the host OS sandbox (macOS Seatbelt / Linux bwrap). Off by default. */
+  sandbox?: boolean | undefined;
+  /** Allow outbound network access when `--sandbox` is enabled. On by default. */
+  sandboxNetwork?: boolean | undefined;
 }
 
 /** Scheduled wake-ups (`[schedule]` in the config file). */
@@ -97,6 +103,10 @@ export interface Settings {
   /** The browser tool is on unless turned off. Whether it is only the default (`browserAsked` false) decides what a missing package or a remote environment means: no browser, quietly. */
   browser: boolean;
   browserAsked: boolean;
+  memory: boolean;
+  skills: boolean;
+  sandbox: boolean;
+  sandboxNetwork: boolean;
   schedule: ScheduleSettings;
   providers: Record<string, ProviderDefinition>;
   mcpServers: Record<string, McpServerDefinition>;
@@ -115,6 +125,10 @@ export const DEFAULT_SETTINGS: Settings = {
   timeLimitSeconds: undefined,
   browser: true,
   browserAsked: false,
+  memory: true,
+  skills: true,
+  sandbox: false,
+  sandboxNetwork: true,
   schedule: DEFAULT_SCHEDULE,
   providers: {},
   mcpServers: {},
@@ -171,6 +185,10 @@ const LAYER_KEYS = new Set([
   "auto_compact_idle",
   "time_limit_seconds",
   "browser",
+  "memory",
+  "skills",
+  "sandbox",
+  "sandbox_network",
 ]);
 
 function readLayer(table: TomlTable, label: string): SettingsLayer {
@@ -203,6 +221,20 @@ function readLayer(table: TomlTable, label: string): SettingsLayer {
   if (table.browser !== undefined) {
     if (typeof table.browser !== "boolean") throw new ConfigError(`${label}: browser must be true or false`);
     layer.browser = table.browser;
+  }
+  for (const key of ["memory", "skills"] as const) {
+    const value = table[key];
+    if (value === undefined) continue;
+    if (typeof value !== "boolean") throw new ConfigError(`${label}: ${key} must be true or false`);
+    layer[key] = value;
+  }
+  if (table.sandbox !== undefined) {
+    if (typeof table.sandbox !== "boolean") throw new ConfigError(`${label}: sandbox must be true or false`);
+    layer.sandbox = table.sandbox;
+  }
+  if (table.sandbox_network !== undefined) {
+    if (typeof table.sandbox_network !== "boolean") throw new ConfigError(`${label}: sandbox_network must be true or false`);
+    layer.sandboxNetwork = table.sandbox_network;
   }
   return layer;
 }
@@ -309,6 +341,10 @@ export function resolveSettings(input: ResolveInput): Settings {
     timeLimitSeconds: merged.timeLimitSeconds,
     browser: merged.browser ?? DEFAULT_SETTINGS.browser,
     browserAsked: merged.browser === true,
+    memory: merged.memory ?? DEFAULT_SETTINGS.memory,
+    skills: merged.skills ?? DEFAULT_SETTINGS.skills,
+    sandbox: merged.sandbox ?? DEFAULT_SETTINGS.sandbox,
+    sandboxNetwork: merged.sandboxNetwork ?? DEFAULT_SETTINGS.sandboxNetwork,
     schedule: { ...DEFAULT_SCHEDULE, ...input.file.schedule },
     providers: input.file.providers,
     mcpServers: input.file.mcpServers,

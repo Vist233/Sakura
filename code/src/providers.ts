@@ -18,7 +18,7 @@ export class ProviderSetupError extends Error {
  * available, `strict` in tool definitions is ignored, system messages are joined into one, and audio and file inputs are refused. Native Messages API support is a separate piece of work.
  */
 export const BUILTIN_PROVIDERS: Record<string, ProviderDefinition> = {
-  deepseek: { baseUrl: "https://api.deepseek.com", model: "deepseek-flash", keyEnv: "DEEPSEEK_API_KEY", contextWindow: 128_000, compat: "deepseek-flash", images: true },
+  deepseek: { baseUrl: "https://api.deepseek.com", model: "deepseek-flash", keyEnv: "DEEPSEEK_API_KEY", contextWindow: 1_000_000, compat: "deepseek-flash", images: true },
   openai: { baseUrl: "https://api.openai.com/v1", model: "gpt-5", keyEnv: "OPENAI_API_KEY", contextWindow: 400_000, compat: "openai", images: true },
   anthropic: { baseUrl: "https://api.anthropic.com/v1/", model: "claude-sonnet-5-5", keyEnv: "ANTHROPIC_API_KEY", contextWindow: 200_000, compat: "anthropic", images: true },
 };

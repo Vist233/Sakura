@@ -163,6 +163,7 @@ export function createController(deps: ControllerDeps): Controller {
       timeLimitSeconds: deps.settings.timeLimitSeconds,
       env: deps.env,
       onRetry: (message) => notice("warn", message),
+      onNotice: (message) => notice("warn", message),
       extraPlugins: [schedulePlugin(scheduler)],
       browserKeeper,
       ...(deps.startWithoutKey ? { keyOptional: true } : {}),

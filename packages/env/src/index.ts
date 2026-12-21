@@ -1,11 +1,13 @@
 export { createLocalEnvironment } from "./local.ts";
 export type { LocalOptions } from "./local.ts";
 export { OutsideDirectoryError } from "./confine.ts";
+export { isLocalSandboxAvailable, SandboxUnavailableError } from "./sandbox.ts";
+export type { SandboxOptions } from "./sandbox.ts";
 export { createRemoteEnvironment, RemoteConnectionError } from "./remote.ts";
 export type { RemoteRunner } from "./remote.ts";
 export { connectSsh, createSshEnvironment } from "./connect-ssh.ts";
 export type { SshConnection, SshOptions } from "./connect-ssh.ts";
-export { createDockerEnvironment, describeDocker } from "./docker.ts";
+export { createDockerEnvironment } from "./docker.ts";
 export type { DockerOptions } from "./docker.ts";
 export { defaultJobsDir, listJobs, stopJob } from "./shell/index.ts";
 export type { JobInfo } from "./shell/index.ts";

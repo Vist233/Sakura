@@ -4,6 +4,7 @@ import { closeSync, mkdirSync, openSync, writeFileSync } from "node:fs";
 import { open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Machine, MachineStart, Started } from "./contract.ts";
+import type { LocalSandbox } from "../sandbox.ts";
 
 /** A process that starts clean has only what the saved state gives it, and the entries of the host whose names no shell can export (`a.b`, `1x`), which no state can hold. */
 function withoutIdentifiers(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -41,7 +42,8 @@ export const localFacts = {
   },
 };
 
-export function createLocalMachine(): Machine {
+export function createLocalMachine(options?: { sandbox?: LocalSandbox }): Machine {
+  const sandbox = options?.sandbox;
   return {
     start({ jobDir, script, command, cwd, clean, meta }: MachineStart): Started {
       mkdirSync(jobDir, { recursive: true, mode: 0o700 });
@@ -50,7 +52,10 @@ export function createLocalMachine(): Machine {
       const out = openSync(join(jobDir, "out"), "a", 0o600);
       try {
         // its own session: closing the terminal of whoever started it does not reach it; its output is a file, so it does not depend on this process either
-        const child = spawn("/bin/bash", [join(jobDir, "script.sh")], { cwd, detached: true, stdio: ["ignore", out, out], env: clean ? withoutIdentifiers(process.env) : process.env });
+        const rawEnv = clean ? withoutIdentifiers(process.env) : process.env;
+        const env = sandbox ? sandbox.env(rawEnv) : rawEnv;
+        const launched = sandbox ? sandbox.wrap(["/bin/bash", join(jobDir, "script.sh")]) : { command: "/bin/bash", args: [join(jobDir, "script.sh")] };
+        const child = spawn(launched.command, launched.args, { cwd, detached: true, stdio: ["ignore", out, out], env });
         const exited = new Promise<{ code: number | null }>((resolve) => {
           child.once("error", () => resolve({ code: null }));
           child.once("exit", (code) => resolve({ code }));

@@ -250,6 +250,7 @@ export function createSessions(deps: SessionsDeps): Sessions {
         deps.log.warn(`provider retry: ${text}`, { session: sessionId });
         notifyRetry?.(text);
       },
+      onNotice: (message) => deps.log.warn(safeErrorText(message), { session: sessionId }),
       ...(deps.clients ? { clients: deps.clients } : {}),
     });
   }

@@ -58,10 +58,10 @@ async function rig(
   };
   const client = options.client ?? scriptedClient(script);
   const controller = createController({
-    settings: { ...DEFAULT_SETTINGS, browser: false, permissions: "full-access", ...options.settings }, // the optional browser package may or may not be installed here
+    settings: { ...DEFAULT_SETTINGS, skills: false, memory: false, browser: false, permissions: "full-access", ...options.settings }, // the optional browser package may or may not be installed here
     cwd: sandbox.directory,
     home: undefined,
-    env: { SAKURA_DISABLE_MEMORY: "1", SAKURA_DISABLE_SKILLS: "1" }, // the memory and the skills of the real home must not reach a test
+    env: {}, // the memory and the skills of the real home must not reach a test
     store,
     transcript,
     surface,
@@ -1017,10 +1017,10 @@ describe("session controller", () => {
     const bare = (settings: Partial<Settings>, startWithoutKey: boolean) => {
       const transcript = createTranscript();
       const controller = createController({
-        settings: { ...DEFAULT_SETTINGS, browser: false, permissions: "full-access", ...settings },
+        settings: { ...DEFAULT_SETTINGS, skills: false, memory: false, browser: false, permissions: "full-access", ...settings },
         cwd: sandbox.directory,
         home: undefined,
-        env: { SAKURA_DISABLE_MEMORY: "1", SAKURA_DISABLE_SKILLS: "1" },
+        env: {},
         store: createSessionStore(join(sandbox.directory, "sessions")),
         transcript,
         surface: { changed() {}, pickSession: async () => undefined, clearScreen() {}, prefill() {}, exit() {} },
@@ -1054,10 +1054,10 @@ describe("session controller", () => {
     it("says nothing when the key is there", async () => {
       const transcript = createTranscript();
       const controller = createController({
-        settings: { ...DEFAULT_SETTINGS, browser: false, permissions: "full-access", provider: "deepseek" },
+        settings: { ...DEFAULT_SETTINGS, skills: false, memory: false, browser: false, permissions: "full-access", provider: "deepseek" },
         cwd: sandbox.directory,
         home: undefined,
-        env: { SAKURA_DISABLE_MEMORY: "1", SAKURA_DISABLE_SKILLS: "1", DEEPSEEK_API_KEY: "test-only" },
+        env: { DEEPSEEK_API_KEY: "test-only" },
         store: createSessionStore(join(sandbox.directory, "sessions")),
         transcript,
         surface: { changed() {}, pickSession: async () => undefined, clearScreen() {}, prefill() {}, exit() {} },

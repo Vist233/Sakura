@@ -7,7 +7,7 @@ import { BrowserPackageMissing, loadFailure, wantsWindow } from "../src/browser.
 import { createBrowserKeeper, openBrowser } from "../src/browser.ts";
 import type { BrowserPackage } from "../src/browser.ts";
 import { ConfigError, DEFAULT_SETTINGS, parseConfig, resolveSettings } from "../src/config.ts";
-import { createLocalEnvironment } from "../src/framework.ts";
+import { createLocalEnvironment, isLocalSandboxAvailable } from "../src/framework.ts";
 import { createRunDriver } from "../src/run-driver.ts";
 import { createTranscript } from "../src/transcript.ts";
 import { makeSandbox } from "./support/harness.ts";
@@ -192,6 +192,27 @@ describe("the browser", () => {
     await assert.rejects(open(scriptedClient([]), { settings: { ...DEFAULT_SETTINGS, browser: true, browserAsked: true }, loadBrowser: missing }), BrowserPackageMissing);
     // a real fault in the package is never hidden
     await assert.rejects(open(scriptedClient([]), { loadBrowser: () => Promise.reject(new Error("broken package")) }), /broken package/);
+  });
+
+  // the browser and the code given to it run outside the OS sandbox with the person's rights (docs/76 F1), so a sandboxed session has none
+  it("is refused with --sandbox when asked for, and quietly left out (a kept one too) when it was only the default", { skip: !isLocalSandboxAvailable() }, async () => {
+    const notLoaded = () => {
+      throw new Error("must not be loaded");
+    };
+    await assert.rejects(open(scriptedClient([]), { settings: { ...DEFAULT_SETTINGS, browser: true, browserAsked: true, sandbox: true }, loadBrowser: notLoaded }), /--sandbox/);
+    const keeper = createBrowserKeeper();
+    const kept = { plugin: { name: "browser", setup: () => assert.fail("a kept browser must not join a sandboxed session") }, close: async () => {} };
+    keeper.current = kept;
+    const client = scriptedClient([{ text: "ok" }]);
+    const session = await open(client, { settings: { ...DEFAULT_SETTINGS, browser: true, browserAsked: false, sandbox: true }, loadBrowser: notLoaded, browserKeeper: keeper });
+    await createRunDriver(createTranscript()).run(session.agent, "hi");
+    assert.equal(session.browser, false);
+    assert.equal(
+      client.requests[0]!.tools.some((tool) => tool.name === "browser"),
+      false,
+    );
+    await session.close();
+    assert.equal(keeper.current, kept, "the kept browser belongs to the run, not to this session");
   });
 
   it("tells a missing package from a missing dependency and from an old package", () => {

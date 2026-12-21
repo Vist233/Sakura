@@ -57,6 +57,10 @@ Options:
       --max-tokens N        output limit per model request
       --time-limit SECONDS  time one run may take: the agent sees what is left and is asked to finish near the end; exec exits 3 when it is reached
       --browser             the agent has a browser with a window behind your work (on by default when the package sakura-agent-tools is installed); --no-browser turns it off
+      --memory              load and consolidate memory (on by default); --no-memory turns it off
+      --skills              discover accessible skills (on by default); --no-skills turns it off
+      --sandbox             confine local tools and shell commands to cwd via the host OS sandbox (macOS Seatbelt / Linux bwrap; off by default; .git and .agents read-only; no browser); --no-sandbox turns it off
+      --sandbox-network     allow outbound network access inside --sandbox (on by default); --no-sandbox-network blocks outbound network
   -C, --cwd DIR             directory to start in (tools are not restricted to it); with --ssh/--docker, the directory on the other machine
       --ssh HOST            run the tools on another machine over ssh (a name from ~/.ssh/config, or user@host); needs --cwd
       --docker CONTAINER    run the tools in a running container; needs --cwd
@@ -98,6 +102,14 @@ function parseCliArgs(argv: string[]) {
       "time-limit": { type: "string" },
       browser: { type: "boolean" },
       "no-browser": { type: "boolean" },
+      memory: { type: "boolean" },
+      "no-memory": { type: "boolean" },
+      skills: { type: "boolean" },
+      "no-skills": { type: "boolean" },
+      sandbox: { type: "boolean" },
+      "no-sandbox": { type: "boolean" },
+      "sandbox-network": { type: "boolean" },
+      "no-sandbox-network": { type: "boolean" },
       cwd: { type: "string", short: "C" },
       ssh: { type: "string" },
       docker: { type: "string" },
@@ -139,6 +151,14 @@ function flagLayer(values: Parsed["values"]): SettingsLayer {
   }
   if (values.browser) layer.browser = true;
   if (values["no-browser"]) layer.browser = false;
+  if (values.memory) layer.memory = true;
+  if (values["no-memory"]) layer.memory = false;
+  if (values.skills) layer.skills = true;
+  if (values["no-skills"]) layer.skills = false;
+  if (values.sandbox) layer.sandbox = true;
+  if (values["no-sandbox"]) layer.sandbox = false;
+  if (values["sandbox-network"]) layer.sandboxNetwork = true;
+  if (values["no-sandbox-network"]) layer.sandboxNetwork = false;
   return layer;
 }
 

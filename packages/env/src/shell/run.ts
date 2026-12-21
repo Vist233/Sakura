@@ -364,6 +364,7 @@ export function createShell(options: ShellOptions): Shell {
       return result;
     },
     spawn(command, opts) {
+      if (closed) throw new Error("the shell is closed");
       const running = begin(command, "background", opts.cwd, false);
       const completion = follow(running);
       completion.catch(() => undefined); // a caller that never waits must not cause an unhandled rejection

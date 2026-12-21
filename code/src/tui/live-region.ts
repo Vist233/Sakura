@@ -29,6 +29,8 @@ export interface LiveRegion {
 
 const SYNC_BEGIN = "\u001b[?2026h";
 const SYNC_END = "\u001b[?2026l";
+const WRAP_OFF = "\u001b[?7l";
+const WRAP_ON = "\u001b[?7h";
 
 export interface LiveRegionOptions {
   /**
@@ -66,7 +68,8 @@ export function createLiveRegion(out: OutputStream, options: LiveRegionOptions =
     gap = wantedGap();
     const lastRow = live.length - 1;
     const up = lastRow - cursor.row;
-    return `${"\n".repeat(gap)}${live.join("\n")}${up > 0 ? `\u001b[${up}A` : ""}\r${cursor.col > 0 ? `\u001b[${cursor.col}C` : ""}`;
+    // Disable DECAWM auto-wrap while painting live lines so exact-width rules or ambiguous-width glyphs never soft-wrap and desync cursor.row.
+    return `${"\n".repeat(gap)}${WRAP_OFF}${live.join("\n")}${WRAP_ON}${up > 0 ? `\u001b[${up}A` : ""}\r${cursor.col > 0 ? `\u001b[${cursor.col}C` : ""}`;
   }
 
   const emit = (text: string) => out.write(`${SYNC_BEGIN}${text}${SYNC_END}`);
