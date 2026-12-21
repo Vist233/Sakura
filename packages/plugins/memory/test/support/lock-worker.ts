@@ -91,7 +91,13 @@ async function dieBreaking(seen: string): Promise<void> {
   } catch {}
 }
 
-if (id === 0) while (!(await dieHoldingTheLock(true)) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 1)); // at least once in every run, however short: a run died breaking a dead lock
+if (id === 0) {
+  // Guarantee at least one dead claim is planted even if another worker races to claim the dead lock before dieBreaking() opens the claim file.
+  while (totals.deadClaims === 0 && Date.now() < until) {
+    await dieHoldingTheLock(true);
+    if (totals.deadClaims === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
 while (Date.now() < until) {
   const roll = Math.random();
   if (roll < 0.02) await dieHoldingTheLock();

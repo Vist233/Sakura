@@ -330,9 +330,23 @@ except OSError:
     expect(dirMaskIdx).toBeGreaterThan(bindIdx);
     expect(args).toContain("--unshare-net");
 
-    const sbpl = buildSeatbeltProfile({ writableDirs: [dir], deniedReadPaths: [secretDir], allowNetwork: false });
+    const sbpl = buildSeatbeltProfile({
+      writableDirs: [dir],
+      readOnlyPaths: [join(dir, ".git"), join(dir, ".agents")],
+      deniedReadPaths: [secretDir],
+      allowNetwork: false,
+    });
     expect(sbpl).toContain(`(deny file-write* (subpath "${canonicalPath(secretDir)}"))`);
+    expect(sbpl).toContain(`(deny file-write* (subpath "${canonicalPath(join(dir, ".git"))}"))`);
+    expect(sbpl).toContain(`(deny file-write* (subpath "${canonicalPath(join(dir, ".agents"))}"))`);
     expect(sbpl).toContain("(deny network*)");
+
+    // canonicalPath must resolve symlinked ancestors even when the leaf does not exist yet (works on Linux too, where /tmp is not a symlink)
+    const linkParent = makeTemp("sakura-canon-link-");
+    const realTarget = makeTemp("sakura-canon-real-");
+    const sym = join(linkParent, "sym");
+    symlinkSync(realTarget, sym);
+    expect(canonicalPath(join(sym, "missing", "jobs"))).toBe(join(canonicalPath(realTarget), "missing", "jobs"));
 
     const scrubbed = scrubSandboxEnv({ PATH: "/usr/bin", OPENAI_API_KEY: "sk-1", SSH_AUTH_SOCK: "/tmp/s", AWS_ACCESS_KEY_ID: "AKIA" }, dir);
     expect(scrubbed.PATH).toBe("/usr/bin");

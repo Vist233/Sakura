@@ -50,6 +50,8 @@ describe("faults", () => {
     process.kill(-moved.background!.pid, "SIGKILL");
     const final = await moved.background!.wait();
     expect(final.exitCode).toBeNull();
+    // On Linux, the process-group leader can exit a few ms before the kernel finishes reaping child members (sleep) of the same group.
+    for (let waited = 0; waited < 50 && listJobs(jobs).some((job) => job.running); waited++) await sleep(20);
     expect(listJobs(jobs).filter((job) => job.running)).toEqual([]);
   });
 
