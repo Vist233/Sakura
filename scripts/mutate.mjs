@@ -906,6 +906,14 @@ const MUTATIONS = [
     runner: "node",
   },
   {
+    id: "SUB-8 an empty reply is asked again only when a sub-agent has ended",
+    file: "code/src/sub-agents.ts",
+    from: "while (!asked && !cancelled",
+    to: "while (!cancelled",
+    tests: ["code/test/sub-agents.test.ts"],
+    runner: "node",
+  },
+  {
     id: "WAKE-1 a command that asked to wake the agent starts a run that nobody sees",
     file: "code/src/agent-session.ts",
     from: "    wake: false,\n",

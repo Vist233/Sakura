@@ -363,11 +363,12 @@ export function resolveSettings(input: ResolveInput): Settings {
   const base = useModelFile ? { ...fileLayer, provider: MODEL_FILE_PROVIDER } : fileLayer;
   const layers: SettingsLayer[] = [base, profile, environmentLayer(input.env), input.flags ?? {}];
   const merged: SettingsLayer = Object.assign({}, ...layers.map(definedOnly));
-  if (merged.provider === MODEL_FILE_PROVIDER) merged.model = input.flags?.model ?? environmentLayer(input.env).model; // one named in the config file is another provider's
   const endpointModel = input.env.SAKURA_MODEL || input.flags?.model;
   if (input.env.SAKURA_BASE_URL && merged.provider === ENV_PROVIDER && !endpointModel) throw new ConfigError("SAKURA_BASE_URL is set; set SAKURA_MODEL too (the name of the model at that endpoint)");
   // with an endpoint of its own, SAKURA_MODEL names the model there and means nothing to another provider
   if (input.env.SAKURA_BASE_URL && merged.provider !== ENV_PROVIDER) merged.model = input.flags?.model ?? profile.model ?? fileLayer.model;
+  // and one named in the config file is not a model of the endpoint in model.json
+  if (merged.provider === MODEL_FILE_PROVIDER) merged.model = input.flags?.model ?? (input.env.SAKURA_BASE_URL ? undefined : environmentLayer(input.env).model);
   return {
     ...DEFAULT_SETTINGS,
     provider: merged.provider,

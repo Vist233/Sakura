@@ -80,7 +80,7 @@ npm install -g sakuracode
 
    密钥不写在文件里：从 `SAKURA_API_KEY` 读取，或者用 `"key_env"` 指定变量名。可选字段：`context_window`（默认 128,000）、`compat`（`deepseek`、`deepseek-flash`、`commandcode-deepseek`、`moonshot`、`openai`、`qwen`）、`images`、`headers`、`session_header`。
 
-同时存在时的优先级：命令行选项，然后是第 2 种的环境变量，然后是 `model.json`，然后是配置文件，最后是第 1 种的密钥。要在多个接口之间切换，在 `~/.sakura/config.toml` 里写 `[providers.名字]`（字段相同），用 `--provider 名字` 选择。
+写了模型名的方案（profile）使用配置文件里的服务商，不使用 `model.json`。同时存在时的优先级：命令行选项，然后是第 2 种的环境变量，然后是 `model.json`，然后是配置文件，最后是第 1 种的密钥。要在多个接口之间切换，在 `~/.sakura/config.toml` 里写 `[providers.名字]`（字段相同），用 `--provider 名字` 选择。
 
 `context_window` 很重要：状态栏和自动压缩都以它为准。`sakuracode providers` 显示已知的服务商以及它们的密钥是否已设置（不会显示密钥本身）。第一次启动时会创建 `~/.sakura/sessions/`。
 

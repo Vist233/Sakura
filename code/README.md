@@ -81,7 +81,7 @@ Any one of these three is enough:
 
    The key is not kept in the file: it is read from `SAKURA_API_KEY`, or from the variable you name with `"key_env"`. Optional: `context_window` (128,000 when left out), `compat` (`deepseek`, `deepseek-flash`, `commandcode-deepseek`, `moonshot`, `openai`, `qwen`), `images`, `headers`, `session_header`.
 
-When several are there: flags, then the environment variables of 2, then `model.json`, then the config file, then the keys of 1.
+A profile that names a model uses the provider of the config file, not `model.json`. When several are there: flags, then the environment variables of 2, then `model.json`, then the config file, then the keys of 1.
 
 `context_window` matters: the status line and automatic compaction count against it. `sakuracode providers` shows which providers are known and whether their key is set (never the key itself). It creates `~/.sakura/sessions/` on the first start.
 

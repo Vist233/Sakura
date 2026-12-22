@@ -67,8 +67,9 @@ function finishing(agent: Agent, limits: LimitsPlugin | undefined): Agent {
     async function all(): Promise<RunResult> {
       let result = await one(true);
       while (result.pause === "input") {
-        // the agent goes on when it is told something: a message, or that a sub-agent ended
-        while (!cancelled && untaken.length === 0 && !subAgents(agent).ended && limits?.remainingMs() !== 0) await new Promise((resolve) => setTimeout(resolve, LOOK_MS));
+        // the agent goes on when it is told something: a message, that a sub-agent ended, or what a plugin put in the log in the same turn (to ask an empty reply again)
+        const asked = (await agent.log.branch()).findLast((entry) => entry.type === "message")?.message.role === "user";
+        while (!asked && !cancelled && untaken.length === 0 && !subAgents(agent).ended && limits?.remainingMs() !== 0) await new Promise((resolve) => setTimeout(resolve, LOOK_MS));
         if (cancelled || limits?.remainingMs() === 0) {
           result = cancelled ? { reason: "cancelled" } : { reason: "paused", pause: "budget" };
           if (!cancelled) events.push({ type: "paused", reason: "budget" });

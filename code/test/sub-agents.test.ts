@@ -219,6 +219,19 @@ describe("sub-agents in sakuracode", () => {
     assert.equal((await opened.agent.goal())?.status, "complete");
   });
 
+  it("an empty reply is asked again at once, not when the sub-agent has ended", async () => {
+    const { client, count, requests } = model(
+      (n) => (n === 1 ? delegate("look") : n === 2 ? { text: "" } : { text: "here I am" }),
+      () => ({ text: "too late" }),
+      20_000,
+    );
+    const { driver, outcome } = await drive(await open(client), "go");
+    await until(() => requests.length >= 3);
+    assert.equal(count.child, 0);
+    driver.cancel();
+    await outcome;
+  });
+
   it("a run that fails stops the sub-agents: nobody waits for them, and nothing could stop them later", async () => {
     const { client, count } = model(
       (n) => (n === 1 ? delegate("look") : { error: new ProviderError("auth", "no") }),

@@ -169,6 +169,8 @@ describe("model.json", () => {
     assert.deepEqual(chosen({ flags: { provider: "deepseek" } }), ["deepseek", "deepseek-other"]);
     assert.deepEqual(chosen({ flags: { model: "other" } }), ["model.json", "other"]);
     assert.deepEqual(chosen({ env: { SAKURA_BASE_URL: "http://y", SAKURA_MODEL: "n" } }), ["env", "n"]);
+    assert.deepEqual(chosen({ env: { SAKURA_BASE_URL: "http://y", SAKURA_MODEL: "n" }, flags: { provider: "model.json" } }), ["model.json", undefined]);
+    assert.deepEqual(chosen({ env: { SAKURA_MODEL: "n" } }), ["model.json", "n"]);
   });
 
   it("can name a variable that already has the key; without the file nothing changes, and a wrong one says what is wrong", () => {
