@@ -64,10 +64,12 @@ describe("a call to the other machine that fails once", () => {
 
   it("a read of the output that fails once does not break the command: a later read works and the whole output comes back", async () => {
     let reads = 0;
-    const { run } = runner({ fail: (_call, command) => command.includes('echo "SIZE') && ++reads === 2 });
+    // a read alone: on a busy machine a read and a look at whether the command runs go in one call, and a look that fails is the loss of the connection
+    const { run } = runner({ fail: (_call, command) => command.includes('echo "SIZE') && !command.includes("S:running") && ++reads === 2 });
     const env = make(run);
     const result = await env.exec("for i in 1 2 3 4 5 6; do echo line$i; sleep 0.4; done", {});
     expect(result.output).toBe("line1\nline2\nline3\nline4\nline5\nline6\n");
+    expect(reads).toBeGreaterThan(1); // one did fail
     await env.dispose();
   });
 
