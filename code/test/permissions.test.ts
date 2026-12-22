@@ -17,8 +17,8 @@ describe("permissions", () => {
     assert.deepEqual(names(buildGuards({ permissions: "auto", redaction: true, reviewLlm }).plugins), ["redaction", "review"]);
   });
 
-  it("full-access installs no review", () => {
-    assert.deepEqual(names(buildGuards({ permissions: "full-access", redaction: false, reviewLlm }).plugins), []);
+  it("full-access installs only the rules against irreversible commands (permissions-exact.test.ts says what they do)", () => {
+    assert.deepEqual(names(buildGuards({ permissions: "full-access", redaction: false, reviewLlm }).plugins), ["review"]);
   });
 
   it("read-only keeps review and removes every tool but read", () => {

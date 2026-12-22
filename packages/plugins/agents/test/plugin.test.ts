@@ -139,7 +139,7 @@ describe("delegate in the foreground", () => {
     await h.run();
     const declared = h.parentLlm.requests[0]!.tools.find((tool) => tool.name === "delegate")!;
     expect(JSON.stringify(declared.parameters)).toContain("reviewer (reviews code)");
-    for (const heading of ["When to delegate", "When to do it yourself", "How to design the subtask", "Do not wait reflexively"]) expect(declared.description).toContain(heading);
+    for (const heading of ["When to delegate", "When to do it yourself", "How to design the subtask", "can hang and never end"]) expect(declared.description).toContain(heading);
   });
 });
 

@@ -21,8 +21,8 @@ export const PERMISSION_PRESETS: Record<PermissionName, PermissionPreset> = {
   auto: { name: "auto", summary: "every call is reviewed (hard rules, then a reviewer model); refusals go back to the agent", review: true, tools: undefined, breakerConsecutive: undefined },
   "read-only": { name: "read-only", summary: "reviewed, and the agent only gets the read tool", review: true, tools: ["read"], breakerConsecutive: undefined },
   strict: { name: "strict", summary: "reviewed; three refusals in a row pause the run", review: true, tools: undefined, breakerConsecutive: 3 },
-  manual: { name: "manual", summary: "ask the user to approve every tool call", review: true, tools: undefined, breakerConsecutive: undefined },
-  "full-access": { name: "full-access", summary: "nothing is reviewed", review: false, tools: undefined, breakerConsecutive: undefined },
+  manual: { name: "manual", summary: "ask the user to approve every tool call; irreversible commands are refused", review: true, tools: undefined, breakerConsecutive: undefined },
+  "full-access": { name: "full-access", summary: "nothing is reviewed; only irreversible commands are refused", review: false, tools: undefined, breakerConsecutive: undefined },
 };
 
 /**
@@ -73,7 +73,7 @@ export interface Guards {
 
 /**
  * The plugins for a permission preset and the redaction switch. Redaction is added first so that the reviewer's own requests are masked too.
- * Review is on unless the preset is full-access; redaction is off unless asked for.
+ * Full access reviews nothing, but like every preset it refuses irreversible commands; redaction is off unless asked for.
  */
 export function buildGuards(options: GuardOptions): Guards {
   const preset = PERMISSION_PRESETS[options.permissions];
@@ -85,6 +85,8 @@ export function buildGuards(options: GuardOptions): Guards {
     plugins.push(reviewPlugin({ manual: manualAuthorizer(options.requestApproval) }));
   } else if (preset.review) {
     plugins.push(reviewPlugin({ llm: reviewClient, directoryRules: false, ...(preset.breakerConsecutive !== undefined ? { breaker: { consecutive: preset.breakerConsecutive } } : {}) }));
+  } else {
+    plugins.push(reviewPlugin({ irreversibleOnly: true }));
   }
   return { plugins, reviewClient, tools: preset.tools };
 }

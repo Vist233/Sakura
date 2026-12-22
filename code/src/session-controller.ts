@@ -390,6 +390,11 @@ export function createController(deps: ControllerDeps): Controller {
   async function dispatchSlash(name: string, args: string): Promise<void> {
     const command = findCommand(name);
     if (!command) return notice("error", `Unknown command /${name}. Type /help for the list.`);
+    if (!command.duringRun) {
+      // as for a prompt: one that was just sent is on its way to a run, and one that just ended may still be reopening the session
+      if (launching) await launching;
+      while (settling && !driver.working) await settling;
+    }
     if (driver.working && !command.duringRun) return notice("warn", `/${command.name} cannot be used while the agent is working. Press Esc to cancel the run first.`);
     try {
       await command.run(args, host);

@@ -77,7 +77,7 @@ export function buildConfigOptions(providers: readonly ProviderChoice[], choice:
     type: "select",
     id: "mode",
     name: "Review mode",
-    description: "What is reviewed before the agent acts. Every call is reviewed in all modes but full-access.",
+    description: "What is reviewed before the agent acts. Every call is reviewed in all modes but full-access, which only refuses irreversible commands.",
     category: "mode",
     currentValue: choice.permissions,
     options: modes.map((mode) => ({ value: mode, name: capitalise(mode), description: PERMISSION_PRESETS[mode].summary })),

@@ -87,7 +87,7 @@ How to design the subtask: state the goal and what "done" looks like, name the f
 
 To correct the course of a sub-agent that is working, send it a message the same way: it reads it before its next step. Use agent_stop only when the work itself is no longer wanted.
 
-Do not wait reflexively: after starting background sub-agents, keep working on your own part: a sub-agent answers by ending, and its report then comes to you by itself. Use agent_view to look at one that is still working, or with wait_seconds when you cannot go on without its result. Do not poll in a loop. A report is what the sub-agent says it did: check what matters (run the test, read the file) before you build on it.`;
+While background sub-agents work, you can go on with your own part. A sub-agent answers by ending, and its report then comes to you by itself. That report can fail to come: a sub-agent can hang and never end. agent_view shows what one is doing now; with wait_seconds it returns when the sub-agent ends, or after that time. A report is what the sub-agent says it did: check what matters (run the test, read the file) before you build on it.`;
 
 /**
  * Optional sub-agents: delegate, agent_view, agent_stop. Sub-agents start with a fresh context, cannot start

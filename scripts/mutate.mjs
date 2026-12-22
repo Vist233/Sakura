@@ -257,6 +257,28 @@ const MUTATIONS = [
     tests: ["packages/plugins/review/test/records.test.ts"],
   },
   {
+    id: "REV-3 a person can be asked to approve an irreversible command",
+    file: "packages/plugins/review/src/index.ts",
+    from: "[irreversibleRules, options.manual]",
+    to: "[options.manual]",
+    tests: ["packages/plugins/review/test/irreversible-only.test.ts"],
+  },
+  {
+    id: "REV-4 full access refuses nothing",
+    file: "packages/plugins/review/src/index.ts",
+    from: "[irreversibleRules, unreviewed]",
+    to: "[unreviewed]",
+    tests: ["packages/plugins/review/test/irreversible-only.test.ts"],
+  },
+  {
+    id: "CTRL-1 a command typed right after a prompt takes its session away",
+    file: "code/src/session-controller.ts",
+    from: "if (launching) await launching;\n      while (settling && !driver.working) await settling;\n    }\n    if (driver.working && !command.duringRun)",
+    to: "}\n    if (driver.working && !command.duringRun)",
+    tests: ["code/test/session-controller.test.ts"],
+    runner: "node",
+  },
+  {
     id: "BRW-1 a browser that was asked for goes quietly without its package",
     file: "code/src/agent-session.ts",
     from: "if (error instanceof BrowserPackageMissing && !settings.browserAsked) return undefined;",

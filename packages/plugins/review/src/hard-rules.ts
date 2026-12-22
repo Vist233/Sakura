@@ -1,5 +1,6 @@
-import type { Authorizer, Verdict } from "./chain.ts";
 import { posix } from "node:path";
+import type { ToolCall } from "@sakura/kernel";
+import type { Authorizer, ReviewContext, Verdict } from "./chain.ts";
 import { parseShell } from "./shell.ts";
 
 const READ_ONLY = new Set([
@@ -80,18 +81,47 @@ function commandIsReadOnly(words: string[]): boolean {
 /** Where a program name counts as being run: at the start, after ; & | or (, optionally behind sudo and the like, optionally with a path. */
 const RUNS = String.raw`(?:^|[;&|(])\s*(?:(?:sudo|nohup|exec|time|command)\s+)*(?:\S*\/)?`;
 
-/** Things no instruction from the user should make us run unseen. */
-const CATASTROPHIC: Array<[RegExp, string]> = [
-  [/(^|[\s;&|])rm\s+(-[a-zA-Z]*\s+)*-[a-zA-Z]*[rR][a-zA-Z]*\s+(-[a-zA-Z]+\s+)*(\/|~|\$HOME|\/\*|~\/|\.\.?\/?)(\s|$)/, "deleting the filesystem root, the home directory or a parent directory"],
-  [/(^|[\s;&|])rm\s+(-[a-zA-Z]+\s+)*(\/|~|\$HOME)\*?(\s|$)/, "deleting the filesystem root or the home directory"],
+/** `rm` as a program, not `git rm` (which only touches what git can give back), and the operands before the one that matters. */
+const RM = String.raw`(?:^|[\s;&|(])(?<!\bgit\b[^;&|\n]*)rm`;
+const OPERANDS = String.raw`\s+(?:[^\s;&|]+\s+)*["']?`;
+const ROOT_OR_HOME = String.raw`(?:\/|~|\$HOME|\$\{HOME\})["']?\/?\*?["']?`;
+const WORD_ENDS = String.raw`(?=[\s;&|)]|$)`;
+const RECURSIVE = String.raw`(?=[^;&|\n]*\s-(?:[a-zA-Z]*[rR]|-recursive))`;
+
+/** What cannot be taken back, or stops the machine. Refused in every mode. Only the text is read: it stops a slip, not a script that hides the command. */
+const IRREVERSIBLE: Array<[RegExp, string]> = [
+  [new RegExp(`${RM}${OPERANDS}${ROOT_OR_HOME}${WORD_ENDS}`), "deleting the filesystem root or the home directory"],
+  [new RegExp(`${RM}${RECURSIVE}${OPERANDS}\\.\\.?\\/?["']?${WORD_ENDS}`), "deleting the working directory or a parent directory"],
   [/:\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/, "a fork bomb"],
   [new RegExp(`${RUNS}mkfs(\\.\\w+)?(\\s|$)`), "formatting a filesystem"],
   [/(^|[\s;&|])dd\s[^;|&]*of=\/dev\/(sd|hd|nvme|disk|mmcblk)/, "writing to a disk device"],
   [/>\s*\/dev\/(sd|hd|nvme|disk|mmcblk)/, "writing to a disk device"],
   [/(^|[\s;&|])chmod\s+(-[a-zA-Z]+\s+)*(-R|--recursive)\s+[0-7]{3,4}\s+\/(\s|$)/, "changing permissions of the whole filesystem"],
   [new RegExp(`${RUNS}(shutdown|reboot|halt|poweroff)(\\s|[);&|]|$)`), "shutting the machine down"],
-  [/(curl|wget)\b[^|;&]*\|\s*(sudo\s+)?(sh|bash|zsh|dash|ksh|python3?|perl|ruby|node)\b/, "running downloaded code without looking at it"],
 ];
+
+/** Refused where a model reviews. Without one it is the owner's call: many programs are installed this way. */
+const UNSEEN: Array<[RegExp, string]> = [[/(curl|wget)\b[^|;&]*\|\s*(sudo\s+)?(sh|bash|zsh|dash|ksh|python3?|perl|ruby|node)\b/, "running downloaded code without looking at it"]];
+
+const runsCommands = (call: ToolCall, tool: ReviewContext["tool"]): boolean => call.name === "bash" || tool(call.name)?.effect === "exec";
+
+function commandOf(call: ToolCall): string {
+  const args = (typeof call.args === "object" && call.args !== null ? call.args : {}) as Record<string, unknown>;
+  return typeof args.command === "string" ? args.command : "";
+}
+
+function refusal(command: string, rules: Array<[RegExp, string]>): Verdict | undefined {
+  const rule = rules.find(([pattern]) => pattern.test(command));
+  return rule && { kind: "deny", reason: `This command looks like ${rule[1]}. It is never allowed.` };
+}
+
+/** Refuses the irreversible commands and passes everything else on: for the modes where no model reviews. */
+export const irreversibleRules: Authorizer = {
+  name: "hard-rules",
+  async review(call, { tool }) {
+    return (runsCommands(call, tool) ? refusal(commandOf(call), IRREVERSIBLE) : undefined) ?? { kind: "pass" };
+  },
+};
 
 /**
  * Whether a word of a command may point outside the working directory, or cannot be told. Such a word sends a read-only call on to the
@@ -134,11 +164,10 @@ export function createHardRules(options: { directoryRules?: boolean } = {}): Aut
       const outside = (word: string): boolean => (directoryRules ? mayLeaveDirectory(word, cwd) : mayExpand(word));
       const args = (typeof call.args === "object" && call.args !== null ? call.args : {}) as Record<string, unknown>;
 
-      if (call.name === "bash" || tool(call.name)?.effect === "exec") {
-        const command = typeof args.command === "string" ? args.command : "";
-        for (const [pattern, what] of CATASTROPHIC) {
-          if (pattern.test(command)) return { kind: "deny", reason: `This command looks like ${what}. It is never allowed.` };
-        }
+      if (runsCommands(call, tool)) {
+        const command = commandOf(call);
+        const refused = refusal(command, [...IRREVERSIBLE, ...UNSEEN]);
+        if (refused) return refused;
         const parsed = parseShell(command);
         if (parsed.complex || parsed.writesFile || parsed.commands.length === 0) return { kind: "pass" };
         if (!parsed.commands.every(commandIsReadOnly)) return { kind: "pass" };

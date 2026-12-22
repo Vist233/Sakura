@@ -30,13 +30,19 @@ describe("what is built for each preset", () => {
   const guards = (permissions: PermissionName, redaction = false) => buildGuards({ permissions, redaction, reviewLlm: llm, requestApproval: async () => "allow" as never });
   const names = (permissions: PermissionName, redaction = false) => guards(permissions, redaction).plugins.map((plugin) => plugin.name);
 
-  it("full access has no review; the others have one", () => {
-    assert.deepEqual(names("full-access"), []);
-    for (const mode of ["auto", "strict", "read-only", "manual"] as const) assert.deepEqual(names(mode), ["review"], mode);
+  it("every preset refuses an irreversible command at once, without the reviewer model or the person", async () => {
+    for (const mode of ["auto", "strict", "read-only", "manual", "full-access"] as const) {
+      assert.deepEqual(names(mode), ["review"], mode);
+      const review = guards(mode).plugins[0] as unknown as { authorize(call: unknown, context: unknown): Promise<{ kind: string }> };
+      const ask = (command: string) =>
+        review.authorize({ id: "c", name: "bash", args: { command } }, { log: { append: async () => undefined }, signal: new AbortController().signal, tool: () => undefined });
+      assert.equal((await ask("rm -rf ~")).kind, "deny", mode);
+      assert.equal((await ask("ls")).kind, "allow", mode);
+    }
   });
   it("redaction goes first when it is on, whatever the preset", () => {
     assert.deepEqual(names("auto", true), ["redaction", "review"]);
-    assert.deepEqual(names("full-access", true), ["redaction"]);
+    assert.deepEqual(names("full-access", true), ["redaction", "review"]);
   });
   it("the tools are the ones of the preset", () => {
     assert.deepEqual(guards("read-only").tools, ["read"]);

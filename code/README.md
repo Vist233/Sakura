@@ -193,8 +193,10 @@ Model IDs can contain slashes. Both `/model commandcode deepseek/deepseek-v4.1-f
 | `auto` (default) | review on |
 | `read-only` | review on, and the agent only gets the `read` tool |
 | `strict` | review on; three refusals in a row pause the run |
-| `manual` | wait for your approval on each tool call |
-| `full-access` | review off |
+| `manual` | wait for your approval on each tool call; irreversible commands are refused without asking |
+| `full-access` | review off; only irreversible commands are refused |
+
+Every preset refuses irreversible commands at once: deleting the root, home, working or parent directory, formatting or overwriting a disk, changing permissions of the whole filesystem, a fork bomb, shutting down. The rule reads the text of the command, so it stops a slip, not a script that hides one: for real isolation use a container or `--sandbox`. To run such a command yourself, type `!command`.
 
 None of them restricts the working directory: the review plugin runs with `directoryRules: false`, so a path outside the launch directory is not a reason to refuse. In the automatic review presets, the hard rules and the reviewer model check writes, command expansions, credentials and destructive commands.
 

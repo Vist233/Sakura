@@ -49,7 +49,7 @@ Options:
       --provider NAME       deepseek, openai, anthropic, or one from the config file
   -p, --profile NAME        settings profile from the config file
       --permissions NAME    ${PERMISSION_NAMES.join(" | ")} (default auto: every call is reviewed)
-      --yolo                same as --permissions full-access (nothing is reviewed)
+      --yolo                same as --permissions full-access (nothing is reviewed; only irreversible commands are refused)
   -i, --image FILE[,FILE]   attach image files to the first prompt (png, jpg, gif, webp, bmp)
       --redact              hide secrets from the model (off by default)
       --no-redact           force redaction off

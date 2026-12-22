@@ -1,7 +1,7 @@
 import type { Decision, LlmClient, Log, PauseReason, Plugin, Tool, ToolCall, Usage } from "@sakura/kernel";
 import { runChain } from "./chain.ts";
 import type { Authorizer, ChainResult } from "./chain.ts";
-import { createHardRules } from "./hard-rules.ts";
+import { createHardRules, irreversibleRules } from "./hard-rules.ts";
 import { resolvePolicy } from "./policy.ts";
 import type { PolicyInput } from "./policy.ts";
 import { createReviewer } from "./reviewer.ts";
@@ -18,7 +18,14 @@ export interface BreakerOptions {
   window?: { size: number; denies: number };
 }
 
-export type ReviewOptions = ReviewPolicyOptions & ({ llm: LlmClient; manual?: never } | { manual: Authorizer; llm?: never });
+export type ReviewOptions = ReviewPolicyOptions &
+  (
+    | { llm: LlmClient; manual?: never; irreversibleOnly?: never }
+    /** A person answers each call; only an irreversible command is refused without asking. */
+    | { manual: Authorizer; llm?: never; irreversibleOnly?: never }
+    /** Nothing is reviewed; only an irreversible command is refused (deleting the root or home directory, formatting a disk, shutting down). */
+    | { irreversibleOnly: true; llm?: never; manual?: never }
+  );
 
 interface ReviewPolicyOptions {
   policy?: PolicyInput;
@@ -66,6 +73,9 @@ export interface ReviewPlugin extends Plugin {
 const stable = (value: unknown): string =>
   JSON.stringify(value, (_key, inner) => (inner && typeof inner === "object" && !Array.isArray(inner) ? Object.fromEntries(Object.entries(inner).sort(([a], [b]) => a.localeCompare(b))) : inner));
 
+/** The end of the chain when nothing is reviewed. */
+const unreviewed: Authorizer = { name: "unreviewed", review: async () => ({ kind: "allow" }) };
+
 interface RunState {
   /** Actions the reviewer allowed, with its reason. A refusal is not kept: the same action is judged again, because what was said since may allow it. */
   allowed: Map<string, string>;
@@ -76,23 +86,26 @@ interface RunState {
 
 /**
  * Reviews tool calls using the manual authorizer or the automatic chain of hard rules, extra authorizers, and a model.
+ * Irreversible commands are refused by rule in every mode.
  * A refusal goes back to the agent as a tool error so it can choose another way.
  */
 export function reviewPlugin(options: ReviewOptions): ReviewPlugin {
   const states = new WeakMap<Log, RunState>();
   const fresh = (): RunState => ({ allowed: new Map(), recent: [], consecutive: 0, tripped: false });
-  const chain = options.manual
-    ? [options.manual]
-    : [
-        createHardRules({ directoryRules: options.directoryRules !== false }),
-        ...(options.authorizers ?? []),
-        createReviewer({
-          llm: options.llm,
-          policy: resolvePolicy(options.policy),
-          ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
-          ...(options.limits ? { limits: options.limits } : {}),
-        }),
-      ];
+  const chain = options.irreversibleOnly
+    ? [irreversibleRules, unreviewed]
+    : options.manual
+      ? [irreversibleRules, options.manual]
+      : [
+          createHardRules({ directoryRules: options.directoryRules !== false }),
+          ...(options.authorizers ?? []),
+          createReviewer({
+            llm: options.llm,
+            policy: resolvePolicy(options.policy),
+            ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+            ...(options.limits ? { limits: options.limits } : {}),
+          }),
+        ];
 
   function record(state: RunState, refused: boolean): void {
     state.recent.push(refused);
@@ -145,6 +158,7 @@ export function reviewPlugin(options: ReviewOptions): ReviewPlugin {
       cached !== undefined
         ? { kind: "allow", reason: cached, decidedBy: "cache" }
         : await runChain(chain, call, { log: context.log, signal: context.signal, tool: context.tool, ...(context.cwd !== undefined ? { cwd: context.cwd } : {}) });
+    if (result.decidedBy === unreviewed.name) return { kind: "allow" }; // nobody judged it, so there is no decision to record or show
     const technical = result.technical === true;
     if (cached === undefined) {
       if (remembers && result.decidedBy === "reviewer" && result.kind === "allow") state.allowed.set(key, result.reason);
@@ -164,6 +178,11 @@ export function reviewPlugin(options: ReviewOptions): ReviewPlugin {
     if (result.kind === "allow") return { kind: "allow" };
     if (technical)
       return { kind: "deny", reason: `${result.reason} This was a failure of the review, not a decision about the action. Trying the same action again is fine; if it keeps failing, tell the user.` };
+    if (result.decidedBy === irreversibleRules.name)
+      return {
+        kind: "deny",
+        reason: `${result.reason} Do not try the same action again, and no approval changes that: choose another approach, or give the user the exact command so that they can run it themselves.`,
+      };
     return {
       kind: "deny",
       reason: `${result.reason} Do not try the same action again; choose another approach. If the action is needed, ask the user to approve it explicitly, naming exactly what it does (the files, hosts or data it touches) and that it cannot be undone when that is so.`,

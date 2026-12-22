@@ -120,8 +120,7 @@ describe("session controller", () => {
     await r.controller.submit("/nope");
     assert.match(r.texts().at(-1)!, /Unknown command \/nope/);
     const running = r.controller.submit("go");
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    await r.controller.submit("/new");
+    await r.controller.submit("/new"); // at once: the prompt is still being prepared, and its session must not be taken away
     assert.match(r.texts().at(-1)!, /cannot be used while the agent is working/);
     await running;
     await r.controller.close();

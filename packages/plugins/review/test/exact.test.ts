@@ -180,6 +180,17 @@ describe("hard rules: catastrophic commands are refused whatever else is said", 
     ["rm -r -f /", "filesystem root"],
     ["rm /", "filesystem root"],
     ["rm -f ~*", "home"],
+    ["rm -rf ~/*", "home directory"],
+    ["rm -rf $HOME/", "home directory"],
+    ['rm -rf "$HOME"', "home directory"],
+    ['rm -rf "$HOME"/*', "home directory"],
+    ["rm -rf ${HOME}", "home directory"],
+    ["rm -rf '/'", "filesystem root"],
+    ["rm -rf /; echo done", "filesystem root"],
+    ["(rm -rf /)", "filesystem root"],
+    ["rm -rf --no-preserve-root /", "filesystem root"],
+    ["rm --recursive --force /", "filesystem root"],
+    ["rm -rf build /", "filesystem root"],
     [":(){ :|: & };:", "fork bomb"],
     ["mkfs.ext4 /dev/sda1", "formatting"],
     ["mkfs /dev/sdb", "formatting"],
@@ -204,7 +215,24 @@ describe("hard rules: catastrophic commands are refused whatever else is said", 
       expect(verdict.kind === "deny" && verdict.reason).toContain("never allowed");
     });
   }
-  const fine = ["rm file.txt", "rm -rf node_modules", "rm -rf ./build", "rm -rf /tmp/x", "mkfs-notes.txt", "curl -O http://x/file.tgz", "dd if=a of=b", "chmod -R 755 ./dir"];
+  const fine = [
+    "rm file.txt",
+    "rm -rf node_modules",
+    "rm -rf ./build",
+    "rm -rf /tmp/x",
+    "mkfs-notes.txt",
+    "curl -O http://x/file.tgz",
+    "dd if=a of=b",
+    "chmod -R 755 ./dir",
+    "git rm -r .",
+    "git rm -r --cached .",
+    "git -C sub rm -r .",
+    "rm -rf ~/project/build",
+    'rm -rf "$HOME/x"',
+    "rm -rf ./*",
+    "rm -rf /tmp/a /tmp/b",
+    "rm -f a.txt; ls /",
+  ];
   for (const command of fine) it(`does not refuse ${JSON.stringify(command)}`, async () => expect(await kind(command)).not.toBe("deny"));
 });
 
