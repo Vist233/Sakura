@@ -165,10 +165,10 @@ Model IDs can contain slashes. Both `/model commandcode deepseek/deepseek-v4.1-f
 |---|---|
 | `/help` | list the commands |
 | `/status` | session, directory, model, permissions, context left, input (cached and new), cache hit rate, output |
-| `/model [provider[/model]]` | show or switch provider and model (the agent is closed and recreated on the same session file) |
+| `/model [provider[/model]]` | switch provider and model; alone: pick one from a list (the agent is closed and recreated on the same session file) |
 | `/thinking [level]` | show the current effort and open an arrow-key picker; a level changes it within the same conversation |
-| `/permissions [auto\|read-only\|strict\|manual\|full-access]` | show or change what is reviewed |
-| `/redaction [on\|off]` | hide secrets from the model |
+| `/permissions [auto\|read-only\|strict\|manual\|full-access]` | change what is reviewed; alone: pick from a list |
+| `/redaction [on\|off]` | hide secrets from the model; alone: pick from a list |
 | `/rename <name>` | give the session a name |
 | `/compact` | summarise the conversation to free context |
 | `/new`, `/clear` | start a new session (`/clear` also clears the screen) |
@@ -181,7 +181,7 @@ Model IDs can contain slashes. Both `/model commandcode deepseek/deepseek-v4.1-f
 | `/goal [objective\|clear]` | show the goal; with text, set it and start working on it; `clear` ends it |
 | `/loop [interval prompt]` | run a prompt again and again while the session is open (`/loop 10m check the build`); alone it lists the jobs; `/loop stop\|pause\|resume [id]` |
 | `/in <duration> <prompt>` | run a prompt once, later (`/in 20m look at the deploy`) |
-| `/mcp` | show MCP servers |
+| `/mcp` | pick an MCP server to see its tools or why it failed, or start them all again |
 | `/exit`, `/quit` | leave |
 
 `!command` runs a shell command yourself and shows the output (the agent does not see it). `@path` in a prompt names an existing file or directory to the agent.

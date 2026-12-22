@@ -7,7 +7,7 @@ export interface CommandHost {
   fail(text: string): void;
   help(): string;
   status(): Promise<string>;
-  models(): string;
+  models(): Promise<void>;
   switchModel(provider: string | undefined, model: string | undefined): Promise<void>;
   thinking(level: string | undefined): Promise<void>;
   permissions(name: string | undefined): Promise<void> | void;
@@ -24,7 +24,8 @@ export interface CommandHost {
   runPrompt(prompt: string): void;
   diff(): Promise<void>;
   goal(argument: string | undefined): Promise<void>;
-  mcp(): string;
+  /** Lets the user pick a server to look at, or start them all again. */
+  mcp(): Promise<void>;
   /** `/tasks`: the commands running apart from the session; `/tasks stop N`. */
   tasks(args: string): Promise<string>;
   /** `/loop` and `/in`. */
@@ -39,6 +40,8 @@ export interface SlashCommand {
   summary: string;
   /** Can be used while the agent is working. */
   duringRun?: boolean;
+  /** Does nothing without an argument: picked in the popup, it goes into the prompt and waits for one. */
+  needsArgument?: boolean;
   run(args: string, host: CommandHost): Promise<void> | void;
 }
 
@@ -71,7 +74,7 @@ export const COMMANDS: SlashCommand[] = [
     summary: "show or switch the provider and model",
     run(args, host) {
       const text = args.trim();
-      if (text === "") return host.print(host.models());
+      if (text === "") return host.models();
       const separator = text.search(/[\s/]/);
       if (separator < 0) return host.switchModel(text, undefined);
       return host.switchModel(text.slice(0, separator), text.slice(separator + 1).trim() || undefined);
@@ -105,6 +108,7 @@ export const COMMANDS: SlashCommand[] = [
     name: "rename",
     usage: "/rename <name>",
     summary: "give this session a name",
+    needsArgument: true,
     run(args, host) {
       if (args.trim() === "") return host.fail("Usage: /rename <name>");
       return host.rename(args.trim());
@@ -121,8 +125,8 @@ export const COMMANDS: SlashCommand[] = [
     duringRun: true,
     run: (args, host) => host.schedule("loop", args),
   },
-  { name: "in", usage: "/in <duration> <prompt>", summary: "run a prompt once, later (for example /in 20m)", duringRun: true, run: (args, host) => host.schedule("in", args) },
-  { name: "mcp", usage: "/mcp", summary: "show MCP servers", duringRun: true, run: (_args, host) => host.print(host.mcp()) },
+  { name: "in", usage: "/in <duration> <prompt>", summary: "run a prompt once, later (for example /in 20m)", duringRun: true, needsArgument: true, run: (args, host) => host.schedule("in", args) },
+  { name: "mcp", usage: "/mcp", summary: "MCP servers: their tools, why one failed, connect again", duringRun: true, run: (_args, host) => host.mcp() },
   { name: "tasks", usage: "/tasks [stop N|all]", summary: "background tasks: list them, stop one or all", duringRun: true, run: async (args, host) => host.print(await host.tasks(args)) },
   { name: "exit", aliases: ["quit", "q"], usage: "/exit", summary: "leave", duringRun: true, run: (_args, host) => host.exit() },
 ];
@@ -143,11 +147,12 @@ export function findCommand(name: string): SlashCommand | undefined {
   return COMMANDS.find((command) => command.name === name || command.aliases?.includes(name));
 }
 
-/** Commands whose name starts with what was typed, for the popup. Typing a space ends completion. */
+/** Commands whose name starts with what was typed, for the popup; the one typed in full is first (`/in` is not `/init`). Typing a space ends completion. */
 export function complete(input: string): SlashCommand[] {
   if (!input.startsWith("/") || /\s/.test(input)) return [];
   const prefix = input.slice(1).toLowerCase();
-  return COMMANDS.filter((command) => command.name.startsWith(prefix));
+  const found = COMMANDS.filter((command) => command.name.startsWith(prefix));
+  return [...found.filter((command) => command.name === prefix), ...found.filter((command) => command.name !== prefix)];
 }
 
 export function helpMarkdown(): string {

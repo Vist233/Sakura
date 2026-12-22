@@ -31,14 +31,21 @@ import type { Content, ContextStatus, Environment, RunResult, UserInput } from "
 import { imageMediaType } from "./images.ts";
 import { MIN_COMPACT_TOKENS } from "./idle-compaction.ts";
 import { isThinkingLevel } from "./framework.ts";
-import type { ThinkingLevel } from "./framework.ts";
+
+/** A row of a list the user picks from. */
+export interface Option {
+  name: string;
+  /** What it means, shown beside the name. */
+  note?: string;
+}
 
 /** What only a screen can do. The TUI implements it with painting, tests with arrays. */
 export interface Surface {
   /** Something that the status line or the live area shows has changed. */
   changed(): void;
   pickSession(sessions: SessionMeta[]): Promise<SessionMeta | undefined>;
-  pickThinking?(levels: readonly ThinkingLevel[], current: ThinkingLevel | undefined): Promise<ThinkingLevel | undefined>;
+  /** Shows a list with the row `current` selected and gives the index that was taken; undefined = left with Esc. A surface without it gets the same facts as text. */
+  choose?(title: string, options: readonly Option[], current: number): Promise<number | undefined>;
   clearScreen(): void;
   /** Puts text into the prompt (for /undo). */
   prefill(text: string): void;
@@ -374,6 +381,7 @@ export function createController(deps: ControllerDeps): Controller {
     clearPendingPermissions: () => {
       pendingPermissions = undefined;
     },
+    whenIdle,
     reopen,
     closeCurrent,
     open,
@@ -387,15 +395,17 @@ export function createController(deps: ControllerDeps): Controller {
 
   // ---------- the public side ----------
 
+  /** Whether the session may be replaced now. As for a prompt: one that was just sent is on its way to a run, and one that just ended may still be reopening the session. */
+  async function whenIdle(): Promise<boolean> {
+    if (launching) await launching;
+    while (settling && !driver.working) await settling;
+    return !driver.working;
+  }
+
   async function dispatchSlash(name: string, args: string): Promise<void> {
     const command = findCommand(name);
     if (!command) return notice("error", `Unknown command /${name}. Type /help for the list.`);
-    if (!command.duringRun) {
-      // as for a prompt: one that was just sent is on its way to a run, and one that just ended may still be reopening the session
-      if (launching) await launching;
-      while (settling && !driver.working) await settling;
-    }
-    if (driver.working && !command.duringRun) return notice("warn", `/${command.name} cannot be used while the agent is working. Press Esc to cancel the run first.`);
+    if (!command.duringRun && !(await whenIdle())) return notice("warn", `/${command.name} cannot be used while the agent is working. Press Esc to cancel the run first.`);
     try {
       await command.run(args, host);
     } catch (error) {

@@ -1,4 +1,5 @@
 // Text reports shown by slash commands (/status, /model, /permissions, /mcp, /help), as Markdown. Pure functions.
+import { truncate } from "./ansi.ts";
 import type { Agent, ContextStatus, GoalRecord, LogEntry, UsageTotals } from "./framework.ts";
 import { PERMISSION_NAMES, PERMISSION_PRESETS } from "./permissions.ts";
 import type { PermissionName } from "./permissions.ts";
@@ -111,11 +112,40 @@ export function permissionsReport(current: PermissionName, redaction: boolean): 
 
 export function mcpReport(status: Agent["mcp"]): string {
   const names = Object.keys(status);
-  if (names.length === 0) return "No MCP servers are configured. Add them under `[mcp.servers.NAME]` in the config file.";
+  if (names.length === 0)
+    return [
+      "No MCP servers are configured. Add one to `~/.sakura/config.toml` and start sakuracode again:",
+      "",
+      "```toml",
+      "[mcp.servers.NAME]",
+      'command = "npx"',
+      'args = ["-y", "some-mcp-server"]',
+      "```",
+    ].join("\n");
   return [
     "| Server | State | Tools |",
     "|---|---|---|",
     ...names.map((name) => `| \`${name}\` | ${status[name]!.ok ? "connected" : `failed: ${status[name]!.error ?? "unknown"}`} | ${status[name]!.toolCount} |`),
+  ].join("\n");
+}
+
+export function mcpState(server: Agent["mcp"][string]): string {
+  return server.ok ? `connected, ${server.toolCount} ${server.toolCount === 1 ? "tool" : "tools"}` : `failed: ${server.error ?? "unknown"}`;
+}
+
+/** One server: its tools, or why it failed and the command that starts it (never its environment: that is where the keys are). */
+export function mcpServerReport(name: string, server: Agent["mcp"][string], config: Settings["mcpServers"][string] | undefined): string {
+  if (!server.ok) {
+    const command = config ? ["", "It is started with:", "", "````", [config.command, ...(config.args ?? [])].join(" "), "````"] : [];
+    return [`MCP server **${name}**: ${mcpState(server)}`, ...command].join("\n");
+  }
+  const cell = (text: string) => truncate(text.replace(/\s+/g, " ").trim(), 200).replaceAll("|", "\\|");
+  return [
+    `MCP server **${name}**: ${mcpState(server)}`,
+    "",
+    "| Tool | What it does |",
+    "|---|---|",
+    ...(server.tools ?? []).map((tool) => `| \`${cell(tool.name)}\` | ${cell(tool.description)} |`),
   ].join("\n");
 }
 

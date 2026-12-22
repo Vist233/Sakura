@@ -2,12 +2,12 @@
 // the schedule. It owns no state of its own; the controller gives it what it needs through `HostContext`.
 import type { AgentSession } from "./agent-session.ts";
 import { undoLastUserMessage } from "./session-history.ts";
-import type { ControllerDeps } from "./session-controller.ts";
-import { isPermissionName } from "./permissions.ts";
+import type { ControllerDeps, Option } from "./session-controller.ts";
+import { isPermissionName, PERMISSION_NAMES, PERMISSION_PRESETS } from "./permissions.ts";
 import type { PermissionName } from "./permissions.ts";
 import { allProviders, listProviders, providerThinkingLevels } from "./providers.ts";
 import { resolveThinkingLevel } from "./thinking.ts";
-import { idleCompactionReport, mcpReport, medianReplyHitRate, modelsReport, permissionsReport, statusReport } from "./reports.ts";
+import { idleCompactionReport, mcpReport, mcpServerReport, mcpState, medianReplyHitRate, modelsReport, permissionsReport, statusReport } from "./reports.ts";
 import type { RunDriver } from "./run-driver.ts";
 import type { SessionMeta } from "./session-store.ts";
 import type { ShellRunner } from "./shell.ts";
@@ -42,6 +42,8 @@ export interface HostContext {
   setMeta(meta: SessionMeta): void;
   choice(): Choice;
   clearPendingPermissions(): void;
+  /** Waits for a run that is starting or ending; false = the agent is working. */
+  whenIdle(): Promise<boolean>;
   reopen(patch: Partial<Choice>): Promise<boolean>;
   closeCurrent(options: { discardIfEmpty: boolean }): Promise<void>;
   open(target: SessionMeta, choice: Choice): Promise<void>;
@@ -61,6 +63,12 @@ export function createCommandHost(ctx: HostContext): CommandHost {
   const { deps } = ctx;
   const { store, transcript, surface } = deps;
   const { shell, driver, scheduler, notice, requireSession, reopen, closeCurrent, open, startFresh, switchTo, refreshContext, runInput, startPrompt, statusContext } = ctx;
+  /** The name of the row the user takes. Undefined: left with Esc, or it was the current one already. */
+  async function chooseOther(title: string, options: readonly Option[], current: string | undefined): Promise<string | undefined> {
+    const at = options.findIndex((option) => option.name === current);
+    const index = await surface.choose!(title, options, Math.max(0, at));
+    return index === undefined || index === at ? undefined : options[index]?.name;
+  }
   const host: CommandHost = {
     print: (markdown) => transcript.add({ kind: "info", markdown }),
     fail: (text) => notice("error", text),
@@ -89,7 +97,20 @@ export function createCommandHost(ctx: HostContext): CommandHost {
         maxTokens: deps.settings.maxTokens,
       });
     },
-    models: () => modelsReport(listProviders(deps.settings, deps.env), { provider: ctx.choice().provider, model: ctx.choice().model ?? "" }),
+    async models() {
+      const listings = listProviders(deps.settings, deps.env);
+      const { provider, model = "" } = ctx.choice();
+      if (!surface.choose) return host.print(modelsReport(listings, { provider, model }));
+      const rows = listings.map((entry) => ({
+        name: entry.name,
+        note: `${entry.name === provider ? model : entry.definition.model}${entry.keyPresent ? "" : `  (needs ${entry.definition.keyEnv})`}`,
+      }));
+      const wanted = await chooseOther("Model", rows, provider);
+      if (wanted === undefined) return;
+      const entry = listings.find((item) => item.name === wanted)!;
+      if (!entry.keyPresent) return notice("error", `${entry.definition.keyEnv} is not set, so ${entry.name} cannot answer. Set it in the environment and start sakuracode again.`);
+      await host.switchModel(entry.name, undefined);
+    },
     async switchModel(provider, model) {
       if (provider === undefined) return;
       if (!(provider in allProviders(deps.settings))) return notice("error", `Unknown provider "${provider}". Known: ${Object.keys(allProviders(deps.settings)).join(", ")}.`);
@@ -102,8 +123,12 @@ export function createCommandHost(ctx: HostContext): CommandHost {
       const levels = providerThinkingLevels(allProviders(deps.settings)[active.provider]);
       if (levels.length === 0) return notice("error", "This provider's preset has no configurable thinking level.");
       if (level === undefined) {
-        host.print(`Thinking: **${active.thinking ?? "default"}**. Supported: ${levels.join(", ")}.`);
-        level = await surface.pickThinking?.(levels, active.thinking);
+        if (!surface.choose) return host.print(`Thinking: **${active.thinking ?? "default"}**. Supported: ${levels.join(", ")}.`);
+        level = await chooseOther(
+          "Thinking",
+          levels.map((name) => ({ name })),
+          active.thinking,
+        );
         if (level === undefined) return;
       }
       if (!isThinkingLevel(level) || !levels.includes(level)) return notice("error", `Unsupported thinking level "${level}". Supported: ${levels.join(", ")}.`);
@@ -111,13 +136,31 @@ export function createCommandHost(ctx: HostContext): CommandHost {
       if (await reopen({ thinking: level })) notice("info", `Thinking: ${level}. The conversation continues.`);
     },
     async permissions(name) {
-      if (name === undefined) return host.print(permissionsReport(ctx.choice().permissions, ctx.choice().redaction));
+      if (name === undefined) {
+        const { permissions, redaction } = ctx.choice();
+        if (!surface.choose) return host.print(permissionsReport(permissions, redaction));
+        name = await chooseOther(
+          "Permissions",
+          PERMISSION_NAMES.map((preset) => ({ name: preset, note: PERMISSION_PRESETS[preset].summary })),
+          permissions,
+        );
+        if (name === undefined) return;
+      }
       if (!isPermissionName(name)) return notice("error", `Unknown preset "${name}". Use auto, read-only, strict, manual or full-access.`);
       ctx.clearPendingPermissions();
       if (await reopen({ permissions: name })) notice("info", `Permissions: ${name}.`);
     },
     async redaction(value) {
-      if (value === undefined) return host.print(`Redaction is **${ctx.choice().redaction ? "on" : "off"}**. Use \`/redaction on\` or \`/redaction off\`.`);
+      if (value === undefined) {
+        const now = ctx.choice().redaction ? "on" : "off";
+        if (!surface.choose) return host.print(`Redaction is **${now}**. Use \`/redaction on\` or \`/redaction off\`.`);
+        const rows = [
+          { name: "on", note: "secrets are hidden from the model provider" },
+          { name: "off", note: "the model sees everything as it is" },
+        ];
+        value = (await chooseOther("Redaction", rows, now)) as "on" | "off" | undefined;
+        if (value === undefined) return;
+      }
       if (await reopen({ redaction: value === "on" })) notice("info", `Redaction is ${value}.`);
     },
     async compact() {
@@ -201,7 +244,21 @@ export function createCommandHost(ctx: HostContext): CommandHost {
       notice("info", "Goal set. Working on it now; it is checked before the agent may stop.");
       await startPrompt(argument);
     },
-    mcp: () => mcpReport(requireSession().agent.mcp),
+    async mcp() {
+      const status = requireSession().agent.mcp;
+      const names = Object.keys(status);
+      if (!surface.choose || names.length === 0) return host.print(mcpReport(status));
+      const rows = [...names.map((name) => ({ name, note: mcpState(status[name]!) })), { name: "Reconnect all", note: "start the servers again" }];
+      const index = await surface.choose("MCP servers", rows, 0);
+      if (index === undefined) return;
+      const name = names[index];
+      if (name !== undefined) return host.print(mcpServerReport(name, status[name]!, deps.settings.mcpServers[name]));
+      // the list was open while a run may have begun
+      if (!(await ctx.whenIdle())) return notice("warn", "The servers cannot be started again while the agent is working. Press Esc to cancel the run first.");
+      if (!(await reopen({}))) return;
+      const now = Object.values(requireSession().agent.mcp);
+      notice("info", `${now.filter((server) => server.ok).length} of ${now.length} MCP servers connected.`);
+    },
     tasks: (args) => tasksCommand(args, ctx.tasksDir(), deps.makeEnvironment !== undefined),
     schedule(name, args) {
       const reply = scheduleCommand(scheduler, name, args);

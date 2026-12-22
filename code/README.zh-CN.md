@@ -161,10 +161,10 @@ sakuracode acp                      # 在标准输入输出上提供 Agent Clien
 |---|---|
 | `/help` | 列出命令 |
 | `/status` | 会话、目录、模型、权限、剩余上下文、输入（缓存的和新的）、缓存命中率、输出 |
-| `/model [provider[/model]]` | 显示或切换服务商和模型（Agent 会关闭并在同一个会话文件上重新创建） |
+| `/model [provider[/model]]` | 切换服务商和模型；不带参数时从列表里选（Agent 会关闭并在同一个会话文件上重新创建） |
 | `/thinking [level]` | 显示当前档位并打开方向键选择列表；指定档位时，在同一对话中切换 |
-| `/permissions [auto\|read-only\|strict\|manual\|full-access]` | 显示或修改被审核的范围 |
-| `/redaction [on\|off]` | 向模型隐藏密钥 |
+| `/permissions [auto\|read-only\|strict\|manual\|full-access]` | 修改被审核的范围；不带参数时从列表里选 |
+| `/redaction [on\|off]` | 向模型隐藏密钥；不带参数时从列表里选 |
 | `/rename <name>` | 给会话起名 |
 | `/compact` | 总结对话以腾出上下文 |
 | `/new`、`/clear` | 开始新会话（`/clear` 同时清屏） |
@@ -177,7 +177,7 @@ sakuracode acp                      # 在标准输入输出上提供 Agent Clien
 | `/goal [objective\|clear]` | 显示目标；带文字时设定目标并开始工作；`clear` 结束目标 |
 | `/loop [间隔 提示]` | 会话开着时反复运行一条提示（`/loop 10m 看看构建`）；不带参数时列出任务；`/loop stop\|pause\|resume [id]` |
 | `/in <时长> <提示>` | 过一会儿运行一次提示（`/in 20m 看看部署`） |
-| `/mcp` | 显示 MCP 服务 |
+| `/mcp` | 选一个 MCP 服务，查看它的工具或失败原因，或全部重新启动 |
 | `/exit`、`/quit` | 退出 |
 
 `!命令` 由你自己运行一条 shell 命令并显示输出（Agent 看不到）。提示里的 `@路径` 向 Agent 指明一个已有的文件或目录。

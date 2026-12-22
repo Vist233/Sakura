@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { createController } from "../src/session-controller.ts";
-import type { Controller, ControllerDeps, Surface } from "../src/session-controller.ts";
+import type { Controller, ControllerDeps, Option, Surface } from "../src/session-controller.ts";
 import { openAgentSession } from "../src/agent-session.ts";
 import { DEFAULT_SETTINGS } from "../src/config.ts";
 import type { Settings } from "../src/config.ts";
@@ -21,6 +21,8 @@ interface Rig {
   store: SessionStore;
   prefilled: string[];
   picks: SessionMeta[][];
+  /** What every list showed, with the row that was current marked. */
+  lists: string[][];
   exited: boolean[];
   clears: number[];
   texts(): string[];
@@ -37,6 +39,9 @@ async function rig(
     autostart?: boolean;
     client?: ReturnType<typeof scriptedClient>;
     pick?: (list: SessionMeta[]) => SessionMeta | undefined;
+    /** The name of the row that is taken in a list; undefined = Esc. Without this the surface has no lists. */
+    choose?: (title: string) => string | undefined | Promise<string | undefined>;
+    env?: Record<string, string>;
     shell?: (command: string) => Promise<{ output: string; exitCode: number | null; timedOut: boolean }>;
   } = {},
 ): Promise<Rig> {
@@ -44,6 +49,7 @@ async function rig(
   const store = createSessionStore(join(sandbox.directory, "sessions"));
   const prefilled: string[] = [];
   const picks: SessionMeta[][] = [];
+  const lists: string[][] = [];
   const exited: boolean[] = [];
   const clears: number[] = [];
   const surface: Surface = {
@@ -52,6 +58,16 @@ async function rig(
       picks.push(list);
       return options.pick?.(list);
     },
+    ...(options.choose
+      ? {
+          async choose(title: string, rows: readonly Option[], current: number) {
+            lists.push(rows.map((row, index) => `${index === current ? "> " : ""}${row.name}: ${row.note ?? ""}`));
+            const wanted = await options.choose!(title);
+            const index = rows.findIndex((row) => row.name === wanted);
+            return index < 0 ? undefined : index;
+          },
+        }
+      : {}),
     clearScreen: () => void clears.push(1),
     prefill: (text) => void prefilled.push(text),
     exit: () => void exited.push(true),
@@ -61,7 +77,7 @@ async function rig(
     settings: { ...DEFAULT_SETTINGS, skills: false, memory: false, browser: false, permissions: "full-access", ...options.settings }, // the optional browser package may or may not be installed here
     cwd: sandbox.directory,
     home: undefined,
-    env: {}, // the memory and the skills of the real home must not reach a test
+    env: options.env ?? {}, // the memory and the skills of the real home must not reach a test
     store,
     transcript,
     surface,
@@ -85,7 +101,14 @@ async function rig(
                 ? `I:${block.markdown}`
                 : block.kind,
       );
-  return { controller, transcript, store, prefilled, picks, exited, clears, texts };
+  return { controller, transcript, store, prefilled, picks, lists, exited, clears, texts };
+}
+
+async function until(condition: () => boolean) {
+  for (const end = Date.now() + 5_000; !condition(); ) {
+    assert.ok(Date.now() < end, `never true: ${condition}`);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
 }
 
 describe("session controller", () => {
@@ -644,6 +667,89 @@ describe("session controller", () => {
     await r.controller.submit("/diff");
     assert.match(r.texts().at(-1)!, /\+brand new/);
     await r.controller.close();
+  });
+
+  describe("commands that open a list", () => {
+    it("/redaction, /permissions and /thinking alone take the row that is chosen; Esc and the current row change nothing", async (t) => {
+      let wanted: string | undefined = "on";
+      const r = await rig(sandbox, [], { choose: () => wanted });
+      t.after(() => r.controller.close());
+      await r.controller.submit("/redaction");
+      assert.equal(r.controller.statusInfo().redaction, true);
+      assert.deepEqual(
+        r.lists[0]!.map((row) => row.split(":")[0]),
+        ["on", "> off"],
+      );
+      wanted = "strict";
+      await r.controller.submit("/permissions");
+      assert.equal(r.controller.statusInfo().permissions, "strict");
+      assert.ok(r.lists[1]!.some((row) => row.startsWith("> full-access: ")));
+      const opened = r.controller.current();
+      for (const nothing of [undefined, "strict"]) {
+        wanted = nothing;
+        await r.controller.submit("/permissions");
+      }
+      wanted = undefined;
+      await r.controller.submit("/redaction");
+      assert.equal(r.controller.current(), opened, "the session was not opened again");
+    });
+
+    it("/model alone lists the providers; one without its key says which variable to set and changes nothing", async (t) => {
+      let wanted = "anthropic";
+      const r = await rig(sandbox, [], { choose: () => wanted, env: { DEEPSEEK_API_KEY: "test-only" }, settings: { provider: "deepseek" } });
+      t.after(() => r.controller.close());
+      await r.controller.submit("/model");
+      assert.notEqual(r.controller.statusInfo().provider, "anthropic");
+      assert.match(r.texts().at(-1)!, /ANTHROPIC_API_KEY/);
+      assert.ok(r.lists[0]!.some((row) => /^anthropic: .*ANTHROPIC_API_KEY/.test(row)));
+      assert.ok(r.lists[0]!.some((row) => /^> deepseek: /.test(row) && !row.includes("DEEPSEEK_API_KEY")));
+      wanted = "deepseek";
+      await r.controller.submit("/model");
+      assert.equal(r.controller.statusInfo().provider, "deepseek");
+    });
+
+    describe("/mcp", () => {
+      const mcpServers = {
+        stub: { command: process.execPath, args: [new URL("./acp/support/mcp-stub.mjs", import.meta.url).pathname] },
+        broken: { command: process.execPath, args: ["-e", "process.exit(3)"] },
+      };
+
+      it("a server shows its tools, a failed one its error and how it is started, and reconnecting starts them again", async (t) => {
+        let wanted = "stub";
+        const r = await rig(sandbox, [], { choose: () => wanted, settings: { mcpServers } });
+        t.after(() => r.controller.close());
+        await r.controller.submit("/mcp");
+        assert.match(r.lists[0]![0]!, /stub: connected, 1 tool$/);
+        assert.match(r.lists[0]![1]!, /broken: failed/);
+        assert.match(r.texts().at(-1)!, /mcp__stub__/);
+        wanted = "broken";
+        await r.controller.submit("/mcp");
+        assert.match(r.texts().at(-1)!, /process\.exit\(3\)/);
+        const before = r.controller.current();
+        wanted = "Reconnect all";
+        await r.controller.submit("/mcp");
+        assert.notEqual(r.controller.current(), before);
+        assert.match(r.texts().at(-1)!, /1 of 2 MCP servers connected/);
+      });
+
+      it("reconnecting is refused while the agent works, also when the run began after the list was opened", async (t) => {
+        let choose!: (name: string) => void;
+        const client = scriptedClient([{ hang: true }]);
+        const r = await rig(sandbox, [], { client, choose: () => new Promise<string>((resolve) => (choose = resolve)), settings: { mcpServers: { stub: mcpServers.stub } } });
+        t.after(() => r.controller.close());
+        const listed = r.controller.submit("/mcp");
+        await until(() => r.lists.length > 0);
+        const before = r.controller.current();
+        const running = r.controller.submit("go");
+        await until(() => r.controller.driver.working);
+        choose("Reconnect all");
+        await listed;
+        assert.equal(r.controller.current(), before);
+        assert.ok(r.texts().some((text) => /working/.test(text)));
+        r.controller.cancel();
+        await running;
+      });
+    });
   });
 
   it("/exit asks the surface to leave; /diff and /mcp work", async () => {

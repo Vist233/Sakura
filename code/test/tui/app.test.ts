@@ -97,6 +97,61 @@ describe("tui", () => {
     await app.running;
   });
 
+  it("Enter runs the command that was typed, not a longer name; one that needs an argument waits for it in the prompt", async () => {
+    const app = launch(sandbox, [{ text: "INIT_RAN" }]);
+    try {
+      await app.waitFor(() => app.terminal.text().includes("sakuracode"));
+      await app.send("/\u001b[B\u001b[B"); // the row that was selected before more was typed does not count
+      await app.send("in"); // painted before Enter
+      await app.send("\r");
+      await app.waitFor(() => app.terminal.text().includes("/in <duration> <prompt>"));
+      assert.ok(app.terminal.screen().some((line) => line.trimEnd() === "› /in"));
+      await app.send("20m look again\r");
+      await app.waitFor(() => app.terminal.text().includes("Scheduled job 1: in 20m"));
+      await app.send("/ren\r");
+      await app.send("Parser work\r");
+      await app.waitFor(() => app.terminal.text().includes('Session renamed to "Parser work"'));
+      assert.ok(!app.terminal.text().includes("INIT_RAN"));
+    } finally {
+      await app.send("\u0003\u0003");
+      await app.running;
+    }
+  });
+
+  it("Enter runs the command that was chosen with the arrows, not the first of the list", async () => {
+    const app = launch(sandbox, []);
+    try {
+      await app.waitFor(() => app.terminal.text().includes("sakuracode"));
+      await app.send("/re");
+      await app.send("\u001b[B");
+      await app.waitFor(() => app.terminal.screen().some((line) => line.startsWith("› /resume")));
+      await app.send("\r");
+      await app.waitFor(() => app.terminal.text().includes("There are no earlier sessions to resume."));
+    } finally {
+      await app.send("\u0003\u0003");
+      await app.send("\u0003");
+      await app.running;
+    }
+  });
+
+  it("/redaction opens a list with what each row means, and Enter applies it", async () => {
+    const app = launch(sandbox, []);
+    try {
+      await app.waitFor(() => app.terminal.text().includes("sakuracode"));
+      await app.send("/redaction\r");
+      await app.waitFor(() => app.terminal.text().includes("Enter select"));
+      assert.ok(
+        app.terminal.screen().some((line) => /^› off {2,}\S/.test(line)),
+        app.terminal.text(),
+      );
+      await app.send("\u001b[A\r");
+      await app.waitFor(() => app.terminal.text().includes("Redaction is on."));
+    } finally {
+      await app.send("\u0003\u0003");
+      await app.running;
+    }
+  });
+
   it("selects thinking with arrows and Enter, and Escape leaves the selection unchanged", async () => {
     const app = launch(sandbox, [], {}, 80, "full-access", {
       thinking: "medium",

@@ -53,7 +53,7 @@ describe("agent with MCP servers", () => {
 
   it("the default is search once there are more than ten tools", async () => {
     const { declared, agent } = await drive([{ text: "ok" }], { servers: { many: { command: process.execPath, args: [server, "many"] } } });
-    expect(agent.mcp.many).toEqual({ ok: true, toolCount: 12 });
+    expect(agent.mcp.many).toMatchObject({ ok: true, toolCount: 12 });
     expect(declared).toContain("tool_search");
     expect(declared.some((name) => name.startsWith("mcp__"))).toBe(false);
   });

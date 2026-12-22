@@ -27,8 +27,14 @@ const find = (connection: McpConnection, name: string): Tool => connection.tools
 describe("connecting", () => {
   it("lists the tools of a server under mcp__server__tool names", async () => {
     const connection = await connect({ fake: config() });
-    expect(connection.status.fake).toEqual({ ok: true, toolCount: 6 });
+    expect(connection.status.fake).toMatchObject({ ok: true, toolCount: 6 });
     expect(connection.tools.map((tool) => tool.name)).toContain("mcp__fake__echo");
+    expect(connection.status.fake!.tools).toEqual(connection.tools.map(({ name, description }) => ({ name, description })));
+  });
+
+  it("the status is in the order of the configuration, not of the answers", async () => {
+    const connection = await connect({ slow: config(), gone: { command: process.execPath, args: ["-e", ""] }, missing: { command: "/no/such/program" } });
+    expect(Object.keys(connection.status)).toEqual(["slow", "gone", "missing"]);
   });
 
   it("follows pagination", async () => {
@@ -281,7 +287,7 @@ describe("what comes back, exactly", () => {
 describe("a noisy or dying server", () => {
   it("blank lines, log output, notifications and requests from the server are ignored; answers still match their calls", async () => {
     const connection = await connect({ fake: config("noisy") });
-    expect(connection.status.fake).toEqual({ ok: true, toolCount: 6 });
+    expect(connection.status.fake).toMatchObject({ ok: true, toolCount: 6 });
     const echo = find(connection, "mcp__fake__echo");
     const answers = await Promise.all([echo.execute({ text: "a" }, context()), echo.execute({ text: "b" }, context())]);
     expect(answers.map((answer) => textOf(answer as never))).toEqual(["echo: a", "echo: b"]);

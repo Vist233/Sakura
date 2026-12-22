@@ -79,7 +79,7 @@ describe("screen", () => {
         picker: {
           title: "Resume",
           index: 0,
-          items: ["1970-01-01 00:00  abcdef12  fix bug"],
+          items: [{ name: "1970-01-01 00:00  abcdef12  fix bug" }],
         },
       }),
     );
@@ -87,6 +87,12 @@ describe("screen", () => {
     assert.match(text, /Resume/);
     assert.match(text, /› 1970-01-01 00:00 {2}abcdef12 {2}fix bug/);
     assert.ok(!text.includes("context left"));
+  });
+
+  it("the notes of a list stand in one column, and control characters in them do not reach the terminal", () => {
+    const items = [{ name: "a", note: "first\u001b[2J\nline" }, { name: "longer", note: "second" }, { name: "bare" }];
+    const rows = composeLive(base({ picker: { title: "T", index: 1, items } })).lines.map(stripAnsi);
+    assert.deepEqual(rows.slice(-3), ["  a       first line", "› longer  second", "  bare"]);
   });
 
   it("every line fits the width", () => {

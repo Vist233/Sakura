@@ -15,7 +15,7 @@ function recordingHost(): { host: CommandHost; calls: string[] } {
     fail: record("fail"),
     help: () => "HELP",
     status: async () => "STATUS",
-    models: () => "MODELS",
+    models: async () => record("models")(),
     switchModel: async (...args: unknown[]) => record("switchModel")(...args),
     thinking: async (...args: unknown[]) => record("thinking")(...args),
     permissions: record("permissions"),
@@ -30,7 +30,7 @@ function recordingHost(): { host: CommandHost; calls: string[] } {
     runPrompt: record("runPrompt"),
     diff: async () => record("diff")(),
     goal: async (...args: unknown[]) => record("goal")(...args),
-    mcp: () => "MCP",
+    mcp: async () => record("mcp")(),
     tasks: async (...args: unknown[]) => `TASKS ${JSON.stringify(args)}`,
     schedule: record("schedule"),
     exit: record("exit"),
@@ -80,6 +80,10 @@ describe("slash commands", () => {
     assert.equal(complete("/").length, COMMANDS.length);
   });
 
+  it("puts the command that was typed in full first, before longer names", () => {
+    for (const command of COMMANDS) assert.equal(complete(`/${command.name}`)[0]?.name, command.name);
+  });
+
   it("every command has a unique name and a usage that starts with its name", () => {
     const names = COMMANDS.flatMap((command) => [command.name, ...(command.aliases ?? [])]);
     assert.equal(new Set(names).size, names.length);
@@ -87,7 +91,7 @@ describe("slash commands", () => {
   });
 
   it("routes arguments to the host", async () => {
-    assert.deepEqual(await run("/model"), ["print MODELS"]);
+    assert.deepEqual(await run("/model"), ["models"]);
     assert.deepEqual(await run("/model deepseek"), ["switchModel deepseek undefined"]);
     assert.deepEqual(await run("/model opencode/deepseek-v4.1-flash"), ["switchModel opencode deepseek-v4.1-flash"]);
     assert.deepEqual(await run("/model opencode deepseek-v4.1-flash"), ["switchModel opencode deepseek-v4.1-flash"]);
@@ -140,7 +144,7 @@ describe("exact details of the commands", () => {
   });
 
   it("/model: a name alone, a name and a model after a space or a slash, and nothing shows the list", async () => {
-    assert.deepEqual(await run("/model"), ["print MODELS"]);
+    assert.deepEqual(await run("/model"), ["models"]);
     assert.deepEqual(await run("/model deepseek"), ["switchModel deepseek undefined"]);
     assert.deepEqual(await run("/model deepseek flash"), ["switchModel deepseek flash"]);
     assert.deepEqual(await run("/model deepseek/flash-2"), ["switchModel deepseek flash-2"]);

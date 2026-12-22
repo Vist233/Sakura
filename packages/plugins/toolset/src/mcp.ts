@@ -12,6 +12,8 @@ export interface McpServerConfig {
 export interface McpServerStatus {
   ok: boolean;
   toolCount: number;
+  /** Of a server that connected: its tools under the names the model sees. */
+  tools?: Array<{ name: string; description: string }>;
   error?: string;
 }
 
@@ -186,7 +188,7 @@ export async function connectMcp(servers: Record<string, McpServerConfig>, optio
         const connected = await connectOne(name, config, timeoutMs);
         rpcs.push(connected.rpc);
         tools.push(...connected.tools);
-        status[name] = { ok: true, toolCount: connected.tools.length };
+        status[name] = { ok: true, toolCount: connected.tools.length, tools: connected.tools.map(({ name, description }) => ({ name, description })) };
       } catch (error) {
         status[name] = { ok: false, toolCount: 0, error: error instanceof Error ? error.message : String(error) };
       }
@@ -197,7 +199,7 @@ export async function connectMcp(servers: Record<string, McpServerConfig>, optio
   tools.sort((left, right) => order.findIndex((name) => left.name.startsWith(`mcp__${name}__`)) - order.findIndex((name) => right.name.startsWith(`mcp__${name}__`)));
   return {
     tools,
-    status,
+    status: Object.fromEntries(order.map((name) => [name, status[name]!])),
     close: async () => {
       for (const rpc of rpcs) rpc.close();
     },

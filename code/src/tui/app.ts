@@ -5,7 +5,7 @@ import { pastedImagePath } from "../images.ts";
 import { complete } from "../slash-commands.ts";
 import type { SlashCommand } from "../slash-commands.ts";
 import { createController } from "../session-controller.ts";
-import type { ControllerDeps, StartOptions, Surface } from "../session-controller.ts";
+import type { ControllerDeps, Option, StartOptions, Surface } from "../session-controller.ts";
 import { formatStatusLine } from "../status-line.ts";
 import { createTranscript } from "../transcript.ts";
 import type { Block } from "../transcript.ts";
@@ -72,10 +72,12 @@ export async function runTui(options: TuiOptions): Promise<number> {
   const surface: Surface = {
     changed: () => schedulePaint(),
     pickSession(sessions) {
-      const rows = sessions.map((item) => `${new Date(item.updatedAt).toISOString().slice(0, 16).replace("T", " ")}  ${item.id.slice(0, 8)}  ${sessionLabel(item)}`);
+      const rows = sessions.map((item) => ({
+        name: `${new Date(item.updatedAt).toISOString().slice(0, 16).replace("T", " ")}  ${item.id.slice(0, 8)}  ${sessionLabel(item)}`,
+      }));
       return pick("Resume a session", rows, 0).then((index) => (index === undefined ? undefined : sessions[index]));
     },
-    pickThinking: (levels, current) => pick("Thinking", levels, Math.max(0, levels.indexOf(current!))).then((index) => (index === undefined ? undefined : levels[index])),
+    choose: pick,
     clearScreen() {
       stdout.write("\u001b[2J\u001b[3J\u001b[H");
       live.cleared();
@@ -101,7 +103,7 @@ export async function runTui(options: TuiOptions): Promise<number> {
     finish(0);
   }
 
-  function pick(title: string, items: readonly string[], index: number): Promise<number | undefined> {
+  function pick(title: string, items: readonly Option[], index: number): Promise<number | undefined> {
     return new Promise((resolve) => {
       picker = { title, items, index, resolve };
       schedulePaint();
@@ -110,8 +112,11 @@ export async function runTui(options: TuiOptions): Promise<number> {
 
   // ----- painting -----
 
+  let popupFor = ""; // the text the selected row belongs to: other text starts at its first row
   const popupCommands = (): SlashCommand[] => {
     const value = editor.value();
+    if (value !== popupFor) popupIndex = 0;
+    popupFor = value;
     return picker || value === popupDismissedFor ? [] : complete(value);
   };
 
@@ -188,8 +193,12 @@ export async function runTui(options: TuiOptions): Promise<number> {
 
   function submitLine(mode: "steer" | "queue") {
     let text = editor.value();
-    const commands = popupCommands();
-    if (commands.length > 0 && text !== `/${commands[popupIndex]!.name}`) text = `/${commands[popupIndex]!.name}`;
+    const selected = popupCommands()[popupIndex];
+    if (selected?.needsArgument) {
+      editor.set(`/${selected.name} `);
+      return showHint(selected.usage);
+    }
+    if (selected) text = `/${selected.name}`;
     if (text.trim() === "") return;
     const typed = text === editor.value();
     const toSend = typed ? editor.expanded() : text;
@@ -229,7 +238,6 @@ export async function runTui(options: TuiOptions): Promise<number> {
       if (commands.length === 0) void controller.cyclePermissions().catch((error: Error) => showHint(error.message));
       return;
     }
-    if (action !== "none") popupIndex = action === "tab" ? popupIndex : 0;
     if (action === "submit") submitLine("steer");
     else if (action === "tab") {
       if (commands.length > 0) editor.set(`/${commands[popupIndex]!.name} `);

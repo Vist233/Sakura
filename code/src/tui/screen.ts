@@ -1,6 +1,7 @@
 // What the live area looks like for a given state: progress above, the prompt box, the status line and a popup under it.
 // Pure: state in, lines and cursor position out.
-import { createPalette, plainTerminalLine, truncate, wrapAnsi } from "../ansi.ts";
+import { createPalette, plainTerminalLine, stripAnsi, truncate, wrapAnsi } from "../ansi.ts";
+import type { Option } from "../session-controller.ts";
 import type { SlashCommand } from "../slash-commands.ts";
 import type { PendingMessage } from "../run-driver.ts";
 import type { ToolBlock } from "../transcript.ts";
@@ -13,7 +14,7 @@ const PROMPT = "› ";
 
 export interface PickerState {
   title: string;
-  items: readonly string[];
+  items: readonly Option[];
   index: number;
 }
 
@@ -92,10 +93,12 @@ export function composeLive(state: ScreenState): LiveView {
     const { picker } = state;
     lines.push(pal.dim("─".repeat(width)));
     lines.push(pal.bold(picker.title) + pal.dim("  ↑/↓ choose · Enter select · Esc cancel"));
+    const column = Math.max(...picker.items.filter((item) => item.note).map((item) => item.name.length));
     const first = Math.max(0, Math.min(picker.index - 3, picker.items.length - 8));
     for (let index = first; index < Math.min(picker.items.length, first + 8); index += 1) {
-      const item = picker.items[index]!;
-      const row = `${index === picker.index ? "›" : " "} ${item}`;
+      const { name, note } = picker.items[index]!;
+      const text = note ? `${name.padEnd(column)}  ${note}` : name;
+      const row = `${index === picker.index ? "›" : " "} ${plainTerminalLine(stripAnsi(text).replace(/\s/g, " "))}`;
       lines.push(truncate(index === picker.index ? pal.cyan(row) : row, width));
     }
     return { lines, cursor: { row: lines.length - 1, col: 0 } };
