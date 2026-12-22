@@ -65,7 +65,8 @@ export function readOnlyPaths(cwd: string): string[] {
   return paths;
 }
 
-const SECRET_ENV_PATTERN = /(?:_API_KEY|_ACCESS_KEY|_SECRET|_TOKEN|_PASSWORD|_PRIVATE_KEY|^API_KEY$|^GH_TOKEN$|^GITHUB_TOKEN$|^NPM_TOKEN$|^SSH_AUTH_SOCK$|^SSH_AGENT_PID$|^GPG_AGENT_INFO$)/i;
+// Judged by the words of the name (a part between underscores). A secret under a name that does not say so, for example inside DATABASE_URL, is not found.
+const SECRET_ENV_PATTERN = /(?:^|_)(?:[A-Z]*KEYS?|SECRETS?|[A-Z]*TOKEN|[A-Z]*PASSWORD|PASS|PASSWD|PASSPHRASE|CREDENTIALS?|AUTH|COOKIES?)(?:_|\d|$)|_PWD$|^SSH_AGENT_PID$|^GPG_AGENT_INFO$/i;
 
 /** Canonicalize a path even when leaf segments do not exist yet (resolves the deepest existing ancestor through symlinks like /var -> /private/var). */
 export function canonicalPath(path: string): string {
