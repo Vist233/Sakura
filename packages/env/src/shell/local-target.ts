@@ -1,5 +1,5 @@
 // This machine as a target of the shell module: a detached bash per command, files in a directory, signals to a process group.
-import { execFileSync, spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync, writeFileSync } from "node:fs";
 import { open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -32,13 +32,16 @@ export const localFacts = {
     }
   },
   startTime(pid: number): string | undefined {
-    if (!(pid > 1)) return undefined;
-    try {
-      // the text of `lstart` follows the time zone and the language of whoever asks: every session must read the same one
-      return execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, TZ: "UTC", LC_ALL: "C" } }).trim() || undefined;
-    } catch {
-      return undefined;
-    }
+    return localFacts.startTimes([pid]).get(pid);
+  },
+  /** Of many processes at once. Each question to the system starts a program, so a list asks once and not for every process. */
+  startTimes(pids: readonly number[]): Map<number, string> {
+    const asked = pids.filter((pid) => pid > 1);
+    if (asked.length === 0) return new Map();
+    // the text of `lstart` follows the time zone and the language of whoever asks: every session must read the same one
+    const { stdout } = spawnSync("ps", ["-o", "pid=,lstart=", "-p", asked.join(",")], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, TZ: "UTC", LC_ALL: "C" } });
+    const found = [...(stdout ?? "").matchAll(/^\s*(\d+)\s+(\S.*?)\s*$/gm)];
+    return new Map(found.map(([, pid, started]) => [Number(pid), started as string]));
   },
 };
 

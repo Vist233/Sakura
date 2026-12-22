@@ -2,7 +2,7 @@
 // measured, so that only a change that makes something an order of magnitude worse fails. `npm run test:perf` in code/, and the release tier.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -70,6 +70,53 @@ describe("speed and memory of the program", () => {
     assert.equal(code, 0);
     report(`200 commands: ${seconds.toFixed(1)} s, peak ${peakMb.toFixed(0)} MB`);
     assert.ok(seconds < 120, `${seconds.toFixed(1)} s for 200 commands`);
+    assert.ok(peakMb < 400, `${peakMb.toFixed(0)} MB`);
+  });
+
+  it("200 commands left running in the background do not slow the next start of that conversation down", async () => {
+    const script = join(root, "again.json");
+    writeFileSync(script, JSON.stringify([{ text: "hello" }]));
+    await run(["exec", "--yolo", "--no-browser", "hi"], script);
+    const id = readdirSync(join(root, "home", ".sakura", "sessions"))
+      .find((name) => name.endsWith(".jsonl"))!
+      .slice(0, -".jsonl".length);
+    const resumed = async () => {
+      const times: number[] = [];
+      for (let i = 0; i < 3; i++) {
+        const { seconds, code } = await run(["exec", "--resume", id, "--yolo", "--no-browser", "hi"], script);
+        assert.equal(code, 0);
+        times.push(seconds);
+      }
+      return Math.min(...times);
+    };
+    const before = await resumed();
+    const pids: number[] = [];
+    try {
+      for (let i = 0; i < 200; i++) {
+        const pid = spawn("sleep", ["300"], { detached: true, stdio: "ignore" }).pid as number;
+        pids.push(pid);
+        const startTime = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", env: { ...process.env, TZ: "UTC", LC_ALL: "C" } }).stdout.trim();
+        const directory = join(root, "jobs", id, `left${i}`);
+        mkdirSync(directory, { recursive: true });
+        const record = { id: `left${i}`, pid, command: "sleep 300", cwd: "/", startedAt: new Date().toISOString(), startTime, kind: "background", output: "", owner: "" };
+        writeFileSync(join(directory, "meta.json"), JSON.stringify(record));
+      }
+      const after = await resumed();
+      report(`resume: ${before.toFixed(2)} s, with 200 commands left running ${after.toFixed(2)} s`);
+      assert.ok(after < before * 2 + 0.2, `${after.toFixed(2)} s, ${before.toFixed(2)} s without them`);
+    } finally {
+      for (const pid of pids) process.kill(-pid, "SIGKILL");
+    }
+  });
+
+  it("200 sub-agents at the same time: all of them report, and the memory stays under 400 MB", async () => {
+    const script = join(root, "agents.json");
+    const calls = Array.from({ length: 200 }, (_, n) => ({ name: "delegate", args: { message: `task ${n}`, background: true } }));
+    writeFileSync(script, JSON.stringify([{ toolCalls: calls }, ...Array.from({ length: 600 }, () => ({ text: "done" }))]));
+    const { seconds, peakMb, code } = await run(["exec", "--yolo", "--no-browser", "go"], script);
+    assert.equal(code, 0);
+    report(`200 sub-agents: ${seconds.toFixed(1)} s, peak ${peakMb.toFixed(0)} MB`);
+    assert.ok(seconds < 30, `${seconds.toFixed(1)} s`);
     assert.ok(peakMb < 400, `${peakMb.toFixed(0)} MB`);
   });
 

@@ -50,8 +50,8 @@ async function stillRunning(machine: Machine, record: JobRecord): Promise<boolea
 }
 
 /** The same, for this machine, at once: the status bar of Sakura Code must not wait. */
-function stillRunningHere(record: JobRecord): boolean {
-  if (localFacts.isAlive(record.pid)) return !record.startTime || localFacts.startTime(record.pid) === record.startTime;
+function stillRunningHere(record: JobRecord, startTimes: Map<number, string>): boolean {
+  if (localFacts.isAlive(record.pid)) return !record.startTime || startTimes.get(record.pid) === record.startTime;
   return localFacts.groupAlive(record.pid);
 }
 
@@ -103,7 +103,7 @@ function beyondAndOld<T extends { age: number }>(entries: T[]): T[] {
 /** The background tasks of a directory on this machine (what Sakura Code lists). */
 export function listJobs(jobsDir: string): JobInfo[] {
   // synchronous on purpose: a status bar must not wait; a directory of a few small files is read
-  const jobs: JobInfo[] = [];
+  const found: Array<Omit<JobInfo, "running">> = [];
   let ids: string[] = [];
   try {
     ids = readdirSync(jobsDir, { withFileTypes: true })
@@ -126,8 +126,10 @@ export function listJobs(jobsDir: string): JobInfo[] {
       const code = Number(readFileSync(endFile, "utf8"));
       if (Number.isFinite(code)) exitCode = code;
     }
-    jobs.push({ ...record, owner: record.owner ?? "", running: stillRunningHere(record), ...(exitCode !== undefined ? { exitCode } : {}) });
+    found.push({ ...record, owner: record.owner ?? "", ...(exitCode !== undefined ? { exitCode } : {}) });
   }
+  const startTimes = localFacts.startTimes(found.map(({ pid }) => pid).filter(localFacts.isAlive));
+  const jobs = found.map((job) => ({ ...job, running: stillRunningHere(job, startTimes) }));
   return jobs.sort((a, b) => a.startedAt.localeCompare(b.startedAt));
 }
 

@@ -843,6 +843,13 @@ const MUTATIONS = [
     tests: ["packages/plugins/agents/test/interleaving.test.ts"],
   },
   {
+    id: "TASKS-1 the list of tasks starts a program for every living one: 200 left running make the start five times slower",
+    file: "packages/env/src/shell/jobs.ts",
+    from: "startTimes.get(record.pid) === record.startTime",
+    to: "localFacts.startTime(record.pid) === record.startTime",
+    tests: ["packages/env/test/shell/many-tasks.test.ts"],
+  },
+  {
     id: "SUB-1 the run ends while a sub-agent still works: its report waits for the next message, and exec throws the work away",
     file: "code/src/sub-agents.ts",
     from: "(!working && !ended)) return result;",
