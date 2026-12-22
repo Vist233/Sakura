@@ -235,6 +235,9 @@ describe.skipIf(!available)("ssh environment against a real sshd", () => {
     env.spawn("sleep 44.1", {});
     await waitFor(async () => (await remoteCount(other.env, "sleep 44.1")) === 1, "the command");
     await env.dispose();
+    // the shell that starts a command has its text in its own command line and lives a moment longer: it is counted too until it ends
+    await waitFor(async () => (await remoteCount(other.env, "sleep 44.1")) === 1, "the starting shell to end");
+    await new Promise((resolve) => setTimeout(resolve, 500));
     expect(await remoteCount(other.env, "sleep 44.1")).toBe(1);
     await other.env.exec("pkill -f 'sleep 44[.]1'", {}); // the pattern does not match its own text, which is part of the command line that runs it
     await waitFor(async () => (await remoteCount(other.env, "sleep 44.1")) === 0, "the command to be stopped");

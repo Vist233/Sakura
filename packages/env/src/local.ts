@@ -34,7 +34,6 @@ function stopAllGroups(): void {
 }
 
 function trackGroup(pid: number, startTime?: string): void {
-  hookExit();
   liveGroups.set(pid, startTime);
 }
 function untrackGroup(pid: number): void {
@@ -143,14 +142,16 @@ export function createLocalEnvironment(cwd: string, options: LocalOptions = {}):
 
   const commandsOf = (on: typeof shell): Pick<Environment, "exec" | "spawn"> => ({
     spawn: (command, options) => on.spawn(command, { ...(options.cwd ? { cwd: resolvePath(options.cwd) } : {}), ...(options.signal ? { signal: options.signal } : {}) }),
-    exec: async (command, options) =>
-      on.exec(command, {
+    exec: async (command, options) => {
+      hookExit(); // before the command is started: a signal that comes while it is being started must find the hook
+      return on.exec(command, {
         ...(options.cwd ? { cwd: resolvePath(options.cwd) } : {}),
         ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
         ...(options.onTimeout ? { onTimeout: options.onTimeout } : {}),
         ...(options.signal ? { signal: options.signal } : {}),
         ...(options.onOutput ? { onOutput: options.onOutput } : {}),
-      }),
+      });
+    },
   });
 
   const environment: ShellEnvironment = {

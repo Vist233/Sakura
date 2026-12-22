@@ -5,7 +5,7 @@
 //   MUTATION_FILTER=BUG-A node scripts/mutate.mjs   only ids containing the filter
 // The source file is always restored, also when the run is interrupted.
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { stripVTControlCharacters } from "node:util";
 
 const MUTATIONS = [
@@ -819,8 +819,14 @@ const MUTATIONS = [
     file: "packages/env/src/local.ts",
     from: "await makeDirectories(dirname(target));",
     to: "await mkdir(dirname(target), { recursive: true });",
-    tests: ["packages/env/test/local-gaps.test.ts"],
-    needs: "proc",
+    tests: ["packages/env/test/make-directories.test.ts"],
+  },
+  {
+    id: "SHELL-21 a signal while the first command is being started leaves it running",
+    file: "packages/env/src/local.ts",
+    from: "      hookExit(); // before",
+    to: "      setTimeout(hookExit, 0); // before",
+    tests: ["packages/env/test/exit-cleanup.test.ts"],
   },
 ];
 
@@ -838,8 +844,8 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
   });
 }
 
-// the tests of some rules run only where the OS sandbox works (not in most containers) or where there is a /proc (Linux): elsewhere the rule is said to be skipped, and in CI that is a failure
-const here = { sandbox: (await import("../packages/env/src/index.ts")).isLocalSandboxAvailable(), proc: existsSync("/proc/self") };
+// the tests of some rules run only where the OS sandbox works (not in most containers): there the rule is said to be skipped, and in CI that is a failure
+const here = { sandbox: (await import("../packages/env/src/index.ts")).isLocalSandboxAvailable() };
 
 const rows = [];
 for (const mutation of selected) {
@@ -875,5 +881,5 @@ for (const mutation of selected) {
 for (const [id, outcome] of rows) console.log(`${outcome.padEnd(10)} ${id}`);
 const skipped = rows.filter(([, outcome]) => outcome === "SKIP").length;
 const bad = rows.filter(([, outcome]) => outcome !== "caught").length - (process.env.CI ? 0 : skipped);
-console.log(`${rows.filter(([, outcome]) => outcome === "caught").length} of ${rows.length} caught${skipped ? `, ${skipped} skipped (no OS sandbox or no /proc here)` : ""}`);
+console.log(`${rows.filter(([, outcome]) => outcome === "caught").length} of ${rows.length} caught${skipped ? `, ${skipped} skipped (no OS sandbox here)` : ""}`);
 process.exit(bad === 0 ? 0 : 1);
