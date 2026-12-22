@@ -7,7 +7,7 @@ import { createController } from "./session-controller.ts";
 import type { ControllerDeps, Surface } from "./session-controller.ts";
 import { createTranscript, textOf } from "./transcript.ts";
 import { renderBlock, toolHeadline } from "./tui/transcript-view.ts";
-import type { Event, RunResult } from "./framework.ts";
+import type { Agent, Event, RunResult } from "./framework.ts";
 import type { PermissionName } from "./permissions.ts";
 
 export interface Writer {
@@ -54,6 +54,15 @@ export function exitCodeFor(result: RunResult): number {
   return 1;
 }
 
+const USAGE_FIELDS = ["input", "output", "cacheRead", "cacheWrite"] as const;
+
+/** What the sub-agents of the conversation have spent so far. */
+async function subAgentUsage(agent: Agent | undefined): Promise<Record<(typeof USAGE_FIELDS)[number], number>> {
+  const total = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  for (const entry of (await agent?.log.branch()) ?? []) if (entry.type === "usage" && entry.kind === "sub_agent") for (const key of USAGE_FIELDS) total[key] += entry.usage[key];
+  return total;
+}
+
 export async function runExec(options: ExecOptions, deps: ExecDeps): Promise<number> {
   const transcript = createTranscript();
   // a one-shot run ends with its answer, so nothing could wake it later
@@ -82,12 +91,12 @@ export async function runExec(options: ExecOptions, deps: ExecDeps): Promise<num
     deps.stdout.write(`${JSON.stringify({ type: "session", id: meta?.id, provider: info.provider, model: info.model, cwd: info.cwd, permissions: info.permissions, redaction: info.redaction })}\n`);
 
   let finalMessage = "";
-  // what the replies of this run cost, as the provider reported it (for scripts and benchmarks that count tokens)
+  // what the replies of this run and of its sub-agents cost, as the provider reported it (for scripts and benchmarks that count tokens)
   const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, turns: 0 };
   controller.driver.onEvent((event: Event) => {
     if (options.json) deps.stdout.write(`${JSON.stringify(event)}\n`);
     if (event.type === "message_end" && event.message.role === "assistant" && event.message.usage) {
-      for (const key of ["input", "output", "cacheRead", "cacheWrite"] as const) usage[key] += event.message.usage[key];
+      for (const key of USAGE_FIELDS) usage[key] += event.message.usage[key];
       usage.turns += 1;
     }
     if (event.type === "message_end" && event.message.role === "assistant") {
@@ -106,6 +115,7 @@ export async function runExec(options: ExecOptions, deps: ExecDeps): Promise<num
     }
   });
 
+  const before = await subAgentUsage(controller.current()?.agent);
   let result: RunResult;
   try {
     result = await controller.runPrompt(options.prompt);
@@ -114,6 +124,8 @@ export async function runExec(options: ExecOptions, deps: ExecDeps): Promise<num
   }
 
   try {
+    const after = await subAgentUsage(controller.current()?.agent);
+    for (const key of USAGE_FIELDS) usage[key] += after[key] - before[key];
     if (options.json) deps.stdout.write(`${JSON.stringify({ type: "result", ...result, finalMessage, usage })}\n`);
     else if (finalMessage !== "") {
       const text = options.render ? renderMarkdown(finalMessage, { width: Math.min(deps.stdout.columns ?? 100, 120), color: options.color }).join("\n") : finalMessage;

@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { ConfigError, parseConfig, resolveSettings, emptyFileConfig, configDirectory } from "../src/config.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ConfigError, parseConfig, resolveSettings, emptyFileConfig, configDirectory, withModelFile } from "../src/config.ts";
 import { buildModelConfig, chooseProvider } from "../src/providers.ts";
 
 const sample = `
@@ -132,5 +135,50 @@ describe("the bench profile (packages/evals/tbench/config.toml)", () => {
     assert.equal(settings.redaction, false);
     assert.equal(settings.thinking, "medium");
     assert.equal(settings.timeLimitSeconds, undefined);
+  });
+});
+
+describe("model.json", () => {
+  const load = (content: string | undefined, toml = "") => {
+    const dir = mkdtempSync(join(tmpdir(), "model-json-"));
+    try {
+      if (content !== undefined) writeFileSync(join(dir, "model.json"), content);
+      return withModelFile(parseConfig(toml), join(dir, "model.json"));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const minimal = '{ "base_url": "http://x/v1", "model": "m" }';
+
+  it("needs an address and a model, and is then what is used, over the config file", () => {
+    const settings = resolveSettings({ file: load(minimal, 'provider = "deepseek"\nmodel = "deepseek-other"\nmemory = false\n'), env: {} });
+    assert.equal(settings.provider, "custom");
+    assert.equal(settings.model, undefined, "the model named for another provider is not sent to this one");
+    assert.equal(settings.memory, false, "the other settings of the config file stay");
+    assert.deepEqual(settings.providers.custom, { baseUrl: "http://x/v1", model: "m", keyEnv: "SAKURA_API_KEY", contextWindow: 128_000 });
+  });
+
+  it("can name a variable that already has the key, and the environment and flags win over it", () => {
+    const file = load('{ "base_url": "http://x/v1", "model": "m", "key_env": "MINE", "context_window": 1000 }');
+    assert.equal(file.providers.custom!.keyEnv, "MINE");
+    assert.equal(resolveSettings({ file, env: { SAKURA_BASE_URL: "http://y", SAKURA_MODEL: "n" } }).provider, "env");
+    assert.equal(resolveSettings({ file, env: {}, flags: { provider: "openai" } }).provider, "openai");
+  });
+
+  it("without the file nothing changes, and a wrong one says what is wrong", () => {
+    assert.deepEqual(load(undefined), emptyFileConfig());
+    for (const [content, message] of [
+      ["{", /model\.json/],
+      ["null", /must be a table/],
+      ["[]", /must be a table/],
+      ['{ "model": "m" }', /needs base_url/],
+      ['{ "base_url": "x", "model": "m", "headers": null }', /must be a table/],
+      ['{ "base_url": "x", "model": "m", "api_key": "k" }', /SAKURA_API_KEY/],
+    ] as const)
+      assert.throws(
+        () => load(content),
+        (error: unknown) => error instanceof ConfigError && message.test(error.message),
+        content,
+      );
   });
 });

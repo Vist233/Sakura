@@ -90,8 +90,8 @@ const MUTATIONS = [
   {
     id: "LOCK-6 the session takes over a stale lock by overwriting it (the old way)",
     file: "packages/session/src/file-log.ts",
-    from: "const held = await takeLock(lockPath, mine, ({ body }) => {",
-    to: 'const held = await (async (p: string, m: string, s: (l: { body: string }) => boolean) => { const { readFile, writeFile, open } = await import("node:fs/promises"); try { const h = await open(p, "wx"); await h.writeFile(m); await h.close(); return { taken: true as const }; } catch { const b = await readFile(p, "utf8").catch(() => ""); if (!s({ body: b })) return { taken: false as const, holder: b }; await writeFile(p, m); return { taken: true as const }; } })(lockPath, mine, ({ body }) => {',
+    from: "const held = await takeLock(lockPath, mine, ({ body, mtimeMs }) => {",
+    to: 'const held = await (async (p: string, m: string, s: (l: { body: string; mtimeMs: number }) => boolean) => { const { readFile, writeFile, open } = await import("node:fs/promises"); try { const h = await open(p, "wx"); await h.writeFile(m); await h.close(); return { taken: true as const }; } catch { const b = await readFile(p, "utf8").catch(() => ""); if (!s({ body: b, mtimeMs: 0 })) return { taken: false as const, holder: b }; await writeFile(p, m); return { taken: true as const }; } })(lockPath, mine, ({ body, mtimeMs }) => {',
     tests: ["packages/session/test/file-lock.test.ts"],
   },
   {
@@ -575,22 +575,22 @@ const MUTATIONS = [
   {
     id: "AGENTS-1 concurrent delegates bypass maxRunning after await openLog",
     file: "packages/plugins/agents/src/index.ts",
-    from: '} while (!childLog);\n        // Re-check after await: concurrent delegates may have filled the slots, or the parent may have aborted.\n        if (input.background !== true && signal.aborted) return text("Cancelled before sub-agent started.", true);\n        if (registry.size >= maxRegistered) return text(`There are already ${maxRegistered} sub-agents. Reuse one with "to", or stop ones you no longer need.`, true);\n        if (running(registry) >= maxRunning) return text(`Too many sub-agents are running (${maxRunning}). Wait for one to finish or stop one.`, true);',
-    to: '} while (!childLog);\n        if (input.background !== true && signal.aborted) return text("Cancelled before sub-agent started.", true);',
+    from: '} while (!childLog);\n        // Re-check after await: concurrent delegates may have filled the slots, or the run may have been cancelled (then nothing starts, in the background either).\n        if (signal.aborted) return text("Cancelled before sub-agent started.", true);\n        if (registry.size >= maxRegistered) return text(`There are already ${maxRegistered} sub-agents. Reuse one with "to", or stop ones you no longer need.`, true);\n        if (running(registry) >= maxRunning) return text(`Too many sub-agents are running (${maxRunning}). Wait for one to finish or stop one.`, true);',
+    to: '} while (!childLog);\n        if (signal.aborted) return text("Cancelled before sub-agent started.", true);',
     tests: ["packages/plugins/agents/test/interleaving.test.ts"],
   },
   {
     id: "AGENTS-2 parent abort during openLog leaves a foreground sub-agent running",
     file: "packages/plugins/agents/src/index.ts",
-    from: '        // Re-check after await: concurrent delegates may have filled the slots, or the parent may have aborted.\n        if (input.background !== true && signal.aborted) return text("Cancelled before sub-agent started.", true);',
+    from: '        // Re-check after await: concurrent delegates may have filled the slots, or the run may have been cancelled (then nothing starts, in the background either).\n        if (signal.aborted) return text("Cancelled before sub-agent started.", true);',
     to: "        // Re-check after await",
     tests: ["packages/plugins/agents/test/interleaving.test.ts"],
   },
   {
     id: "AGENTS-3 closing the agent leaves its sub-agents running",
     file: "packages/plugins/agents/src/index.ts",
-    from: "for (const child of ending) stop(child);\n      await Promise.all(ending.map((child) => child.done));",
-    to: "void ending;",
+    from: "closed = true;\n      await stopAll();",
+    to: "closed = true;",
     tests: ["packages/agent/test/sub-agent-lifecycle.test.ts"],
   },
   {
@@ -835,10 +835,81 @@ const MUTATIONS = [
     to: "void mtimeMs;",
     tests: ["packages/session/test/file-lock.test.ts"],
   },
+  {
+    id: "AGENTS-17 a background sub-agent starts although the run was cancelled",
+    file: "packages/plugins/agents/src/index.ts",
+    from: "the background either).\n        if (signal.aborted)",
+    to: "the background either).\n        if (input.background !== true && signal.aborted)",
+    tests: ["packages/plugins/agents/test/interleaving.test.ts"],
+  },
+  {
+    id: "SUB-1 the run ends while a sub-agent still works: its report waits for the next message, and exec throws the work away",
+    file: "code/src/sub-agents.ts",
+    from: "(!working && !ended)) return result;",
+    to: "working || !ended || ended) return result;",
+    tests: ["code/test/sub-agents.test.ts"],
+    runner: "node",
+  },
+  {
+    id: "SUB-2 a cancel leaves the background sub-agents working",
+    file: "code/src/sub-agents.ts",
+    from: "if (cancelled) {\n          await agent.stopSubAgents();",
+    to: "if (cancelled) {",
+    tests: ["code/test/sub-agents.test.ts"],
+    runner: "node",
+  },
+  {
+    id: "SUB-3 the wait for sub-agents is not counted in the time limit",
+    file: "code/src/sub-agents.ts",
+    from: "if (msLeft() <= 0) return false;",
+    to: "",
+    tests: ["code/test/sub-agents.test.ts"],
+    runner: "node",
+  },
+  {
+    id: "SUB-4 sub-agents are limited in number",
+    file: "code/src/agent-session.ts",
+    from: "subAgents: { ...UNLIMITED, ",
+    to: "subAgents: { ",
+    tests: ["code/test/sub-agents.test.ts"],
+    runner: "node",
+  },
+  {
+    id: "SUB-5 sub-agents get the plugins of the screen: the agent's own live output goes to them",
+    file: "code/src/agent-session.ts",
+    from: "[...SUB_AGENTS_START_WITHOUT, ...ofThisConversation]",
+    to: "SUB_AGENTS_START_WITHOUT",
+    tests: ["code/test/sub-agents.test.ts"],
+    runner: "node",
+  },
+  {
+    id: "WAKE-1 a command that asked to wake the agent starts a run that nobody sees",
+    file: "code/src/agent-session.ts",
+    from: "    wake: false,\n",
+    to: "",
+    tests: ["code/test/sub-agents.test.ts"],
+    runner: "node",
+  },
+  {
+    id: "CONFIG-3 the model named for another provider is sent to the endpoint of model.json",
+    file: "code/src/config.ts",
+    from: "return { ...rest, provider: MODEL_FILE_PROVIDER",
+    to: "return { ...config, provider: MODEL_FILE_PROVIDER",
+    tests: ["code/test/config.test.ts"],
+    runner: "node",
+  },
 ];
 
 const filter = process.env.MUTATION_FILTER ?? "";
 const selected = MUTATIONS.filter((mutation) => mutation.id.includes(filter));
+/** `--check`: only whether each mutation still fits the source it changes. It takes a moment, so the commit tier can tell before CI does. */
+if (process.argv.includes("--check")) {
+  const lost = selected.filter(({ file, from }) => readFileSync(file, "utf8").split(from).length !== 2);
+  for (const { id, file } of lost) console.log(`NOT APPLIED ${id} (${file})`);
+  console.log(`${selected.length - lost.length} of ${selected.length} mutations fit the source`);
+  process.exit(lost.length === 0 ? 0 : 1);
+}
+
 let restore;
 const restoreNow = () => {
   if (restore) restore();

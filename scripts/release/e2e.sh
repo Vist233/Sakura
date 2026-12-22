@@ -1,7 +1,7 @@
 #!/bin/bash
 # End to end with the REAL CLI and a REAL model: real bash, real processes, a real pseudo-terminal, real containers. One script for the release:
-#   mech   s1-s16: what the framework must do (state between commands, limits, output, background tasks, signals, time limit, --docker, pictures, the browser kept,
-#          the terminal screen, --sandbox, memory consolidation)
+#   mech   s1-s17: what the framework must do (state between commands, limits, output, background tasks, signals, time limit, --docker, pictures, the browser kept,
+#          the terminal screen, --sandbox, memory consolidation, model.json and background sub-agents)
 #   tasks  t1-t8: everyday work a person gives a coding agent (write and test, fix a bug, rename, read-only, AGENTS.md, resume, a big file, git)
 # Every check reads files, processes or tool output, never whether the model's words sound right. Evidence stays in $E2E_DIR/ev/<name>/.
 #   bash scripts/release/e2e.sh                 everything (mech, then tasks)
@@ -174,6 +174,16 @@ J
   lines=$(wc -l < $md/MEMORY.md | tr -d ' ')
   if [ $code = 0 ] && [ "$lines" -lt 185 ] && grep -qi sqlite $md/MEMORY.md && [ ! -e $md/.consolidate.lock ]; then res PASS s16 "consolidated by the real model: 185 -> $lines lines, the new fact kept, no lock left"; else res FAIL s16 "drive exit $code, $lines lines; see $E and $md"; fi; }
 
+# S17: only a model.json; three sub-agents in the background; exec ends when they have reported, with an answer made from the reports
+s17() { setup s17-sub-agents
+  mkdir -p $E/home
+  if [ $P = e2e ]; then b=$E2E_BASE_URL; m=$E2E_MODEL; k=$KEY_ENV; c=${E2E_COMPAT:-openai}; else b=https://api.deepseek.com; m=deepseek-flash; k=DEEPSEEK_API_KEY; c=deepseek-flash; fi
+  echo "{ \"base_url\": \"$b\", \"model\": \"$m\", \"key_env\": \"$k\", \"compat\": \"$c\" }" > $E/home/model.json
+  for i in 1 2 3; do echo "the word is WORD$((i * 1111))" > $W/note$i.txt; done
+  (cd $W && HOME=$E/h SAKURA_HOME=$E/home SAKURA_JOBS_DIR=$J node $CLI exec --yolo --no-browser --json "Start three sub-agents with your delegate tool, all in the background (background: true). Sub-agent N (1, 2, 3) runs 'sleep 5' with bash and then reads note N (note1.txt, note2.txt, note3.txt) and reports the word in it. Do not read the notes yourself and do not wait with agent_view: right after starting them say that you wait. When all reports have come, reply with the three words.") > $E/events.jsonl 2> $E/err.txt; code=$?
+  last=$(tail -1 $E/events.jsonl); files=$(ls $E/home/sessions/*/agents/*.jsonl 2>/dev/null | wc -l | tr -d ' ')
+  if [ $code = 0 ] && [ "$files" = 3 ] && echo "$last" | grep -q WORD1111 && echo "$last" | grep -q WORD2222 && echo "$last" | grep -q WORD3333; then res PASS s17 "three background sub-agents reported in the same run; the model came from model.json"; else res FAIL s17 "exit $code, $files sub-agents; see $E/events.jsonl"; fi; }
+
 # ---- tasks
 t1() { tsetup t1-write-and-test-$RUN
   trun "Create fizz.py with a function fizzbuzz(n) that returns a list of strings for 1..n (Fizz for multiples of 3, Buzz for 5, FizzBuzz for both), and test_fizz.py with unittest tests for it. Run the tests with python3 -m unittest -q and tell me the result."
@@ -237,7 +247,7 @@ t8() { tsetup t8-git-$RUN
   if [ "$(cd $W && git log --oneline 2>/dev/null | wc -l | tr -d ' ')" = 1 ] && (cd $W && git log -1 --format=%s | grep -q first); then res PASS t8 "one commit named first"; else res FAIL t8 "see $E"; fi; }
 
 
-MECH="s1 s2 s3 s4 s5 s6 s7 s8 s10 s11 s12 s13 s14 s15 s16 s9"
+MECH="s1 s2 s3 s4 s5 s6 s7 s8 s10 s11 s12 s13 s14 s15 s16 s17 s9"
 TASKS="t1 t2 t3 t4 t5 t6 t7 t8"
 if [ $# -eq 0 ]; then set -- mech tasks; fi
 REPEAT=${REPEAT:-1}

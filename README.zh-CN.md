@@ -59,7 +59,7 @@ try {
 }
 ```
 
-- `model` 可以是上面这样的模型配置，也可以是你自己实现的 `LlmClient`。任何支持流式输出和工具调用的 OpenAI 风格 Chat Completions 接口都可以用；不同供应商之间的差异由 `compatPresets` 处理。
+- `model` 可以是上面这样的模型配置，也可以是你自己实现的 `LlmClient`。任何支持流式输出和工具调用的 OpenAI 风格 Chat Completions 接口都可以用；不同供应商之间的差异由 `compatPresets` 处理。Agent 在代码里定义：库不读取任何模型相关的环境变量，也不读配置文件（那是 [Sakura Code](code/README.md) 这个程序做的事）。
 - 默认 Agent 带 `read`、`write`、`edit`、`bash` 四个工具，会加载 `AGENTS.md`，上下文快满时自动压缩，回复被截断或为空时自动恢复。
 - 传入 `sessionFile`，会话就保存在磁盘上；要续接，用同一个文件创建 Agent，然后不带 prompt 调用 `agent.run()`。
 - 一定要调用 `agent.close()`。它会停止还在后台运行的命令，释放会话文件，并关闭执行环境。

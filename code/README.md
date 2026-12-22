@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-**sakuracode is an open-source terminal coding agent (a command-line AI coding assistant).** It reads and edits your code, runs shell commands and tests, and works toward a goal on its own, using any model endpoint that speaks Chat Completions (you choose it in a config file; OpenAI, Anthropic and DeepSeek are built in). Every tool call is checked by an automatic review before it runs. It is built on the [Sakura agent framework](../README.md) (npm package `sakura-agent`) and is similar in use to OpenAI Codex CLI and Claude Code.
+**sakuracode is an open-source terminal coding agent (a command-line AI coding assistant).** It reads and edits your code, runs shell commands and tests, and works toward a goal on its own, using any model endpoint that speaks Chat Completions (you choose it with environment variables or a `model.json`; OpenAI, Anthropic and DeepSeek are built in). Every tool call is checked by an automatic review before it runs. It is built on the [Sakura agent framework](../README.md) (npm package `sakura-agent`) and is similar in use to OpenAI Codex CLI and Claude Code.
 
 ```bash
 npm install -g sakuracode
@@ -17,7 +17,7 @@ sakuracode "explain this repository"
 * `exec` mode for scripts and CI, with a `--json` event stream; config file with profiles.
 * Automatic review of every tool call (hard rules, then a reviewer model); every decision is recorded in the session file.
 * Long sessions: the conversation is compacted when the context fills, and sessions can be resumed later.
-* Not tied to a provider: any Chat Completions endpoint works by adding a model record to the config file; OpenAI, Anthropic and DeepSeek are built in.
+* Not tied to a provider: any Chat Completions endpoint works with three environment variables or a `model.json`; OpenAI, Anthropic and DeepSeek are built in.
 
 ## Defaults
 
@@ -27,6 +27,7 @@ sakuracode "explain this repository"
 | Review | **On.** The default uses hard rules and a reviewer model. Select `manual` to approve or reject each tool call yourself. |
 | Redaction | **Off.** Turn it on with `--redact`, `redaction = true` in the config, or `/redaction on`. It hides secrets from the model provider; the session file on disk keeps the real values. |
 | Memory | **On.** Loads `~/.sakura/memory/MEMORY.md` and `~/.sakura/projects/<key>/memory/MEMORY.md` together (200 lines / 25 KB each). Under `--sandbox` only the project index loads. Only the project file is consolidated automatically. Disable both loading and consolidation with `--no-memory` or `memory = false`. |
+| Sub-agents | **On, with no limit on their number.** See "Sub-agents" below. `read-only` has none. |
 | Skills | **On.** Loads a compact `name + description` index from `.agents/skills/`, `~/.sakura/skills/`, and `~/.agents/skills/` (`SKILL.md` frontmatter); full skill files are read on demand. Only accessible files are used. Disable with `--no-skills` or `skills = false`. |
 | Browser | **On when the package `sakura-agent-tools` is installed** (it is a dependency: `npm install -g sakuracode` brings it): the agent gets a Chrome it drives, with a window that opens behind your work. `--no-browser` or `browser = false` turns it off (see [Browser](#browser)). |
 | Output | Markdown. |
@@ -61,30 +62,30 @@ npm install -g sakuracode
 
 ### First start: tell it which model to use
 
-sakuracode is not tied to one provider. It works with any endpoint that speaks Chat Completions (streaming and tool calls). You describe your endpoint once in `~/.sakura/config.toml`; the API key stays in an environment variable and is never stored by sakuracode.
+Any one of these three is enough:
 
-```bash
-mkdir -p ~/.sakura
-cat > ~/.sakura/config.toml <<'EOF'
-provider = "myprovider"
+1. **A key you already have.** With `DEEPSEEK_API_KEY`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` set, it starts; the first one that is set is used.
+2. **Three environment variables**, for any other endpoint that speaks Chat Completions (streaming and tool calls):
 
-[providers.myprovider]
-base_url = "https://api.example.com/v1"   # your endpoint
-model = "your-model-name"
-key_env = "MY_API_KEY"                    # the environment variable that holds the key
-context_window = 128000                   # the model's context window, in tokens
-compat = "deepseek"                       # a compatibility preset: deepseek, deepseek-flash, commandcode-deepseek, moonshot, openai, qwen
-# headers = { "x-team" = "a" }            # extra request headers, if your endpoint wants them
-# session_header = "x-session-id"         # a header that gets the session id, if it wants one
-EOF
-export MY_API_KEY=...
-cd your-project
-sakuracode "explain this repository"
-```
+   ```bash
+   export SAKURA_BASE_URL=https://api.example.com/v1   # the address
+   export SAKURA_MODEL=your-model-name                 # the model there
+   export SAKURA_API_KEY=...                           # the key
+   ```
+
+3. **A file, `~/.sakura/model.json`**, so that you need not set the address and the model each time:
+
+   ```json
+   { "base_url": "https://api.example.com/v1", "model": "your-model-name", "context_window": 128000 }
+   ```
+
+   The key is not kept in the file: it is read from `SAKURA_API_KEY`, or from the variable you name with `"key_env"`. Optional: `context_window` (128,000 when left out), `compat` (`deepseek`, `deepseek-flash`, `commandcode-deepseek`, `moonshot`, `openai`, `qwen`), `images`, `headers`, `session_header`.
+
+When several are there: flags, then the environment variables of 2, then `model.json`, then the config file, then the keys of 1.
 
 `context_window` matters: the status line and automatic compaction count against it. `sakuracode providers` shows which providers are known and whether their key is set (never the key itself). It creates `~/.sakura/sessions/` on the first start.
 
-For convenience, OpenAI, Anthropic and DeepSeek are built in: with only `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `DEEPSEEK_API_KEY` set and no config file, sakuracode uses their built-in settings and picks the first one whose key is set. Any other OpenAI-compatible (Chat Completions) endpoint works with three variables, `SAKURA_BASE_URL`, `SAKURA_MODEL` and `SAKURA_API_KEY` (they win over the config file; the context window is taken as 128,000 tokens), or by adding a model record as above. `--provider NAME` picks a provider for a single run.
+To switch between several endpoints, name them as `[providers.NAME]` in `~/.sakura/config.toml` (same fields; see Config) and pick one for a run with `--provider NAME`.
 
 If something is missing, it says what to do:
 
@@ -300,6 +301,16 @@ The browser is on by default when `sakura-agent-tools` is installed (a dependenc
 * Sessions that run at the same time share the same Chrome, each in its own tab. The last one to end closes it.
 * In the reviewed modes every browser call is judged again, also when the same code was allowed before, because it may meet another page. `read-only` has no browser, and it does not go with `--ssh` or `--docker`.
 
+### Sub-agents
+
+The agent can hand work to sub-agents (`delegate`, `agent_view`, `agent_stop`); they are on, and their number has no limit. A sub-agent starts with an empty context, works with the same tools and under the same review, and cannot start sub-agents of its own. The agent can write to one that is working and can go on with one that has finished.
+
+* A run is over when the agent has said its last word **and** no background sub-agent works any more: each report reaches the agent in the same run, in `exec` and in an editor too. You can write to the agent while it waits.
+* Esc (or a cancel, or the time limit) stops the sub-agents as well.
+* What they spend is on the account of the session. Many at once can cost a lot; `--time-limit` bounds the time.
+* Their conversations are in `~/.sakura/sessions/<session id>/agents/`.
+* `read-only` has no sub-agents: that preset has the read tool and nothing else.
+
 ### Providers
 
 | Name | Endpoint | Model | Key |
@@ -312,7 +323,7 @@ DeepSeek uses the framework's `compatPresets["deepseek-flash"]` (Extra high and 
 
 ## Frequently asked questions
 
-**Which models does it work with?** Any endpoint that speaks Chat Completions (streaming and tool calls), set up under `[providers.NAME]` in `~/.sakura/config.toml`. OpenAI, Anthropic and DeepSeek are built in.
+**Which models does it work with?** Any endpoint that speaks Chat Completions (streaming and tool calls), set up with three environment variables or `~/.sakura/model.json` (see First start). OpenAI, Anthropic and DeepSeek are built in.
 
 **Where are my sessions stored, and how do I continue one?** In `~/.sakura/sessions/` (set `SAKURA_HOME` to use another directory), one append-only file per session. `sakuracode resume --last` continues the latest one; `sakuracode sessions` lists them; `/fork` copies one.
 
@@ -342,4 +353,4 @@ Documents: [docs/design.md](docs/design.md) (modules and interfaces), [docs/test
 
 ## Not done
 
-Clipboard image paste, wake-up of the agent by finished background commands, sub-agent definitions, a `--full-auto` style flag (use `--permissions full-access`), themes, and a TOML array-of-tables config. See `docs/framework-gaps.md` for why some of them wait on the framework.
+Clipboard image paste, wake-up of the agent by finished background commands, your own kinds of sub-agents, a `--full-auto` style flag (use `--permissions full-access`), themes, and a TOML array-of-tables config. See `docs/framework-gaps.md` for why some of them wait on the framework.

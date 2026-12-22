@@ -105,7 +105,7 @@ describe("agent session", () => {
     assert.ok(
       client.requests[0]!.tools.map((tool) => tool.name)
         .sort()
-        .join() === "bash,edit,read,write",
+        .join() === "agent_stop,agent_view,bash,delegate,edit,read,write",
     );
     await session.close();
   });

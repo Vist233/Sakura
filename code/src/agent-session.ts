@@ -14,7 +14,9 @@ import { ConfigError, configDirectory } from "./config.ts";
 import type { Settings } from "./config.ts";
 import { allProviders, buildModelConfig, providerThinkingLevels } from "./providers.ts";
 import { createSessionStore } from "./session-store.ts";
+import { finishWithSubAgents, UNLIMITED } from "./sub-agents.ts";
 import { resolveThinkingLevel } from "./thinking.ts";
+import { TOOL_OUTPUT } from "./output-preview.ts";
 import { createToolOutputObserver } from "./tool-output.ts";
 import {
   corePlugins,
@@ -80,6 +82,11 @@ export interface AgentSession {
 /** A command the model runs in the foreground is interrupted after this long (the SDK default is 10 minutes). */
 const BASH_FOREGROUND_LIMIT_MS = 15 * 60_000;
 
+/** The framework's own list of what a sub-agent does not get (see `AgentConfig.subAgents.notInherited`). */
+const SUB_AGENTS_START_WITHOUT = ["agents", "limits", "context", "tools"];
+
+const CONSOLIDATION = "memory-auto-consolidate";
+
 const MARKDOWN_RULE = "Write your replies in Markdown: short paragraphs, lists where they help, and fenced code blocks with a language tag for code and commands.";
 
 export async function openAgentSession(request: AgentSessionRequest): Promise<AgentSession> {
@@ -139,13 +146,16 @@ export async function openAgentSession(request: AgentSessionRequest): Promise<Ag
         () => agentRef,
       )
     : undefined;
+  const limits = request.timeLimitSeconds === undefined ? undefined : limitsPlugin({ maxRunSeconds: request.timeLimitSeconds });
+  // these follow the conversation the person sees: given to a sub-agent too, they would report its events there, or lose the agent's own
+  const ofThisConversation = [TOOL_OUTPUT, CONSOLIDATION, ...(request.extraPlugins ?? []).map((plugin) => plugin.name)];
   const config: AgentConfig = {
     model: modelConfig ?? agentClient,
     ...(environment ? { environment } : {}),
     cwd: request.cwd,
     sessionFile: request.sessionFile,
     plugins: [
-      ...withTimeLimit(corePlugins(), request.timeLimitSeconds),
+      ...corePlugins().map((plugin) => (plugin.name === "limits" ? (limits ?? plugin) : plugin)),
       memory?.plugin ?? withdrawIndex("memory_index"),
       ...(autoConsolidate ? [autoConsolidate] : []),
       skills ?? withdrawIndex("skills_index"),
@@ -157,14 +167,17 @@ export async function openAgentSession(request: AgentSessionRequest): Promise<Ag
     onToolOutput: output.observe,
     bashSoftTimeoutMs: BASH_FOREGROUND_LIMIT_MS,
     rules: [MARKDOWN_RULE],
-    ...(guards.tools ? { tools: guards.tools } : {}),
+    // nothing starts by itself where nobody would see it: what ended is told in the run that is going, or in the next one
+    wake: false,
+    // a preset that names its tools has only those
+    ...(guards.tools ? { tools: guards.tools } : { subAgents: { ...UNLIMITED, notInherited: [...SUB_AGENTS_START_WITHOUT, ...ofThisConversation] } }),
     ...(thinking ? { thinking } : {}),
     ...(request.maxTokens ? { maxTokens: request.maxTokens } : {}),
     ...(Object.keys(request.settings.mcpServers).length > 0 ? { mcp: { servers: request.settings.mcpServers } } : {}),
   };
   let agent: Agent;
   try {
-    agent = await createAgent(config);
+    agent = finishWithSubAgents(await createAgent(config), limits && { seconds: request.timeLimitSeconds!, limits });
     agentRef = agent;
   } catch (error) {
     await environment?.dispose();
@@ -232,11 +245,6 @@ function modelForSession({ settings, provider, model, sessionId, env, onRetry, k
 
 export type AgentSessionFactory = (request: AgentSessionRequest) => Promise<AgentSession>;
 
-/** The built-in plugins with the limits plugin given the time limit, when there is one (it stays in its place in the list). */
-function withTimeLimit(plugins: Plugin[], seconds: number | undefined): Plugin[] {
-  return seconds === undefined ? plugins : plugins.map((plugin) => (plugin.name === "limits" ? limitsPlugin({ maxRunSeconds: seconds }) : plugin));
-}
-
 /**
  * Memory kept by an older version under the key of the path as given (a linked path) moves, once, to the key of the real path. One
  * rename: it never replaces a memory that is already there, and of two sessions doing it at once one moves it and the other finds it moved.
@@ -298,7 +306,7 @@ function autoConsolidationPlugin(
   let attempted = false;
   let running = false;
   return {
-    name: "memory-auto-consolidate",
+    name: CONSOLIDATION,
     compensates: "background memory consolidation keeps MEMORY.md current without blocking user turns",
     setup(api) {
       api.on("event", (event) => {

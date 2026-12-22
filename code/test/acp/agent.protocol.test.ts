@@ -42,6 +42,32 @@ describe("ACP agent over the SDK client (L2)", () => {
     await sandbox.cleanup();
   });
 
+  it("a prompt ends when its background sub-agent has reported, and the person approves what the sub-agent runs", async () => {
+    let parent = 0;
+    let child = 0;
+    const asked: string[] = [];
+    harness = startHarness(
+      sandbox,
+      (request) => {
+        if (request.system.includes("You are a sub-agent")) return ++child === 1 ? { toolCalls: [{ name: "bash", args: { command: "sleep 0.5; echo FOUND" } }] } : { text: "I found 42" };
+        parent++;
+        if (parent === 1) return { toolCalls: [{ name: "delegate", args: { message: "look", background: true } }] };
+        return { text: JSON.stringify(request.messages).includes("I found 42") ? "it is 42" : "waiting" };
+      },
+      {
+        permissions: "manual",
+        approve: async (request) => {
+          asked.push(request.toolCall.title ?? "");
+          return { outcome: { outcome: "selected", optionId: "allow-once" } };
+        },
+      },
+    );
+    const { sessionId } = await harness.start();
+    assert.equal((await prompt(harness, sessionId, "go")).stopReason, "end_turn");
+    assert.match(textOf(harness.updates, "agent_message_chunk"), /it is 42$/);
+    assert.deepEqual(asked, ["delegate", "sleep 0.5; echo FOUND"]);
+  });
+
   it("shows a real transport retry without adding it to model history", async (context) => {
     let calls = 0;
     context.mock.method(globalThis, "fetch", async () => {

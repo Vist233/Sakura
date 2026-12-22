@@ -133,7 +133,7 @@ describe("agents plugin concurrency & interleavings", () => {
     runs[1]!.finish({ reason: "done" });
   });
 
-  it("does not leave a foreground child running when parent aborts during openLog", async () => {
+  it.each([false, true])("starts no child when the parent aborts during openLog (background: %s)", async (background) => {
     const logGate = deferred<Log>();
     const { kernel, runs } = controlledKernel();
     const plugin = agentsPlugin({
@@ -145,7 +145,7 @@ describe("agents plugin concurrency & interleavings", () => {
     const parentLog = createMemoryLog();
     const ac = new AbortController();
 
-    const call = delegate.execute({ message: "work" }, makeCtx(parentLog, ac.signal));
+    const call = delegate.execute({ message: "work", background }, makeCtx(parentLog, ac.signal));
     // Parent aborts while openLog is still pending.
     ac.abort();
     logGate.resolve(createMemoryLog());

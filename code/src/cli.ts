@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { isThinkingLevel, THINKING_LEVELS } from "./framework.ts";
-import { configDirectory, ConfigError, readConfigFile, resolveSettings } from "./config.ts";
+import { configDirectory, ConfigError, readConfigFile, resolveSettings, withModelFile } from "./config.ts";
 import type { Settings, SettingsLayer } from "./config.ts";
 import { serveProcess } from "./acp/serve.ts";
 import { runExec } from "./exec-mode.ts";
@@ -74,7 +74,8 @@ Options:
   -h, --help, -v, --version
 
 Config: ${"~/.sakura/config.toml"} (SAKURA_HOME changes the directory). Keys: DEEPSEEK_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY.
-No file is needed: set one of these keys, or SAKURA_BASE_URL, SAKURA_MODEL and SAKURA_API_KEY for any other Chat Completions endpoint.`;
+No file is needed: set one of these keys, or SAKURA_BASE_URL, SAKURA_MODEL and SAKURA_API_KEY for any other Chat Completions endpoint;
+or write ~/.sakura/model.json: { "base_url": "...", "model": "..." } (the key stays in SAKURA_API_KEY, or in the variable named with "key_env").`;
 
 interface Parsed {
   values: ReturnType<typeof parseCliArgs>["values"];
@@ -207,7 +208,7 @@ async function run(argv: string[], io: CliIO): Promise<number> {
 
   const home = homedir();
   const directory = configDirectory(io.env, home);
-  const file = readConfigFile(join(directory, "config.toml"));
+  const file = withModelFile(readConfigFile(join(directory, "config.toml")), join(directory, "model.json"));
   const flags = flagLayer(values);
   const settings = resolveSettings({ file, profile: values.profile, env: io.env, flags });
   const store = createSessionStore(join(directory, "sessions"));

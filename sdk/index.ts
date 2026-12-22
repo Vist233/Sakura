@@ -68,6 +68,7 @@ export type { ChatClientOptions, ChatCompat } from "@sakura/llm";
 export { contextPlugin } from "@sakura/plugin-context";
 export type { ContextOptions, ContextPlugin } from "@sakura/plugin-context";
 export { limitsPlugin } from "@sakura/plugin-limits";
+export type { LimitsPlugin } from "@sakura/plugin-limits";
 export { createMemoryConsolidator, createUnreadSessions, DEFAULT_CONSOLIDATION_PROMPT, extractTranscript, memoryPlugin, projectMemoryKey } from "@sakura/plugin-memory";
 export type {
   ConsolidationOptions,

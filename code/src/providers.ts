@@ -57,7 +57,9 @@ export function chooseProvider(settings: Pick<Settings, "provider" | "providers"
   if (!withKey && withoutKey) return Object.keys(all)[0] as string;
   if (!withKey) {
     const needed = Object.values(all).map((definition) => definition.keyEnv);
-    throw new ProviderSetupError(`no API key found; set one of: ${needed.join(", ")} (\`sakuracode providers\` shows what is set)`);
+    throw new ProviderSetupError(
+      `no API key found; set one of: ${needed.join(", ")} ; for any other endpoint set SAKURA_BASE_URL, SAKURA_MODEL and SAKURA_API_KEY, or write ~/.sakura/model.json (\`sakuracode providers\` shows what is set)`,
+    );
   }
   return withKey.name;
 }

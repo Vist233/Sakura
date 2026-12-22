@@ -76,8 +76,9 @@ export interface AgentConfig {
    * is quiet, it is woken once after `cacheCheckMs` (default 4 minutes, a little under the prompt cache lifetime) to check, and then left alone until something ends.
    * The agent can also ask for it: `bash` takes `wake: true` or `wake: false` for one command, which wins over this setting for that command. With no `wake` here,
    * a command that asked to wake the agent still does, and its run is not shown to anyone (the log has all of it). The check before the cache expires needs this setting.
+   * `false`: the agent never starts a run by itself, whatever a command asked for; what ended is told in the next run.
    */
-  wake?: WakeSetting;
+  wake?: WakeSetting | false;
   /**
    * MCP servers, started once when the agent is created (a server that fails is left out and shows in `agent.mcp`). Their tools are named mcp__<server>__<tool>.
    * `expose`: "direct" declares every tool to the model; "search" lists only tool_search and tool_call; "codemode" lists only run_code, a script that can call the
@@ -131,6 +132,8 @@ export interface Agent {
   usage(): Promise<UsageTotals>;
   /** How each MCP server did when the agent was created (for the person running it; the model is not told). Empty without `mcp`. */
   mcp: Record<string, McpServerStatus>;
+  /** Stops the sub-agents that work now and resolves when they have ended. Their conversations are kept. Cancelling a run does not do it: a background sub-agent goes on. */
+  stopSubAgents(): Promise<void>;
   /** Cancels the run that is going, stops the sub-agents, and releases the session file lock. Nothing is asked of a model or written after it. */
   close(): Promise<void>;
 }
@@ -280,7 +283,7 @@ async function assemble(config: AgentConfig, env: Environment, connection: Await
     ...(config.maxTokens !== undefined ? { maxTokens: config.maxTokens } : {}),
     ...(thinking !== undefined ? { thinking } : {}),
     ...(config.now ? { now: config.now } : {}),
-    onSignal: (_log, _text, options) => waker.signalled(options),
+    onSignal: (_log, _text, options) => (config.wake === false ? undefined : waker.signalled(options)),
     ...(config.compaction !== undefined ? { compaction: config.compaction } : {}),
     ...(config.goal ? { goal: config.goal } : {}),
     ...(config.prompts ? { prompts: config.prompts } : {}),
@@ -290,7 +293,7 @@ async function assemble(config: AgentConfig, env: Environment, connection: Await
   const log: RewindableLog = fileLog ?? createMemoryLog();
   let active: RunHandle | undefined;
   const waker = createWaker({
-    setting: config.wake,
+    setting: config.wake || undefined,
     pending: () => kernel.pending(log),
     start: (input) => start(input),
     busy: () => active !== undefined,
@@ -328,6 +331,7 @@ async function assemble(config: AgentConfig, env: Environment, connection: Await
     queue: (text) => active?.queue(text),
     steer: (text) => active?.steer(text),
     cancel: () => active?.cancel(),
+    stopSubAgents: async () => subAgents?.stopAll(),
     close: async () => {
       waker.close();
       // first what is working, then what it works with

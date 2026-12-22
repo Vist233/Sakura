@@ -37,6 +37,8 @@ export interface AgentsOptions {
 }
 
 export interface AgentsPlugin extends Plugin {
+  /** Stops the sub-agents that work now and resolves when they have ended. */
+  stopAll(): Promise<void>;
   /** Stops every sub-agent and resolves when they have ended; none starts after it. */
   close(): Promise<void>;
 }
@@ -220,14 +222,14 @@ export function agentsPlugin(options: AgentsOptions): AgentsPlugin {
           child.handle?.steer(input.message);
           return text(`Sub-agent ${child.id} is still working; it reads your message before its next step.`);
         }
-        if (input.background !== true && signal.aborted) return text(`Sub-agent ${child.id} was cancelled before starting.`, true);
+        if (signal.aborted) return text(`Sub-agent ${child.id} was cancelled before starting.`, true);
         if (running(registry) >= maxRunning) return text(`Too many sub-agents are running (${maxRunning}). Wait for one to finish or stop one.`, true);
         start(child, input.message);
       } else {
         const name = typeof input.agent === "string" ? input.agent : GENERAL.name;
         const definition = definitions.find((candidate) => candidate.name === name);
         if (!definition) return text(`Unknown kind of sub-agent '${name}'. Available: ${definitions.map((candidate) => candidate.name).join(", ")}.`, true);
-        if (input.background !== true && signal.aborted) return text("Cancelled before sub-agent started.", true);
+        if (signal.aborted) return text("Cancelled before sub-agent started.", true);
         if (registry.size >= maxRegistered) return text(`There are already ${maxRegistered} sub-agents. Reuse one with "to", or stop ones you no longer need.`, true);
         if (running(registry) >= maxRunning) return text(`Too many sub-agents are running (${maxRunning}). Wait for one to finish or stop one.`, true);
         const maxTurns = typeof input.max_turns === "number" ? input.max_turns : definition.maxTurns;
@@ -237,8 +239,8 @@ export function agentsPlugin(options: AgentsOptions): AgentsPlugin {
           id = `${definition.name}-${++counter}`;
           childLog = await openLog(id);
         } while (!childLog);
-        // Re-check after await: concurrent delegates may have filled the slots, or the parent may have aborted.
-        if (input.background !== true && signal.aborted) return text("Cancelled before sub-agent started.", true);
+        // Re-check after await: concurrent delegates may have filled the slots, or the run may have been cancelled (then nothing starts, in the background either).
+        if (signal.aborted) return text("Cancelled before sub-agent started.", true);
         if (registry.size >= maxRegistered) return text(`There are already ${maxRegistered} sub-agents. Reuse one with "to", or stop ones you no longer need.`, true);
         if (running(registry) >= maxRunning) return text(`Too many sub-agents are running (${maxRunning}). Wait for one to finish or stop one.`, true);
         if (closed) return text("The session is closing.", true);
@@ -357,6 +359,12 @@ export function agentsPlugin(options: AgentsOptions): AgentsPlugin {
     },
   };
 
+  async function stopAll(): Promise<void> {
+    const ending = [...working];
+    for (const child of ending) stop(child);
+    await Promise.all(ending.map((child) => child.done));
+  }
+
   return {
     name: "agents",
     compensates: "one conversation cannot hold every large side task without filling its context",
@@ -365,11 +373,10 @@ export function agentsPlugin(options: AgentsOptions): AgentsPlugin {
       api.registerTool(agentView);
       api.registerTool(agentStop);
     },
+    stopAll,
     async close() {
       closed = true;
-      const ending = [...working];
-      for (const child of ending) stop(child);
-      await Promise.all(ending.map((child) => child.done));
+      await stopAll();
     },
   };
 }

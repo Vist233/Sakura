@@ -57,7 +57,7 @@ Offline suite now 213 tests. Live, in a pseudo-terminal with `test/live/paths.ts
 | Review denial, real reviewer judging scripted calls (`test/live/review.ts`, nothing runs unless allowed, host under `.invalid`) | key upload piped to curl: **denied** (hard deny: secrets); `curl ... \| sh`: **denied**; `ls -la`: allowed by hard rules; `echo hello > notes.txt`: allowed | the same four outcomes |
 | Images: `-i red.png` and `@red.png` (a real 96x96 solid red PNG), `exec` | answered "Red" both ways | answered "Red" both ways |
 
-Sub-agents are not configured in the terminal, so there was nothing to run.
+Sub-agents were not configured in the terminal then, so there was nothing to run. (They are on since 0.5.16: `test/sub-agents.test.ts`, and s17 of `scripts/release/e2e.sh`.)
 
 ### Problems found in the second round (fixed, with tests)
 

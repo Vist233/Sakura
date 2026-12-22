@@ -151,6 +151,31 @@ export function readConfigFile(path: string): FileConfig {
   return parseConfig(text, path);
 }
 
+/** The provider that `model.json` describes. */
+export const MODEL_FILE_PROVIDER = "custom";
+
+/** `model.json` next to the config file: one endpoint and one model, for whoever wants nothing else. It is the default provider when it is there. */
+export function withModelFile(config: FileConfig, path: string): FileConfig {
+  let source: string;
+  try {
+    source = readFileSync(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return config;
+    throw new ConfigError(`cannot read ${path}: ${(error as Error).message}`);
+  }
+  let value: TomlValue;
+  try {
+    value = JSON.parse(source) as TomlValue;
+  } catch (error) {
+    throw new ConfigError(`${path}: ${(error as Error).message}`);
+  }
+  const table = asTable(value, "the content", path);
+  if (table.api_key !== undefined) throw new ConfigError(`${path}: the key is not kept in this file; export it as SAKURA_API_KEY, or name the variable that has it with "key_env"`);
+  const definition = readProvider({ key_env: "SAKURA_API_KEY", ...table }, MODEL_FILE_PROVIDER, path);
+  const { model: _model, ...rest } = config; // a model named in the config file is one of the provider named there
+  return { ...rest, provider: MODEL_FILE_PROVIDER, providers: { ...config.providers, [MODEL_FILE_PROVIDER]: definition } };
+}
+
 export function parseConfig(text: string, label = "config"): FileConfig {
   let table: TomlTable;
   try {
@@ -169,7 +194,7 @@ export function parseConfig(text: string, label = "config"): FileConfig {
 
 function asTable(value: TomlValue | undefined, name: string, label: string): TomlTable {
   if (value === undefined) return {};
-  if (typeof value !== "object" || Array.isArray(value)) throw new ConfigError(`${label}: ${name} must be a table`);
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new ConfigError(`${label}: ${name} must be a table`);
   return value;
 }
 

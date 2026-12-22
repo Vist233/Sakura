@@ -59,7 +59,7 @@ try {
 }
 ```
 
-- `model` is either model settings like the ones above or your own `LlmClient`. Any OpenAI-style Chat Completions endpoint with streaming and tool calls works; `compatPresets` covers the differences between providers.
+- `model` is either model settings like the ones above or your own `LlmClient`. Any OpenAI-style Chat Completions endpoint with streaming and tool calls works; `compatPresets` covers the differences between providers. You define the agent in code: the library reads no provider variables and no config file (that is what [Sakura Code](code/README.md), the program, does).
 - The default agent has the `read`, `write`, `edit` and `bash` tools, loads `AGENTS.md`, compacts the conversation when the context fills and recovers from replies that were cut off or came back empty.
 - Give it a `sessionFile` to keep the conversation on disk; to resume, create an agent with the same file and call `agent.run()` without a prompt.
 - Always call `agent.close()`. It stops commands still running in the background, releases the session file and closes the environment.

@@ -2,11 +2,11 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-**sakuracode 是一个开源的终端编程 Agent（命令行 AI 编程助手）。** 它读写你的代码，运行 shell 命令和测试，能朝着一个目标自己一直做下去；支持任何说 Chat Completions 的模型接口（在配置文件里自己选；OpenAI、Anthropic 和 DeepSeek 内置）。默认使用自动审核。选用人工审核时，每次工具调用都等待你确认。它基于 [Sakura Agent 框架](../README.zh-CN.md)（npm 包 `sakura-agent`），用法上类似 OpenAI Codex CLI 和 Claude Code。
+**sakuracode 是一个开源的终端编程 Agent（命令行 AI 编程助手）。** 它读写你的代码，运行 shell 命令和测试，能朝着一个目标自己一直做下去；支持任何说 Chat Completions 的模型接口（用环境变量或 `model.json` 自己选；OpenAI、Anthropic 和 DeepSeek 内置）。默认使用自动审核。选用人工审核时，每次工具调用都等待你确认。它基于 [Sakura Agent 框架](../README.zh-CN.md)（npm 包 `sakura-agent`），用法上类似 OpenAI Codex CLI 和 Claude Code。
 
 ```bash
 npm install -g sakuracode
-export MY_API_KEY=...   # 你在 ~/.sakura/config.toml 里设置的接口的密钥（见下文）
+export DEEPSEEK_API_KEY=...   # 或 OPENAI_API_KEY、ANTHROPIC_API_KEY；不需要配置文件
 sakuracode "解释一下这个仓库"
 ```
 
@@ -17,7 +17,7 @@ sakuracode "解释一下这个仓库"
 * 适合脚本和 CI 的 `exec` 模式，带 `--json` 事件流；有带多个方案（profile）的配置文件。
 * 工具调用支持自动审核和人工确认，每一次决定都记录在会话文件里。
 * 长会话：上下文快满时自动压缩对话，会话之后可以续接。
-* 不绑定服务商：任何 Chat Completions 接口都可以通过在配置文件里加一条模型记录来使用；OpenAI、Anthropic 和 DeepSeek 内置。
+* 不绑定服务商：任何 Chat Completions 接口用三个环境变量或一个 `model.json` 就能使用；OpenAI、Anthropic 和 DeepSeek 内置。
 
 ## 默认设置
 
@@ -27,6 +27,7 @@ sakuracode "解释一下这个仓库"
 | 审核 | **开启。** 默认使用硬规则和审核模型。选择 `manual` 后，每次工具调用由你允许或拒绝。 |
 | 脱敏 | **关闭。** 用 `--redact`、配置里的 `redaction = true` 或 `/redaction on` 开启。它向模型服务商隐藏密钥；磁盘上的会话文件保留真实内容。 |
 | 记忆 | **默认开启。** 同时加载 `~/.sakura/memory/MEMORY.md` 和 `~/.sakura/projects/<key>/memory/MEMORY.md`，每份上限 200 行、25 KB。沙盒只加载项目记忆。自动归并只更新项目文件。用 `--no-memory` 或 `memory = false` 关闭加载和归并。 |
+| 子 Agent | **开启，数量不限。** 见下文“子 Agent”。`read-only` 模式没有。 |
 | 技能 | **开启。** 扫描 `.agents/skills/`、`~/.sakura/skills/` 与 `~/.agents/skills/` 中的 `SKILL.md` frontmatter，仅注入紧凑的 `name + description` 索引，正文按需读取。仅读取环境允许的文件。用 `--no-skills` 或 `skills = false` 关闭。 |
 | 输出 | Markdown。 |
 | 思考 | 所选兼容预设支持推理时，默认 **medium**；否则不发送思考档位。在支持的模型上用 `--thinking off` 请求关闭推理。 |
@@ -60,30 +61,28 @@ npm install -g sakuracode
 
 ### 第一次启动：告诉它用哪个模型
 
-sakuracode 不绑定某一家服务商。任何支持 Chat Completions（流式和工具调用）的接口都能用。你只需要在 `~/.sakura/config.toml` 里描述一次你的接口；API 密钥放在环境变量里，sakuracode 从不保存它。
+下面三种方式任选一种就够：
 
-```bash
-mkdir -p ~/.sakura
-cat > ~/.sakura/config.toml <<'EOF'
-provider = "myprovider"
+1. **已有的密钥。** 设置了 `DEEPSEEK_API_KEY`、`OPENAI_API_KEY` 或 `ANTHROPIC_API_KEY` 就能直接启动，使用第一个已设置的。
+2. **三个环境变量**，用于任何其他支持 Chat Completions（流式和工具调用）的接口：
 
-[providers.myprovider]
-base_url = "https://api.example.com/v1"   # 你的接口地址
-model = "your-model-name"
-key_env = "MY_API_KEY"                    # 存放密钥的环境变量名
-context_window = 128000                   # 模型的上下文窗口，单位 token
-compat = "deepseek"                       # 兼容预设：deepseek、deepseek-flash、commandcode-deepseek、moonshot、openai、qwen
-# headers = { "x-team" = "a" }            # 额外的请求头（如果接口需要）
-# session_header = "x-session-id"         # 接收会话 id 的请求头（如果接口需要）
-EOF
-export MY_API_KEY=...
-cd 你的项目
-sakuracode "解释一下这个仓库"
-```
+   ```bash
+   export SAKURA_BASE_URL=https://api.example.com/v1   # 地址
+   export SAKURA_MODEL=your-model-name                 # 那里的模型名
+   export SAKURA_API_KEY=...                           # 密钥
+   ```
+
+3. **一个文件 `~/.sakura/model.json`**，省得每次设置地址和模型：
+
+   ```json
+   { "base_url": "https://api.example.com/v1", "model": "your-model-name", "context_window": 128000 }
+   ```
+
+   密钥不写在文件里：从 `SAKURA_API_KEY` 读取，或者用 `"key_env"` 指定变量名。可选字段：`context_window`（默认 128,000）、`compat`（`deepseek`、`deepseek-flash`、`commandcode-deepseek`、`moonshot`、`openai`、`qwen`）、`images`、`headers`、`session_header`。
+
+同时存在时的优先级：命令行选项，然后是第 2 种的环境变量，然后是 `model.json`，然后是配置文件，最后是第 1 种的密钥。要在多个接口之间切换，在 `~/.sakura/config.toml` 里写 `[providers.名字]`（字段相同），用 `--provider 名字` 选择。
 
 `context_window` 很重要：状态栏和自动压缩都以它为准。`sakuracode providers` 显示已知的服务商以及它们的密钥是否已设置（不会显示密钥本身）。第一次启动时会创建 `~/.sakura/sessions/`。
-
-为了方便，OpenAI、Anthropic 和 DeepSeek 是内置的：只设置了 `OPENAI_API_KEY`、`ANTHROPIC_API_KEY` 或 `DEEPSEEK_API_KEY`、没有配置文件时，sakuracode 使用它们的内置设置，并选第一个设置了密钥的。任何其他兼容 OpenAI（Chat Completions）的接口，都按上面的方式加一条模型记录即可。`--provider 名字` 可以为单次运行指定服务商。
 
 缺什么，它会告诉你怎么做：
 
@@ -296,9 +295,13 @@ args = ["-y", "some-mcp-server"]
 
 DeepSeek 用框架的 `compatPresets["deepseek-flash"]`（提供 Extra high 和 Max；Extra high 按 High 发送）。任何其他 Chat Completions 接口，加一条带预设的模型记录即可。不用 `-p` 时，使用第一个设置了密钥的服务商。密钥从环境变量读取，从不打印或保存。
 
+### 子 Agent
+
+Agent 可以把工作交给子 Agent（`delegate`、`agent_view`、`agent_stop`），默认开启，数量不限。后台子 Agent 全部结束后这一轮才算结束，报告会在同一轮里交给 Agent（`exec` 和编辑器里也一样）；等待期间你可以继续发消息。按 Esc、取消或到达时间限制会一并停止子 Agent。它们的花费计入本会话；同时开很多会很贵。`read-only` 模式没有子 Agent。
+
 ## 常见问题
 
-**它支持哪些模型？** 任何支持 Chat Completions（流式和工具调用）的接口，都可以在 `~/.sakura/config.toml` 里用 `[providers.名字]` 设置。OpenAI、Anthropic 和 DeepSeek 是内置的。
+**它支持哪些模型？** 任何支持 Chat Completions（流式和工具调用）的接口，都可以用三个环境变量或 `~/.sakura/model.json` 设置（见上文）。OpenAI、Anthropic 和 DeepSeek 是内置的。
 
 **会话存在哪里，怎么续接？** 在 `~/.sakura/sessions/`（设置 `SAKURA_HOME` 可以改用别的目录），每个会话一个只追加的文件。`sakuracode resume --last` 续接最近的一个；`sakuracode sessions` 列出它们；`/fork` 复制一个。
 
@@ -328,4 +331,4 @@ npm pack ./code               # 生成发布用的 tarball（npm publish ./code 
 
 ## 还没做
 
-剪贴板图片粘贴、后台命令结束时唤醒 Agent、子 Agent 的定义、`--full-auto` 风格的选项（请用 `--permissions full-access`）、主题，以及 TOML 的表数组配置。其中一些要等框架支持，原因见 `docs/framework-gaps.md`。
+剪贴板图片粘贴、后台命令结束时唤醒 Agent、自定义子 Agent 种类、`--full-auto` 风格的选项（请用 `--permissions full-access`）、主题，以及 TOML 的表数组配置。其中一些要等框架支持，原因见 `docs/framework-gaps.md`。

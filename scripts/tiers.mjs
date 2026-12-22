@@ -41,6 +41,7 @@ const dev = [
   step("env and tools packages, short fuzz", "npx vitest run packages/env packages/plugins/tools", { FUZZ_ROUNDS: "2", FUZZ_STEPS: "8" }),
 ];
 const commit = [
+  step("mutations still fit the source", "node scripts/mutate.mjs --check"),
   step("the offline check (boundaries, skills, types, lint, format, 7,000+ tests)", "npm run check"),
   step("types (sakuracode)", "npm --prefix code run typecheck"),
   step("sakuracode tests", "npm --prefix code test"),
