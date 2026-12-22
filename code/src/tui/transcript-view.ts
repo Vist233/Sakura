@@ -80,7 +80,8 @@ function renderTool(block: ToolBlock, options: ViewOptions): string[] {
   const reason = block.status === "denied" && block.review?.reason ? [pal.yellow(`  ${block.review.reason}`)] : [];
   const output = block.status === "denied" ? [] : block.output.map((line) => pal.dim(`  │ ${relativize(line, options.cwd)}`));
   const more = block.hidden > 0 ? [pal.dim(`  │ … +${block.hidden} lines`)] : [];
-  return [...head, ...diff, ...reason, ...output, ...more];
+  // of a shell command the end is shown, so what was left out is above it
+  return [...head, ...diff, ...reason, ...(block.name === "bash" ? [...more, ...output] : [...output, ...more])];
 }
 
 function prefixed(lines: string[], first: string, rest: string): string[] {

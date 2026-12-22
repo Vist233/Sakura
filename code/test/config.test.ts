@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { ConfigError, parseConfig, resolveSettings, emptyFileConfig, configDirectory } from "../src/config.ts";
+import { buildModelConfig, chooseProvider } from "../src/providers.ts";
 
 const sample = `
 provider = "opencode"
@@ -61,6 +62,28 @@ describe("config", () => {
     assert.equal(fast.redaction, true);
     assert.equal(fast.permissions, "strict");
     assert.equal(fast.thinking, "low");
+  });
+
+  it("any endpoint works from the environment alone, and wins over the file", () => {
+    const env = { SAKURA_BASE_URL: "http://127.0.0.1:8000/v1", SAKURA_MODEL: "m", SAKURA_API_KEY: "k", DEEPSEEK_API_KEY: "other" };
+    for (const file of [emptyFileConfig(), parseConfig(sample)]) {
+      const settings = resolveSettings({ file, env });
+      const provider = chooseProvider(settings, env);
+      const model = buildModelConfig({ settings, provider, model: settings.model, sessionId: "s", env });
+      assert.deepEqual([model.baseUrl, model.model, model.apiKey], ["http://127.0.0.1:8000/v1", "m", "k"]);
+    }
+    assert.equal(resolveSettings({ file: emptyFileConfig(), env: { ...env, SAKURA_PROVIDER: "deepseek" } }).provider, "deepseek");
+    assert.throws(() => resolveSettings({ file: emptyFileConfig(), env: { SAKURA_BASE_URL: "http://x" } }), /set SAKURA_MODEL too/);
+  });
+
+  it("the model named for the endpoint in the environment is not sent to another provider", () => {
+    const here = { SAKURA_BASE_URL: "http://x", SAKURA_API_KEY: "k", DEEPSEEK_API_KEY: "other" };
+    const resolved = (env: Record<string, string>, flags = {}) => resolveSettings({ file: emptyFileConfig(), env, flags });
+    assert.equal(resolved({ ...here, SAKURA_MODEL: "mine" }, { provider: "deepseek" }).model, undefined);
+    assert.equal(resolved({ ...here, SAKURA_MODEL: "mine" }, { provider: "deepseek", model: "chosen" }).model, "chosen");
+    assert.equal(resolved(here, { provider: "deepseek" }).provider, "deepseek"); // nothing of the endpoint is needed
+    assert.equal(resolved(here, { model: "chosen" }).model, "chosen");
+    assert.equal(resolved({ SAKURA_MODEL: "m", DEEPSEEK_API_KEY: "k" }, { provider: "deepseek" }).model, "m"); // with no endpoint it is the model of any provider
   });
 
   it("idle compaction: off by default, file values and a profile override", () => {

@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { Content, LlmClient, Log, Message, ThinkingLevel } from "@sakura/kernel";
+import type { Content, LlmClient, Log, LogEntry, ThinkingLevel, Usage } from "@sakura/kernel";
 
 /**
  * Default Method-2 (in-place overwrite) consolidation prompt.
@@ -20,11 +20,26 @@ export const DEFAULT_CONSOLIDATION_PROMPT = [
   "6. Output ONLY the raw Markdown contents of MEMORY.md with no preamble or surrounding code fences.",
 ].join("\n");
 
+/** How much of the transcripts one consolidation is sent, in characters. */
+export const MAX_SOURCE_CHARS = 60_000;
+
+export interface UnreadSources {
+  /** One transcript per session with something new, the oldest first. */
+  sources: string[];
+  /** Counts them as read. */
+  commit(): Promise<void>;
+}
+
 export interface MemoryConsolidatorOptions {
   /** Model client used to synthesize the updated MEMORY.md. */
   client: LlmClient;
-  /** Returns new chronological session transcripts to fold into MEMORY.md. */
-  readSources: () => Promise<readonly string[]> | readonly string[];
+  /**
+   * Returns new chronological session transcripts to fold into MEMORY.md; with `commit`, that is called once MEMORY.md has been written, so what was read
+   * counts as read only then (see `createUnreadSessions`).
+   */
+  readSources: () => Promise<readonly string[] | UnreadSources> | readonly string[];
+  /** Told what each reply cost, also one that was not used, so that the host can count it. */
+  onUsage?: (usage: Usage) => void;
   /** Override the default consolidation system prompt. */
   prompt?: string;
   /** Maximum output tokens for the consolidation reply, reasoning included. Default 8000 (a full index of 200 lines fits). */
@@ -44,6 +59,13 @@ const textOf = (content: readonly Content[]): string =>
     .join("")
     .trim();
 
+/** What a person or the model said in this entry, as one line of a transcript; undefined for everything else (tool results, notes, pinned messages). */
+export function spoken(entry: LogEntry): string | undefined {
+  if (entry.type !== "message" || (entry.message.role !== "user" && entry.message.role !== "assistant")) return undefined;
+  const text = textOf(entry.message.content);
+  return text ? `${entry.message.role}: ${text}` : undefined;
+}
+
 /**
  * Extracts a clean chronological user/assistant transcript from a Sakura session log,
  * skipping tool outputs and pinned system/memory injections so MEMORY.md is never fed back as user input.
@@ -52,12 +74,8 @@ export async function extractTranscript(log: Log, options: { maxChars?: number }
   const maxChars = options.maxChars ?? 30_000;
   const lines: string[] = [];
   for (const entry of await log.branch()) {
-    if (entry.type !== "message") continue;
-    const msg = entry.message as Message;
-    if (msg.role !== "user" && msg.role !== "assistant") continue;
-    const text = textOf(msg.content);
-    if (!text) continue;
-    lines.push(`${msg.role}: ${text}`);
+    const line = spoken(entry);
+    if (line) lines.push(line);
   }
   const joined = lines.join("\n");
   if (joined.length <= maxChars) return joined;
@@ -78,7 +96,7 @@ async function readExistingIndex(indexPath: string): Promise<string> {
   }
 }
 
-async function atomicWrite(path: string, content: string): Promise<void> {
+export async function atomicWrite(path: string, content: string): Promise<void> {
   const parent = dirname(path);
   await mkdir(parent, { recursive: true });
   const tmp = join(parent, `.memory-tmp-${process.pid}-${randomBytes(4).toString("hex")}`);
@@ -101,11 +119,13 @@ export function createMemoryConsolidator(
   const system = options.prompt ?? DEFAULT_CONSOLIDATION_PROMPT;
   const maxTokens = options.maxOutputTokens ?? 8000;
   const thinking = options.thinking ?? "low";
-  const maxSourceChars = options.maxSourceChars ?? 60_000;
+  const maxSourceChars = options.maxSourceChars ?? MAX_SOURCE_CHARS;
 
   return async ({ indexPath, signal: runSignal }) => {
     const existing = await readExistingIndex(indexPath);
-    const rawSources = (await options.readSources()).map((s) => s.trim()).filter((s) => s.length > 0);
+    const read = await options.readSources();
+    const { sources, commit } = "sources" in read ? read : { sources: read, commit: undefined };
+    const rawSources = sources.map((s) => s.trim()).filter((s) => s.length > 0);
     if (rawSources.length === 0 && existing.length === 0) return;
 
     let combinedSources = rawSources.map((src, i) => `[Session ${i + 1}]\n${src}`).join("\n\n");
@@ -139,6 +159,8 @@ export function createMemoryConsolidator(
         stopReason = undefined;
       } else if (event.type === "text_delta") {
         output += event.delta;
+      } else if (event.type === "usage") {
+        options.onUsage?.(event.usage);
       } else if (event.type === "done") {
         stopReason = event.stop;
       }
@@ -150,8 +172,9 @@ export function createMemoryConsolidator(
     }
 
     const cleaned = stripOuterFence(output);
-    if (cleaned.length === 0) return;
+    if (cleaned.length === 0) throw new Error("memory consolidation got an empty reply; MEMORY.md is as it was"); // what it was given to read stays unread
     await atomicWrite(indexPath, `${cleaned}\n`);
+    await commit?.();
   };
 }
 

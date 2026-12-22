@@ -73,20 +73,21 @@ describe("speed and memory of the program", () => {
     assert.ok(peakMb < 400, `${peakMb.toFixed(0)} MB`);
   });
 
-  it("a command that prints 50 MB does not make the program as big as the output, and 5 times as much output does not make it 5 times as big", async () => {
+  it("the output of a command is not kept: a command that prints 1000 MB does not make the program much bigger than one that prints 200 MB", async () => {
     const printing = async (mb: number) => {
       const script = join(root, `big${mb}.json`);
       writeFileSync(script, JSON.stringify([{ toolCalls: [{ name: "bash", args: { command: `head -c ${mb * 1_048_576} /dev/zero | tr '\\0' 'x'; echo` } }] }, { text: "done" }]));
       return run(["exec", "--yolo", "--no-browser", "go"], script);
     };
-    const small = await printing(50);
-    const large = await printing(250);
+    // not less than 200: below that Node has not yet begun to give memory back (Linux: 50 MB 180, 250 MB 354, 500 MB 440, 1000 MB 439)
+    const small = await printing(200);
+    const large = await printing(1000);
     assert.equal(small.code, 0);
     assert.equal(large.code, 0);
-    report(`50 MB output: ${small.seconds.toFixed(1)} s, peak ${small.peakMb.toFixed(0)} MB; 250 MB: ${large.seconds.toFixed(1)} s, peak ${large.peakMb.toFixed(0)} MB`);
+    report(`200 MB output: ${small.seconds.toFixed(1)} s, peak ${small.peakMb.toFixed(0)} MB; 1000 MB: ${large.seconds.toFixed(1)} s, peak ${large.peakMb.toFixed(0)} MB`);
     assert.ok(small.seconds < 60, `${small.seconds.toFixed(1)} s`);
     assert.ok(small.peakMb < 600, `${small.peakMb.toFixed(0)} MB`);
-    assert.ok(large.peakMb < small.peakMb * 1.6 + 100, `${large.peakMb.toFixed(0)} MB for 250 MB of output, ${small.peakMb.toFixed(0)} MB for 50`);
+    assert.ok(large.peakMb < small.peakMb * 1.6 + 100, `${large.peakMb.toFixed(0)} MB for 1000 MB of output, ${small.peakMb.toFixed(0)} MB for 200`);
   });
 
   it("the terminal screen: the first screen comes in a couple of seconds, a key shows at once when the program is idle and while a long answer is drawn", () => {

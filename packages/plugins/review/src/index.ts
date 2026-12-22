@@ -102,7 +102,9 @@ export function reviewPlugin(options: ReviewOptions): ReviewPlugin {
     if ((consecutive !== undefined && state.consecutive >= consecutive) || (window !== undefined && state.recent.filter(Boolean).length >= window.denies)) state.tripped = true;
   }
 
-  let emit: (data: unknown) => void = () => undefined;
+  // one plugin object may serve several kernels (an agent and its sub-agents), so what a kernel gives is kept with its conversation
+  const emitters = new WeakMap<Log, (data: unknown) => void>();
+  let first: ((data: unknown) => void) | undefined; // the agent's own, for a conversation no kernel has shown us
   const exempted = new Set<string>();
 
   /** Every decision is written to the conversation log as a `custom` entry (never shown to the model) and what the reviewer spent as a `usage` entry. */
@@ -149,7 +151,15 @@ export function reviewPlugin(options: ReviewOptions): ReviewPlugin {
       record(state, result.kind === "deny");
     }
     await writeRecord(context.log, call, result, technical, Date.now() - started, result.usage);
-    emit({ kind: "review", tool: call.name, callId: call.id, outcome: result.kind, decidedBy: result.decidedBy, reason: result.reason, ...(technical ? { technical } : {}) });
+    (emitters.get(context.log) ?? first)?.({
+      kind: "review",
+      tool: call.name,
+      callId: call.id,
+      outcome: result.kind,
+      decidedBy: result.decidedBy,
+      reason: result.reason,
+      ...(technical ? { technical } : {}),
+    });
 
     if (result.kind === "allow") return { kind: "allow" };
     if (technical)
@@ -169,10 +179,11 @@ export function reviewPlugin(options: ReviewOptions): ReviewPlugin {
       states.set(log, fresh()); // decisions are remembered within one run only
     },
     setup(api) {
-      emit = api.emit;
-      api.on("tool.before", (call: ToolCall, context) =>
-        exempted.has(call.name) ? undefined : authorize(call, { log: context.log, signal: context.signal, tool: context.tool, cwd: context.env.cwd }),
-      );
+      first ??= api.emit;
+      api.on("tool.before", (call: ToolCall, context) => {
+        emitters.set(context.log, api.emit);
+        return exempted.has(call.name) ? undefined : authorize(call, { log: context.log, signal: context.signal, tool: context.tool, cwd: context.env.cwd });
+      });
       api.on("turn.end", ({ log }) => (states.get(log)?.tripped ? { pause: "approval" as PauseReason } : undefined));
     },
   };

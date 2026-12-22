@@ -154,13 +154,13 @@ describe("follow-ups with to", () => {
     expect(h.seen.created).toHaveLength(1);
     expect(h.seen.requests[0]![1]!.messages.map(textOf)).toEqual(["start", "first answer", "continue"]);
   });
-  it("queues the message for a sub-agent that is still running", async () => {
+  it("gives the message to a sub-agent that is still running", async () => {
     const h = harness({
       child: () => (request) => (request.messages.length === 1 ? { text: "a".repeat(5), chunkSize: 1 } : { text: "after queue" }),
       parent: [delegateCall({ message: "start", background: true }, "a"), delegateCall({ message: "also this", to: "general-1" }, "b"), { text: "done" }],
     });
     await h.run();
-    expect(textOf((await h.toolResults())[1]!)).toMatch(/queued|finished/);
+    expect(textOf((await h.toolResults())[1]!)).toMatch(/before its next step|finished/);
   });
 });
 
@@ -173,6 +173,7 @@ describe("background sub-agents and agent_view", () => {
     expect(pending.watching).toEqual([]);
     expect(pending.signals).toHaveLength(1);
     expect(pending.signals[0]).toContain("general-1 finished its work");
+    expect(pending.signals[0]).toContain("all done"); // the end is the message: the report comes with it
   });
 
   it("a stopped background sub-agent is reported as stopped", async () => {

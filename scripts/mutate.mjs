@@ -132,6 +132,7 @@ const MUTATIONS = [
   },
   {
     id: "SANDBOX-7 file tools write into .git and .agents in the sandbox",
+    needs: "sandbox",
     file: "packages/env/src/local.ts",
     from: "if (forWriting && sandbox?.isReadOnly(real))",
     to: "if (false)",
@@ -139,6 +140,7 @@ const MUTATIONS = [
   },
   {
     id: "SANDBOX-8 read-only also without the sandbox",
+    needs: "sandbox",
     file: "packages/env/src/local.ts",
     from: "if (forWriting && sandbox?.isReadOnly(real))",
     to: "if (forWriting && /[.](git|agents)(\\/|$)/.test(real))",
@@ -146,6 +148,7 @@ const MUTATIONS = [
   },
   {
     id: "BRW-3 browser joins a sandboxed session",
+    needs: "sandbox",
     file: "code/src/agent-session.ts",
     from: "if (settings.sandbox) {\n    if (!settings.browserAsked) return undefined;",
     to: "if (false) {\n    if (!settings.browserAsked) return undefined;",
@@ -201,6 +204,7 @@ const MUTATIONS = [
   },
   {
     id: "INDEX-3 load global memory in the sandbox",
+    needs: "sandbox",
     file: "code/src/agent-session.ts",
     from: "!request.settings.sandbox ? { globalDir",
     to: "true ? { globalDir",
@@ -209,6 +213,7 @@ const MUTATIONS = [
   },
   {
     id: "INDEX-4 read project memory through confined tools",
+    needs: "sandbox",
     file: "code/src/agent-session.ts",
     from: "hostFiles: true,",
     to: "hostFiles: false,",
@@ -570,8 +575,8 @@ const MUTATIONS = [
   {
     id: "AGENTS-1 concurrent delegates bypass maxRunning after await openLog",
     file: "packages/plugins/agents/src/index.ts",
-    from: 'const childLog = await openLog(id);\n        // Re-check after await: concurrent delegates may have filled the slots, or the parent may have aborted.\n        if (input.background !== true && signal.aborted) return text("Cancelled before sub-agent started.", true);\n        if (registry.size >= maxRegistered) return text(`There are already ${maxRegistered} sub-agents. Reuse one with "to", or stop ones you no longer need.`, true);\n        if (running(registry) >= maxRunning) return text(`Too many sub-agents are running (${maxRunning}). Wait for one to finish or stop one.`, true);',
-    to: 'const childLog = await openLog(id);\n        if (input.background !== true && signal.aborted) return text("Cancelled before sub-agent started.", true);',
+    from: '} while (!childLog);\n        // Re-check after await: concurrent delegates may have filled the slots, or the parent may have aborted.\n        if (input.background !== true && signal.aborted) return text("Cancelled before sub-agent started.", true);\n        if (registry.size >= maxRegistered) return text(`There are already ${maxRegistered} sub-agents. Reuse one with "to", or stop ones you no longer need.`, true);\n        if (running(registry) >= maxRunning) return text(`Too many sub-agents are running (${maxRunning}). Wait for one to finish or stop one.`, true);',
+    to: '} while (!childLog);\n        if (input.background !== true && signal.aborted) return text("Cancelled before sub-agent started.", true);',
     tests: ["packages/plugins/agents/test/interleaving.test.ts"],
   },
   {
@@ -580,6 +585,227 @@ const MUTATIONS = [
     from: '        // Re-check after await: concurrent delegates may have filled the slots, or the parent may have aborted.\n        if (input.background !== true && signal.aborted) return text("Cancelled before sub-agent started.", true);',
     to: "        // Re-check after await",
     tests: ["packages/plugins/agents/test/interleaving.test.ts"],
+  },
+  {
+    id: "AGENTS-3 closing the agent leaves its sub-agents running",
+    file: "packages/plugins/agents/src/index.ts",
+    from: "for (const child of ending) stop(child);\n      await Promise.all(ending.map((child) => child.done));",
+    to: "void ending;",
+    tests: ["packages/agent/test/sub-agent-lifecycle.test.ts"],
+  },
+  {
+    id: "AGENTS-4 a message to a finishing sub-agent is lost",
+    file: "packages/plugins/agents/src/index.ts",
+    from: "!child.stopped && child.unread.length > 0 ?",
+    to: "!child.stopped && child.unread.length < 0 ?",
+    tests: ["packages/plugins/agents/test/steer.test.ts"],
+  },
+  {
+    id: "AGENTS-5 a stopped sub-agent starts again for a message it had not seen",
+    file: "packages/plugins/agents/src/index.ts",
+    from: "!child.stopped && child.unread.length > 0 ?",
+    to: "child.unread.length > 0 ?",
+    tests: ["packages/plugins/agents/test/steer.test.ts"],
+  },
+  {
+    id: "AGENTS-6 a new sub-agent goes on with the file of an earlier one",
+    file: "packages/agent/src/index.ts",
+    from: "if (existsSync(file)) return undefined;",
+    to: "if (false) return undefined;",
+    tests: ["packages/agent/test/sub-agent-lifecycle.test.ts"],
+  },
+  {
+    id: "AGENTS-7 the agent waits for a sub-agent past its own time limit",
+    file: "packages/plugins/agents/src/index.ts",
+    from: "Math.min(left, MAX_TIMER_MS)",
+    to: "MAX_TIMER_MS",
+    tests: ["packages/agent/test/sub-agent-lifecycle.test.ts"],
+  },
+  {
+    id: "AGENTS-8 what sub-agents spend is not on the agent's account",
+    file: "packages/agent/src/charge.ts",
+    from: 'await parent.append({ type: "usage", kind: "sub_agent", usage });',
+    to: "",
+    tests: ["packages/agent/test/sub-agent-lifecycle.test.ts"],
+  },
+  {
+    id: "AGENTS-9 a turn that was cancelled is not charged",
+    file: "packages/agent/src/charge.ts",
+    from: "await charge(await child.usage(log)).catch(() => undefined);",
+    to: "",
+    tests: ["packages/agent/test/sub-agent-lifecycle.test.ts"],
+  },
+  {
+    id: "AGENTS-10 a sub-agent goes on past the token limit of the agent",
+    file: "packages/agent/src/charge.ts",
+    from: 'account && isSpent(account) ? { pause: "budget" } : undefined',
+    to: "undefined",
+    tests: ["packages/agent/test/sub-agent-lifecycle.test.ts"],
+  },
+  {
+    id: "REV-2 review events go to whichever kernel was set up last",
+    file: "packages/plugins/review/src/index.ts",
+    from: "(emitters.get(context.log) ?? first)?.(",
+    to: "first?.(",
+    tests: ["packages/agent/test/sub-agent-lifecycle.test.ts"],
+  },
+  {
+    id: "SESSION-1 a closed session file is still written",
+    file: "packages/session/src/file-log.ts",
+    from: 'closed ? Promise.reject(new Error("the session is closed")) : log.append(body)',
+    to: "log.append(body)",
+    tests: ["packages/session/test/read-session.test.ts"],
+  },
+  {
+    id: "MEMORY-1 what was undone goes into the memory",
+    file: "packages/plugins/memory/src/unread.ts",
+    from: "return branch.filter((entry) => newer.has(entry));",
+    to: "return entries.slice(index + 1);",
+    tests: ["packages/plugins/memory/test/unread.test.ts"],
+  },
+  {
+    id: "MEMORY-2 messages said during a consolidation count as read",
+    file: "packages/plugins/memory/src/unread.ts",
+    from: "if (position?.size === size) continue;",
+    to: "if (position?.size) continue;",
+    tests: ["packages/plugins/memory/test/unread.test.ts"],
+  },
+  {
+    id: "MEMORY-3 what does not fit is dropped",
+    file: "packages/plugins/memory/src/unread.ts",
+    from: "const whole = last === entries.at(-1);",
+    to: "const whole = true;\n        last = entries.at(-1);",
+    tests: ["packages/plugins/memory/test/unread.test.ts"],
+  },
+  {
+    id: "MEMORY-4 the beginning of a fork is read twice",
+    file: "packages/plugins/memory/src/unread.ts",
+    from: "position?.id ?? session.header.forkedFrom?.entry",
+    to: "position?.id",
+    tests: ["packages/plugins/memory/test/unread.test.ts"],
+  },
+  {
+    id: "MEMORY-5 read counts as read before the memory is written",
+    file: "packages/plugins/memory/src/consolidator.ts",
+    from: 'const { sources, commit } = "sources" in read ? read : { sources: read, commit: undefined };',
+    to: 'const { sources, commit } = "sources" in read ? read : { sources: read, commit: undefined };\n    await commit?.();',
+    tests: ["packages/plugins/memory/test/unread.test.ts"],
+  },
+  {
+    id: "MEMORY-6 the memory's cost is not counted",
+    file: "code/src/agent-session.ts",
+    from: '?.log.append({ type: "usage", kind: "memory", usage })',
+    to: "?.log.branch()",
+    tests: ["code/test/memory-unread.test.ts"],
+    runner: "node",
+  },
+  {
+    id: "AGENTS-11 a reopened sub-agent is charged again for what it spent before",
+    file: "packages/agent/src/charge.ts",
+    from: "if (!known) charged = await usageOf(log);",
+    to: "void log;",
+    tests: ["packages/agent/test/sub-agent-lifecycle.test.ts"],
+  },
+  {
+    id: "AGENTS-12 the end of a background sub-agent comes without its report",
+    file: "packages/plugins/agents/src/index.ts",
+    from: "${how}. Its report:\\n\\n${started.answer}`",
+    to: "${how}.`",
+    tests: ["packages/plugins/agents/test/plugin.test.ts"],
+  },
+  {
+    id: "AGENTS-13 a sub-agent uses the shell of its agent: its commands wait and its cd moves the agent",
+    file: "packages/agent/src/index.ts",
+    from: "env: withOwnShell(env),",
+    to: "env,",
+    tests: ["packages/agent/test/sub-agent-lifecycle.test.ts"],
+  },
+  {
+    id: "SHELL-18 the shells made from a shell go on when it is closed",
+    file: "packages/env/src/shell/run.ts",
+    from: "await Promise.allSettled(others.map((other) => other.dispose()));",
+    to: "",
+    tests: ["packages/env/test/own-shell.test.ts"],
+  },
+  {
+    id: "AGENTS-14 agent_view without an id ignores wait_seconds",
+    file: "packages/plugins/agents/src/index.ts",
+    from: "await waitFor(atWork, input.wait_seconds, signal);",
+    to: "",
+    tests: ["packages/plugins/agents/test/exact.test.ts"],
+  },
+  {
+    id: "SCREEN-1 of a long command the first lines are shown, not the end where the error is",
+    file: "code/src/transcript.ts",
+    from: 'OUTPUT_LINES, call.name === "bash")',
+    to: "OUTPUT_LINES)",
+    tests: ["code/test/transcript.test.ts"],
+    runner: "node",
+  },
+  {
+    id: "CONFIG-1 the endpoint named in the environment does not win over the file",
+    file: "code/src/config.ts",
+    from: "{ ...input.file.providers, ...environmentProvider(input.env, endpointModel) }",
+    to: "{ ...input.file.providers }",
+    tests: ["code/test/config.test.ts"],
+    runner: "node",
+  },
+  {
+    id: "LOG-UNDO what was undone comes back when an entry was being saved",
+    file: "packages/session/src/log-core.ts",
+    from: "if (moves !== asked) tree.moveLeaf(end);",
+    to: "",
+    tests: ["packages/session/test/rewind.test.ts"],
+  },
+  {
+    id: "LOG-CLOSED going back writes to a session that was closed",
+    file: "packages/session/src/file-log.ts",
+    from: 'rewindTo(entryId) {\n      if (closed) throw new Error("the session is closed");',
+    to: "rewindTo(entryId) {",
+    tests: ["packages/session/test/read-session.test.ts"],
+  },
+  {
+    id: "MEMORY-7 an empty reply counts as having read the sessions",
+    file: "packages/plugins/memory/src/consolidator.ts",
+    from: 'if (cleaned.length === 0) throw new Error("memory consolidation got an empty reply; MEMORY.md is as it was");',
+    to: "if (cleaned.length === 0) return;",
+    tests: ["packages/plugins/memory/test/consolidator.test.ts"],
+  },
+  {
+    id: "SHELL-19 a sub-agent's commands go around a wrapped environment",
+    file: "packages/env/src/local.ts",
+    from: "if (this !== environment) return this;",
+    to: "",
+    tests: ["packages/env/test/own-shell.test.ts"],
+  },
+  {
+    id: "SHELL-20 a second shell that cannot be cleaned up leaves the first one's command running",
+    file: "packages/env/src/shell/run.ts",
+    from: "await Promise.allSettled(others.map(",
+    to: "await Promise.all(others.map(",
+    tests: ["packages/env/test/own-shell.test.ts"],
+  },
+  {
+    id: "AGENTS-15 the report of an earlier task is handed in for this one",
+    file: "packages/plugins/agents/src/index.ts",
+    from: "child.answer = NO_ANSWER;",
+    to: "",
+    tests: ["packages/agent/test/sub-agent-lifecycle.test.ts"],
+  },
+  {
+    id: "AGENTS-16 a second task starts with the turns of the first used up",
+    file: "packages/agent/src/index.ts",
+    from: "(await kernel.usage(log)).turns + maxTurns!",
+    to: "maxTurns!",
+    tests: ["packages/agent/test/sub-agent-lifecycle.test.ts"],
+  },
+  {
+    id: "CONFIG-2 the model of the endpoint in the environment is sent to another provider",
+    file: "code/src/config.ts",
+    from: "if (input.env.SAKURA_BASE_URL && merged.provider !== ENV_PROVIDER) merged.model",
+    to: "if (false) merged.model",
+    tests: ["code/test/config.test.ts"],
+    runner: "node",
   },
 ];
 
@@ -597,8 +823,15 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
   });
 }
 
+// the tests of some rules run only where the OS sandbox works (not in most containers): there the rule is said to be skipped, and in CI that is a failure
+const here = { sandbox: (await import("../packages/env/src/index.ts")).isLocalSandboxAvailable() };
+
 const rows = [];
 for (const mutation of selected) {
+  if (mutation.needs && !here[mutation.needs]) {
+    rows.push([mutation.id, "SKIP"]);
+    continue;
+  }
   const original = readFileSync(mutation.file, "utf8");
   const count = original.split(mutation.from).length - 1;
   if (count !== 1) {
@@ -625,6 +858,7 @@ for (const mutation of selected) {
 }
 
 for (const [id, outcome] of rows) console.log(`${outcome.padEnd(10)} ${id}`);
-const bad = rows.filter(([, outcome]) => outcome !== "caught").length;
-console.log(`${rows.length - bad} of ${rows.length} caught`);
+const skipped = rows.filter(([, outcome]) => outcome === "SKIP").length;
+const bad = rows.filter(([, outcome]) => outcome !== "caught").length - (process.env.CI ? 0 : skipped);
+console.log(`${rows.filter(([, outcome]) => outcome === "caught").length} of ${rows.length} caught${skipped ? `, ${skipped} skipped (no OS sandbox here)` : ""}`);
 process.exit(bad === 0 ? 0 : 1);

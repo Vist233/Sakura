@@ -127,6 +127,10 @@ const agent = await createAgent({
 - With `reviewPlugin` installed, every sub-agent's tool calls are reviewed too, and `redaction` carries over the same way. Nothing is reimplemented, and the `agents` plugin does not import the `review` plugin.
 - By default a sub-agent does not inherit `agents`, `limits`, `context` and `tools`; set `subAgents.notInherited` to choose that list yourself.
 - A sub-agent receives the parent's plugin objects, not copies, so a plugin that keeps state shares it between parent and sub-agents.
+- What sub-agents spend counts in the parent's `usage()` and against its token and cost limits. A time limit also stops the sub-agent the parent waits for. `agent.close()` stops them all.
+- Each sub-agent has a shell of its own: its commands run beside the agent's, and `cd` and `export` stay on their side. Files, the sandbox and the review are the same.
+- The agent can write to a sub-agent at any time (`delegate` with `to`): one that is working reads it before its next step. A sub-agent answers only by ending, also when it has a question; the agent then continues the same one.
+- The report of a background sub-agent comes to the agent when it ends. It is a claim: the agent should check what matters.
 
 ## Architecture
 

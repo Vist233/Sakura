@@ -139,7 +139,7 @@ pkill -f "sleep 93"; pkill -f "sleep 94"
 }
 # S13: pictures: a model that reads pictures and the real browser; on the wire only the newest picture of a tool result is a picture (scripts/release/e2e-pictures.mjs)
 s13() { [ -n "${OPENCODE_API_KEY:-}" ] || { res SKIP s13 "OPENCODE_API_KEY is not set (pictures need a model that reads them)"; return; }; setup s13-pictures
-  if E2E_DIR=$E node scripts/release/e2e-pictures.mjs > $E/out.txt 2>&1; then res PASS s13 "$(tail -1 $E/out.txt | cut -c1-200)"; else res FAIL s13 "$(tail -1 $E/out.txt | cut -c1-200)"; fi; }
+  if E2E_DIR=$E node scripts/release/e2e-pictures.mjs > $E/out.txt 2>&1; then res $(tail -1 $E/out.txt | grep -q '^SKIP' && echo SKIP || echo PASS) s13 "$(tail -1 $E/out.txt | cut -c1-200)"; else res FAIL s13 "$(tail -1 $E/out.txt | cut -c1-200)"; fi; }
 # S14: the browser stays open when the permissions are switched: a tab opened before the switch is there after it, and no Chrome is left when the CLI is left
 s14() { setup s14-browser-kept
   cat > $E/steps.json <<'J'

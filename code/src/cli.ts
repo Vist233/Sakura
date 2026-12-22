@@ -73,7 +73,8 @@ Options:
       --no-color            no colours
   -h, --help, -v, --version
 
-Config: ${"~/.sakura/config.toml"} (SAKURA_HOME changes the directory). Keys: DEEPSEEK_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY.`;
+Config: ${"~/.sakura/config.toml"} (SAKURA_HOME changes the directory). Keys: DEEPSEEK_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY.
+No file is needed: set one of these keys, or SAKURA_BASE_URL, SAKURA_MODEL and SAKURA_API_KEY for any other Chat Completions endpoint.`;
 
 interface Parsed {
   values: ReturnType<typeof parseCliArgs>["values"];

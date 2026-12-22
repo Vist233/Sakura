@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { Message } from "@sakura/kernel";
+import type { LogEntry, Message } from "@sakura/kernel";
 import { createRng } from "@sakura/testing";
 import { createMemoryLog, openFileLog } from "../src/index.ts";
 import { text, textOf } from "./helpers.ts";
@@ -133,4 +133,31 @@ describe("rewinding a file log", () => {
     expect(a.id).not.toBe(z.id);
     await reopened.close();
   });
+});
+
+describe("going back while entries are being saved", () => {
+  const data = (entries: readonly LogEntry[]) => entries.map((entry) => (entry as { data?: unknown }).data);
+  const custom = (value: string) => ({ type: "custom", customType: "note", data: value }) as const;
+  // the entries asked for before are of the conversation that was left, whether they are being saved or wait for it; the ones after belong to the new one
+  for (const waiting of [1, 2, 3]) {
+    for (const follow of [false, true]) {
+      it(`what was undone stays undone, here and after opening it again (${waiting} under way, ${follow ? "one" : "nothing"} after)`, async () => {
+        const path = join(dir, "s.jsonl");
+        const log = await openFileLog(path);
+        const kept = await log.append(custom("kept"));
+        await log.append(custom("undone"));
+        const under = Array.from({ length: waiting }, (_, i) => log.append(custom(`late ${i}`)));
+        await Promise.resolve(); // the first of them has started
+        log.rewindTo(kept.id);
+        const next = follow ? log.append(custom("next")) : undefined;
+        await Promise.all([...under, next]);
+        const expected = follow ? ["kept", "next"] : ["kept"];
+        expect(data(await log.branch())).toEqual(expected);
+        await log.close();
+        const reopened = await openFileLog(path);
+        expect(data(await reopened.branch())).toEqual(expected);
+        await reopened.close();
+      });
+    }
+  }
 });

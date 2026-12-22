@@ -40,6 +40,8 @@ export interface Shell {
   exec(command: string, options: ShellExecOptions): Promise<ExecResult>;
   /** A command that runs apart: it does not use or change the state the foreground commands carry. */
   spawn(command: string, options: { cwd?: string; signal?: AbortSignal }): ProcessHandle;
+  /** A second shell on the same machine: its commands do not wait for this one's, and its directory and variables are its own. It ends with this one at the latest. */
+  another(): Shell;
   /** Stops the commands the session is waiting for. The ones in the background are left running. */
   dispose(): Promise<void>;
 }
@@ -89,6 +91,7 @@ export function createShell(options: ShellOptions): Shell {
   const shellId = randomBytes(3).toString("hex");
   let queue: Promise<unknown> = Promise.resolve();
   let closed = false;
+  const others: Shell[] = [];
   const foreground = new Set<Running>();
   const inflight = new Set<Promise<unknown>>();
   let pruned = false;
@@ -379,11 +382,19 @@ export function createShell(options: ShellOptions): Shell {
       void completion.finally(() => opts.signal?.removeEventListener("abort", stop)).catch(() => undefined);
       return handleOf(running, completion);
     },
+    another() {
+      if (closed) throw new Error("the shell is closed");
+      const { dispose: _ours, ...shared } = machine; // the machine is let go by the first shell only
+      const next = createShell({ ...options, machine: shared });
+      others.push(next);
+      return next;
+    },
     async dispose() {
       closed = true;
       for (const running of [...foreground]) running.kill();
       await Promise.allSettled([...foreground].map((running) => running.exited)); // one that was lost is not a reason to keep the session open
       await Promise.allSettled([...inflight]); // each one removes what it made
+      await Promise.allSettled(others.map((other) => other.dispose())); // one that cannot be cleaned up is not in the way of the rest
       if (state) await machine.remove(state);
       state = undefined;
       machine.dispose?.();

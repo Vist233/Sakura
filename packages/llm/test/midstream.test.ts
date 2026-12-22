@@ -52,8 +52,10 @@ async function serve(behaviours: Behaviour[]): Promise<{ url: string; attempts: 
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, attempts: () => attempts };
 }
 
+/** Short waits, only for the tests about a stall: on a busy machine a good server also takes longer than this, and the attempt is made again. */
+const STALLS = { idleTimeoutMs: 150, headerTimeoutMs: 150 };
 const client = (url: string, extra: Record<string, unknown> = {}) =>
-  createChatClient({ baseUrl: url, apiKey: "k", model: "m", contextWindow: 1000, idleTimeoutMs: 150, headerTimeoutMs: 150, retry: { sleep: async () => undefined, random: () => 0 }, ...extra });
+  createChatClient({ baseUrl: url, apiKey: "k", model: "m", contextWindow: 1000, idleTimeoutMs: 20_000, headerTimeoutMs: 20_000, retry: { sleep: async () => undefined, random: () => 0 }, ...extra });
 const textOf = (events: LlmEvent[]) => {
   let text = "";
   for (const event of events) {
@@ -103,7 +105,7 @@ describe("a stalled stream (real sockets)", () => {
   it("is cut and tried again once", async () => {
     const server = await serve(["stall", "good"]);
     const started = Date.now();
-    const events = await collect(client(server.url).stream(request, new AbortController().signal));
+    const events = await collect(client(server.url, STALLS).stream(request, new AbortController().signal));
     expect(textOf(events)).toBe("whole reply");
     expect(server.attempts()).toBe(2);
     expect(Date.now() - started).toBeLessThan(3000);
@@ -111,26 +113,26 @@ describe("a stalled stream (real sockets)", () => {
 
   it("a stream that stalls every time is tried four more times and then it is an error", async () => {
     const server = await serve(["stall"]);
-    await expect(collect(client(server.url).stream(request, new AbortController().signal))).rejects.toMatchObject({ name: "StalledStreamError" });
+    await expect(collect(client(server.url, STALLS).stream(request, new AbortController().signal))).rejects.toMatchObject({ name: "StalledStreamError" });
     expect(server.attempts()).toBe(5);
   });
 
   it("a server that never sends headers counts as a stall too", async () => {
     const server = await serve(["no-headers", "good"]);
-    expect(textOf(await collect(client(server.url).stream(request, new AbortController().signal)))).toBe("whole reply");
+    expect(textOf(await collect(client(server.url, STALLS).stream(request, new AbortController().signal)))).toBe("whole reply");
     expect(server.attempts()).toBe(2);
   });
 
   it("a stall after some text sends a restart before the second attempt", async () => {
     const server = await serve(["stall-after-text", "good"]);
-    const events = await collect(client(server.url).stream(request, new AbortController().signal));
+    const events = await collect(client(server.url, STALLS).stream(request, new AbortController().signal));
     expect(events.map((event) => event.type).includes("restart")).toBe(true);
     expect(textOf(events)).toBe("whole reply");
   });
 
   it("a stall and a drop count separately", async () => {
     const server = await serve(["stall", "drop-after-text", "good"]);
-    expect(textOf(await collect(client(server.url).stream(request, new AbortController().signal)))).toBe("whole reply");
+    expect(textOf(await collect(client(server.url, STALLS).stream(request, new AbortController().signal)))).toBe("whole reply");
     expect(server.attempts()).toBe(3);
   });
 
@@ -141,7 +143,7 @@ describe("a stalled stream (real sockets)", () => {
         res.writeHead(200, { "content-type": "text/event-stream" });
         for (let index = 0; index < 5; index++) {
           res.write(sse(chunk({ content: `${index}` })));
-          await new Promise((resolve) => setTimeout(resolve, 60));
+          await new Promise((resolve) => setTimeout(resolve, 500));
         }
         res.write(sse(chunk({}, "stop"), "[DONE]"));
         res.end();
@@ -150,7 +152,7 @@ describe("a stalled stream (real sockets)", () => {
     servers.push(server);
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    expect(textOf(await collect(client(url).stream(request, new AbortController().signal)))).toBe("01234");
+    expect(textOf(await collect(client(url, { idleTimeoutMs: 2000 }).stream(request, new AbortController().signal)))).toBe("01234");
   });
 });
 

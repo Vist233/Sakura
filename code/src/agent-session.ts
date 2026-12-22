@@ -1,6 +1,6 @@
 // Creating and closing a framework agent for one choice of provider, model, permissions and session file.
 // Switching the provider or the permissions means closing this and opening another on the same session file.
-import { mkdir, readFile, rename } from "node:fs/promises";
+import { mkdir, rename } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { tasksDirectory } from "./background-tasks.ts";
@@ -22,13 +22,13 @@ import {
   createChatClient,
   createLocalEnvironment,
   createMemoryConsolidator,
-  extractTranscript,
+  createUnreadSessions,
   limitsPlugin,
   memoryPlugin,
   projectMemoryKey,
   skillsPlugin,
 } from "./framework.ts";
-import type { Agent, AgentConfig, Environment, LlmClient, MemoryPlugin, ModelConfig, Plugin, ThinkingLevel } from "./framework.ts";
+import type { Agent, AgentConfig, Environment, LlmClient, MemoryPlugin, ModelConfig, Plugin, ThinkingLevel, UnreadSessions } from "./framework.ts";
 
 export interface AgentSessionRequest {
   settings: Settings;
@@ -118,7 +118,7 @@ export async function openAgentSession(request: AgentSessionRequest): Promise<Ag
   const consolidationAbort = new AbortController();
   let inFlightConsolidation: Promise<unknown> | undefined;
   let agentRef: Agent | undefined;
-  let memory: MemoryPlugin | undefined;
+  let memory: ProjectMemory | undefined;
   let skills: Plugin | undefined;
   try {
     memory = await defaultMemoryPlugin(request, guards.reviewClient, () => agentRef, consolidationAbort.signal);
@@ -146,7 +146,7 @@ export async function openAgentSession(request: AgentSessionRequest): Promise<Ag
     sessionFile: request.sessionFile,
     plugins: [
       ...withTimeLimit(corePlugins(), request.timeLimitSeconds),
-      memory ?? withdrawIndex("memory_index"),
+      memory?.plugin ?? withdrawIndex("memory_index"),
       ...(autoConsolidate ? [autoConsolidate] : []),
       skills ?? withdrawIndex("skills_index"),
       ...(browser ? [browser.plugin] : []),
@@ -237,37 +237,6 @@ function withTimeLimit(plugins: Plugin[], seconds: number | undefined): Plugin[]
   return seconds === undefined ? plugins : plugins.map((plugin) => (plugin.name === "limits" ? limitsPlugin({ maxRunSeconds: seconds }) : plugin));
 }
 
-const MAX_CONSOLIDATION_SESSIONS = 8;
-
-async function readSessionJsonlTranscript(file: string, maxChars = 12_000): Promise<string> {
-  try {
-    const raw = await readFile(file, "utf8");
-    const lines: string[] = [];
-    for (const row of raw.split(/\r?\n/)) {
-      if (!row.trim()) continue;
-      let parsed: { type?: string; message?: { role?: string; content?: Array<{ type?: string; text?: string }> } };
-      try {
-        parsed = JSON.parse(row);
-      } catch {
-        continue;
-      }
-      if (parsed.type !== "message") continue;
-      const role = parsed.message?.role;
-      if (role !== "user" && role !== "assistant") continue;
-      const text = (parsed.message?.content ?? [])
-        .filter((part) => part.type === "text" && typeof part.text === "string")
-        .map((part) => part.text)
-        .join("")
-        .trim();
-      if (text) lines.push(`${role}: ${text}`);
-    }
-    const joined = lines.join("\n");
-    return joined.length <= maxChars ? joined : joined.slice(joined.length - maxChars);
-  } catch {
-    return "";
-  }
-}
-
 /**
  * Memory kept by an older version under the key of the path as given (a linked path) moves, once, to the key of the real path. One
  * rename: it never replaces a memory that is already there, and of two sessions doing it at once one moves it and the other finds it moved.
@@ -280,41 +249,46 @@ async function moveLinkedMemory(root: string, cwd: string): Promise<void> {
   await rename(from, to).catch(() => undefined); // gone (nothing kept, or moved by another) or a memory already there: both are left as they are
 }
 
-async function defaultMemoryPlugin(request: AgentSessionRequest, client: LlmClient, getAgent: () => Agent | undefined, signal: AbortSignal): Promise<MemoryPlugin | undefined> {
+/** The memory of the project, and what of its sessions the memory has not read yet. */
+interface ProjectMemory {
+  plugin: MemoryPlugin;
+  unread: UnreadSessions;
+}
+
+async function defaultMemoryPlugin(request: AgentSessionRequest, client: LlmClient, getAgent: () => Agent | undefined, signal: AbortSignal): Promise<ProjectMemory | undefined> {
   if (!request.settings.memory) return undefined;
   const root = configDirectory(request.env, homedir());
   const dir = join(root, "projects", projectMemoryKey(request.cwd), "memory");
   await moveLinkedMemory(root, request.cwd);
   const store = createSessionStore(dirname(request.sessionFile));
-  const readSources = async (): Promise<string[]> => {
-    const metas = (await store.list({ cwd: request.cwd }))
-      .filter((meta) => meta.id !== request.sessionId)
-      .slice(0, MAX_CONSOLIDATION_SESSIONS)
-      .reverse();
-    const sources: string[] = [];
-    for (const meta of metas) {
-      const text = await readSessionJsonlTranscript(store.sessionFile(meta.id));
-      if (text) sources.push(text);
-    }
-    const currentAgent = getAgent();
-    if (currentAgent) {
-      const current = await extractTranscript(currentAgent.log);
-      if (current) sources.push(current);
-    }
-    return sources;
-  };
-  return memoryPlugin({
+  const unread = createUnreadSessions({
+    dir,
+    sessions: async () => {
+      const others = (await store.list({ cwd: request.cwd })).filter((meta) => meta.id !== request.sessionId);
+      return [...others.map(({ id }) => ({ id, file: store.sessionFile(id) })), { id: request.sessionId, file: request.sessionFile }];
+    },
+  });
+  const plugin = memoryPlugin({
     dir,
     hostFiles: true,
     ...(!request.settings.sandbox ? { globalDir: join(root, "memory") } : {}),
     consolidation: {
-      run: createMemoryConsolidator({ client, readSources, signal }),
+      run: createMemoryConsolidator({
+        client,
+        readSources: unread.read,
+        signal,
+        onUsage: (usage) =>
+          void getAgent()
+            ?.log.append({ type: "usage", kind: "memory", usage })
+            .catch(() => undefined),
+      }),
     },
   });
+  return { plugin, unread };
 }
 
 function autoConsolidationPlugin(
-  memory: MemoryPlugin,
+  { plugin: memory, unread }: ProjectMemory,
   request: AgentSessionRequest,
   signal: AbortSignal,
   track: (promise: Promise<unknown> | undefined) => void,
@@ -334,11 +308,12 @@ function autoConsolidationPlugin(
           .get(request.sessionId)
           .then(async (owner) => {
             if (owner && owner.cwd !== request.cwd) return;
-            const metas = await store.list({ cwd: request.cwd });
+            // counting reads the sessions, so it waits until the number can matter
+            const waiting = (await memory.consolidationStatus()).cooldownRemainingMs > 0;
+            const recentSessions = waiting ? 0 : await unread.count();
             if (signal.aborted) return;
-            return memory.consolidate({ recentSessions: metas.length }).then((res) => {
-              if (res.ran) attempted = true;
-            });
+            const { ran } = await memory.consolidate({ recentSessions });
+            if (ran) attempted = true;
           })
           .catch(async (error: unknown) => {
             if (signal.aborted) return; // the session is closing: a cancelled consolidation is not a failure

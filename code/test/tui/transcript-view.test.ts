@@ -26,7 +26,8 @@ describe("transcript view", () => {
   });
 
   it("shows a successful tool call with its output", () => {
-    assert.deepEqual(plain(tool({ output: ["a", "b"], hidden: 3 })), ["✓ bash ls", "  │ a", "  │ b", "  │ … +3 lines"]);
+    assert.deepEqual(plain(tool({ output: ["a", "b"], hidden: 3 })), ["✓ bash ls", "  │ … +3 lines", "  │ a", "  │ b"]);
+    assert.deepEqual(plain(tool({ name: "read", output: ["a", "b"], hidden: 3 })), ["✓ read ls", "  │ a", "  │ b", "  │ … +3 lines"]);
   });
 
   it("shows a failed command as failed with its exit code", () => {

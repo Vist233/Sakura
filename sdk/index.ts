@@ -68,8 +68,18 @@ export type { ChatClientOptions, ChatCompat } from "@sakura/llm";
 export { contextPlugin } from "@sakura/plugin-context";
 export type { ContextOptions, ContextPlugin } from "@sakura/plugin-context";
 export { limitsPlugin } from "@sakura/plugin-limits";
-export { createMemoryConsolidator, DEFAULT_CONSOLIDATION_PROMPT, extractTranscript, memoryPlugin, projectMemoryKey } from "@sakura/plugin-memory";
-export type { ConsolidationOptions, ConsolidationResult, ConsolidationStatus, MemoryConsolidatorOptions, MemoryOptions, MemoryPlugin } from "@sakura/plugin-memory";
+export { createMemoryConsolidator, createUnreadSessions, DEFAULT_CONSOLIDATION_PROMPT, extractTranscript, memoryPlugin, projectMemoryKey } from "@sakura/plugin-memory";
+export type {
+  ConsolidationOptions,
+  ConsolidationResult,
+  ConsolidationStatus,
+  MemoryConsolidatorOptions,
+  MemoryOptions,
+  MemoryPlugin,
+  UnreadOptions,
+  UnreadSessions,
+  UnreadSources,
+} from "@sakura/plugin-memory";
 export { resiliencePlugin } from "@sakura/plugin-resilience";
 export type { FixOptions, ResilienceOptions } from "@sakura/plugin-resilience";
 export { redactionPlugin } from "@sakura/plugin-redaction";

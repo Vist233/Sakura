@@ -173,7 +173,7 @@ describe("agents plugin concurrency & interleavings", () => {
 
       if (order === "finish-then-stop") {
         runs[0]!.finish({ reason: "done" });
-        await Promise.resolve();
+        await new Promise((resolve) => setTimeout(resolve, 0));
         const res = await agentStop.execute({ id }, makeCtx(parentLog, ac.signal));
         expect((res.content[0] as { text: string }).text).toContain("not running (idle)");
       } else if (order === "stop-then-finish") {

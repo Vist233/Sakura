@@ -6,15 +6,16 @@ import { realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Environment, Log, Plugin } from "@sakura/kernel";
 export { createMemoryConsolidator, DEFAULT_CONSOLIDATION_PROMPT, extractTranscript } from "./consolidator.ts";
-export type { MemoryConsolidatorOptions } from "./consolidator.ts";
+export type { MemoryConsolidatorOptions, UnreadSources } from "./consolidator.ts";
+export { createUnreadSessions } from "./unread.ts";
+export type { UnreadOptions, UnreadSessions } from "./unread.ts";
 
 export interface ConsolidationOptions {
-  /** Callback that performs the actual memory consolidation (e.g., spawns a detached runner). */
-  /** Must stop when `signal` fires (at half the lock's time): after that its lock may belong to another run. */
+  /** Performs the actual consolidation. Must stop when `signal` fires (at half the lock's time): after that its lock may belong to another run. */
   run: (context: { dir: string; indexPath: string; reason: "manual" | "cooldown_and_sessions" | "index_threshold"; signal: AbortSignal }) => Promise<void> | void;
   /** Minimum milliseconds between automatic runs when triggered by session count. Default 24 hours. */
   cooldownMs?: number;
-  /** Minimum recent sessions required alongside the cooldown gate. Default 5. */
+  /** Minimum sessions with something new since the last run, required alongside the cooldown gate. Default 5. */
   minSessions?: number;
   /** Trigger consolidation when MEMORY.md exceeds this many lines. Default 180. */
   lineThreshold?: number;
@@ -31,6 +32,7 @@ export interface ConsolidationStatus {
   reason: "cooldown_and_sessions" | "index_threshold" | "locked" | "not_due" | "no_handler";
   locked: boolean;
   cooldownRemainingMs: number;
+  /** Sessions with something new since the last consolidation, as the caller counted them. */
   recentSessions: number;
   indexLines: number;
   indexBytes: number;

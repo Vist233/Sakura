@@ -1,7 +1,8 @@
 ------------------------------ MODULE SubAgents ------------------------------
 (* Concurrent sub-agent delegate calls in one session, across async openLog
    and parent abort.
-   Code: packages/plugins/agents/src/index.ts:
+   Code: packages/plugins/agents/src/index.ts (the line numbers are those of 0.2.12;
+   steering and close came later and are tested on the code, not modelled):
      Begin       142-147  initial maxRegistered / maxRunning / abort checks,
                           then await openLog(id)
      OpenDone    148-156  re-check abort and limits after openLog, then

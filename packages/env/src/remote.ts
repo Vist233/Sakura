@@ -3,6 +3,7 @@ import { posix } from "node:path";
 import type { Environment, FileInfo } from "@sakura/kernel";
 import { createRemoteMachine } from "./shell/remote-machine.ts";
 import { createShell } from "./shell/run.ts";
+import type { ShellEnvironment } from "./own-shell.ts";
 import type { RemoteRunner } from "./remote-types.ts";
 
 export { RemoteConnectionError } from "./remote-types.ts";
@@ -26,7 +27,7 @@ export function createRemoteEnvironment(options: {
   description?: string;
   /** Where the scripts, output and records of commands are kept on the other machine, and where a background command's output file is. Default /tmp/.sakura-remote, so the working directory is left as the task has it. */
   workDir?: string;
-}): Environment {
+}): ShellEnvironment {
   const root = posix.resolve("/", options.cwd);
   const workDir = posix.resolve("/", options.workDir ?? "/tmp/.sakura-remote");
   const { run } = options;
@@ -40,7 +41,19 @@ export function createRemoteEnvironment(options: {
 
   const shell = createShell({ cwd: root, jobsDir: workDir, machine: createRemoteMachine(run, root) });
   let disposed = false;
-  return {
+  const commandsOf = (on: typeof shell): Pick<Environment, "exec" | "spawn"> => ({
+    spawn: (command, spawnOptions) =>
+      on.spawn(command, { ...(spawnOptions.cwd !== undefined ? { cwd: resolvePath(spawnOptions.cwd) } : {}), ...(spawnOptions.signal ? { signal: spawnOptions.signal } : {}) }),
+    exec: (command, execOptions) =>
+      on.exec(command, {
+        ...(execOptions.cwd ? { cwd: resolvePath(execOptions.cwd) } : {}),
+        ...(execOptions.timeoutMs !== undefined ? { timeoutMs: execOptions.timeoutMs } : {}),
+        ...(execOptions.onTimeout ? { onTimeout: execOptions.onTimeout } : {}),
+        ...(execOptions.signal ? { signal: execOptions.signal } : {}),
+        ...(execOptions.onOutput ? { onOutput: execOptions.onOutput } : {}),
+      }),
+  });
+  const environment: ShellEnvironment = {
     cwd: root,
     ...(options.description !== undefined ? { description: options.description } : {}),
     resolve: resolvePath,
@@ -70,16 +83,12 @@ export function createRemoteEnvironment(options: {
       const output = await must(`ls -A1 ${quote(resolvePath(path))}`);
       return output.split("\n").filter(Boolean).sort();
     },
-    spawn: (command, spawnOptions) =>
-      shell.spawn(command, { ...(spawnOptions.cwd !== undefined ? { cwd: resolvePath(spawnOptions.cwd) } : {}), ...(spawnOptions.signal ? { signal: spawnOptions.signal } : {}) }),
-    exec: (command, execOptions) =>
-      shell.exec(command, {
-        ...(execOptions.cwd ? { cwd: resolvePath(execOptions.cwd) } : {}),
-        ...(execOptions.timeoutMs !== undefined ? { timeoutMs: execOptions.timeoutMs } : {}),
-        ...(execOptions.onTimeout ? { onTimeout: execOptions.onTimeout } : {}),
-        ...(execOptions.signal ? { signal: execOptions.signal } : {}),
-        ...(execOptions.onOutput ? { onOutput: execOptions.onOutput } : {}),
-      }),
+    ...commandsOf(shell),
+    ownShell() {
+      if (this !== environment) return this; // somebody put their own exec around this one: a shell of its own would go around it
+      const own = shell.another();
+      return { ...environment, ...commandsOf(own), dispose: () => own.dispose() };
+    },
     async dispose() {
       if (disposed) return;
       disposed = true;
@@ -90,4 +99,5 @@ export function createRemoteEnvironment(options: {
       }
     },
   };
+  return environment;
 }

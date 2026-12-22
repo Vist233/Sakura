@@ -6,7 +6,7 @@
 
 ```bash
 npm install -g sakuracode
-export MY_API_KEY=...   # the key of the endpoint you set up in ~/.sakura/config.toml (see below)
+export DEEPSEEK_API_KEY=...   # or OPENAI_API_KEY, or ANTHROPIC_API_KEY; no config file is needed
 sakuracode "explain this repository"
 ```
 
@@ -84,7 +84,7 @@ sakuracode "explain this repository"
 
 `context_window` matters: the status line and automatic compaction count against it. `sakuracode providers` shows which providers are known and whether their key is set (never the key itself). It creates `~/.sakura/sessions/` on the first start.
 
-For convenience, OpenAI, Anthropic and DeepSeek are built in: with only `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `DEEPSEEK_API_KEY` set and no config file, sakuracode uses their built-in settings and picks the first one whose key is set. Any other OpenAI-compatible (Chat Completions) endpoint works by adding a model record as above. `--provider NAME` picks a provider for a single run.
+For convenience, OpenAI, Anthropic and DeepSeek are built in: with only `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `DEEPSEEK_API_KEY` set and no config file, sakuracode uses their built-in settings and picks the first one whose key is set. Any other OpenAI-compatible (Chat Completions) endpoint works with three variables, `SAKURA_BASE_URL`, `SAKURA_MODEL` and `SAKURA_API_KEY` (they win over the config file; the context window is taken as 128,000 tokens), or by adding a model record as above. `--provider NAME` picks a provider for a single run.
 
 If something is missing, it says what to do:
 

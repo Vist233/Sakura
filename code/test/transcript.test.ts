@@ -149,8 +149,27 @@ describe("transcript", () => {
     assert.deepEqual(transcript.state().running[0]?.diff, ["- a", "+ b", "+ c"]);
   });
 
+  it("an edit that worked shows its lines only; one that failed shows why", () => {
+    const call = { id: "e", name: "edit", args: { path: "f.ts", edits: [{ oldText: "a", newText: "b" }] } };
+    const end = (text: string, isError: boolean) => feed([{ type: "tool_end", call, result: { isError, content: [{ type: "text", text }] } }]).blocks()[0]!;
+    const [worked, failed] = [end("Successfully replaced 1 block(s) in f.ts.", false), end("oldText was not found", true)];
+    assert.ok(worked.kind === "tool" && failed.kind === "tool");
+    assert.deepEqual([worked.diff, worked.output, failed.output], [["- a", "+ b"], [], ["oldText was not found"]]);
+  });
+
+  it("a long command shows its end, where the error is; a file shows its start", () => {
+    const text = Array.from({ length: 40 }, (_, index) => `line ${index}`).join("\n");
+    const shown = (name: string) => feed([{ type: "tool_end", call: { id: "1", name, args: { command: "x", path: "x" } }, result: { content: [{ type: "text", text }] } }]).blocks()[0]!;
+    const [command, file] = [shown("bash"), shown("read")];
+    assert.ok(command.kind === "tool" && file.kind === "tool");
+    assert.equal(command.output.at(-1), "line 39");
+    assert.equal(file.output[0], "line 0");
+    assert.equal(command.hidden, 40 - command.output.length);
+  });
+
   it("limits long output and says how much was left out", () => {
     assert.deepEqual(excerpt("1\n2\n3\n4", 2), { lines: ["1", "2"], hidden: 2 });
+    assert.deepEqual(excerpt("1\n2\n3\n4", 2, true), { lines: ["3", "4"], hidden: 2 });
     assert.deepEqual(excerpt("", 2), { lines: [], hidden: 0 });
   });
 

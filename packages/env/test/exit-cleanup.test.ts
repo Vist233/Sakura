@@ -8,6 +8,11 @@ const alive = (marker: string) =>
   spawnSync("pgrep", ["-f", `sleep ${marker}`])
     .stdout.toString()
     .trim() !== "";
+/** The signal is sent before the host ends; the system may need a moment to end the command (longer on a busy machine). */
+async function gone(marker: string): Promise<boolean> {
+  for (let i = 0; i < 100 && alive(marker); i++) await new Promise((done) => setTimeout(done, 20));
+  return !alive(marker);
+}
 const markers: string[] = [];
 const unique = () => {
   const marker = String(40000 + Math.floor(Math.random() * 20000));
@@ -32,14 +37,14 @@ describe("a command in the foreground when the host process ends", () => {
     const marker = unique();
     const { result } = await start("exit", marker);
     expect((await result).code).toBe(0);
-    expect(alive(marker)).toBe(false);
+    expect(await gone(marker)).toBe(true);
   });
 
   it("an uncaught error stops it too", async () => {
     const marker = unique();
     const { result } = await start("throw", marker);
     expect((await result).code).not.toBe(0);
-    expect(alive(marker)).toBe(false);
+    expect(await gone(marker)).toBe(true);
   });
 
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
@@ -49,7 +54,7 @@ describe("a command in the foreground when the host process ends", () => {
       expect(alive(marker)).toBe(true);
       child.kill(signal);
       expect((await result).signal).toBe(signal);
-      expect(alive(marker)).toBe(false);
+      expect(await gone(marker)).toBe(true);
     });
   }
 });

@@ -4,6 +4,7 @@ import { isInside, OutsideDirectoryError, realLocation } from "./confine.ts";
 import { createLocalSandbox } from "./sandbox.ts";
 import type { SandboxOptions } from "./sandbox.ts";
 import { createShell } from "./shell/index.ts";
+import type { ShellEnvironment } from "./own-shell.ts";
 import type { Environment, FileInfo } from "@sakura/kernel";
 import { localFacts } from "./shell/local-target.ts";
 
@@ -76,7 +77,7 @@ export interface LocalOptions {
 }
 
 /** The environment tools run in by default: this machine, with the permissions of this process. It confines nothing unless `confine` is set. */
-export function createLocalEnvironment(cwd: string, options: LocalOptions = {}): Environment {
+export function createLocalEnvironment(cwd: string, options: LocalOptions = {}): ShellEnvironment {
   const root = resolve(cwd);
   const sandboxOpts = options.sandbox === true ? {} : options.sandbox || undefined;
   const confine = options.confine === true || sandboxOpts !== undefined;
@@ -121,7 +122,19 @@ export function createLocalEnvironment(cwd: string, options: LocalOptions = {}):
   }
   outputRoot = resolve(shell.jobsDirectory); // the output files of the commands: the model reads them, also in a confined environment
 
-  return {
+  const commandsOf = (on: typeof shell): Pick<Environment, "exec" | "spawn"> => ({
+    spawn: (command, options) => on.spawn(command, { ...(options.cwd ? { cwd: resolvePath(options.cwd) } : {}), ...(options.signal ? { signal: options.signal } : {}) }),
+    exec: async (command, options) =>
+      on.exec(command, {
+        ...(options.cwd ? { cwd: resolvePath(options.cwd) } : {}),
+        ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+        ...(options.onTimeout ? { onTimeout: options.onTimeout } : {}),
+        ...(options.signal ? { signal: options.signal } : {}),
+        ...(options.onOutput ? { onOutput: options.onOutput } : {}),
+      }),
+  });
+
+  const environment: ShellEnvironment = {
     cwd: root,
     description:
       `this machine (${process.platform}). Each command runs in a new shell that starts where the last one ended: the directory, exported variables and functions carry over to the next command; variables that were not exported, shell options and traps do not. A command that runs too long can be moved to the background instead of being stopped. Background commands run apart from the shell and keep running when the session ends.` +
@@ -145,15 +158,12 @@ export function createLocalEnvironment(cwd: string, options: LocalOptions = {}):
     async list(path) {
       return (await readdir(await checked(path))).sort();
     },
-    spawn: (command, options) => shell.spawn(command, { ...(options.cwd ? { cwd: resolvePath(options.cwd) } : {}), ...(options.signal ? { signal: options.signal } : {}) }),
-    exec: async (command, options) =>
-      shell.exec(command, {
-        ...(options.cwd ? { cwd: resolvePath(options.cwd) } : {}),
-        ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
-        ...(options.onTimeout ? { onTimeout: options.onTimeout } : {}),
-        ...(options.signal ? { signal: options.signal } : {}),
-        ...(options.onOutput ? { onOutput: options.onOutput } : {}),
-      }),
+    ...commandsOf(shell),
+    ownShell() {
+      if (this !== environment) return this; // somebody put their own exec around this one: a shell of its own would go around it
+      const own = shell.another();
+      return { ...environment, ...commandsOf(own), dispose: () => own.dispose() };
+    },
     dispose: async () => {
       try {
         await shell.dispose();
@@ -162,4 +172,5 @@ export function createLocalEnvironment(cwd: string, options: LocalOptions = {}):
       }
     },
   };
+  return environment;
 }

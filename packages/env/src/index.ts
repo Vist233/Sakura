@@ -1,5 +1,6 @@
 export { createLocalEnvironment } from "./local.ts";
 export type { LocalOptions } from "./local.ts";
+export type { ShellEnvironment } from "./own-shell.ts";
 export { OutsideDirectoryError } from "./confine.ts";
 export { isLocalSandboxAvailable, SandboxUnavailableError } from "./sandbox.ts";
 export type { SandboxOptions } from "./sandbox.ts";

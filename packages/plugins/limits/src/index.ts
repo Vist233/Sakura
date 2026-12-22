@@ -37,6 +37,8 @@ export interface LimitsPlugin extends Plugin {
   update(budget: Budget): void;
   /** Milliseconds left of this run's `maxRunSeconds` (never below 0), or undefined when no time limit is set. For whoever has to size a wait to what remains. */
   remainingMs(): number | undefined;
+  /** Whether this much spending reaches `maxTokens` or `maxCostUsd`. For whoever spends on the agent's account outside its own turns (a sub-agent). */
+  spent(totals: UsageTotals): boolean;
 }
 
 const totalTokens = (totals: UsageTotals): number => totals.input + totals.output + totals.cacheRead + totals.cacheWrite;
@@ -75,6 +77,10 @@ export function limitsPlugin(options: LimitsOptions = {}): LimitsPlugin {
   let runStartedAt = now();
   let lastTotals: UsageTotals | undefined;
 
+  const spent = (totals: UsageTotals): boolean =>
+    (budget.maxTokens !== undefined && totalTokens(totals) >= budget.maxTokens) ||
+    (budget.maxCostUsd !== undefined && options.prices !== undefined && costOf(totals, options.prices) >= budget.maxCostUsd);
+
   /** What is used of each limit that is set. The reply counts are those at the end of the last turn; time is read now. */
   const measures = (): Measure[] => {
     const list: Measure[] = [];
@@ -101,6 +107,7 @@ export function limitsPlugin(options: LimitsOptions = {}): LimitsPlugin {
       return Object.assign(budget, next);
     },
     remainingMs: () => (budget.maxRunSeconds === undefined ? undefined : Math.max(0, budget.maxRunSeconds * 1000 - (now() - runStartedAt))),
+    spent,
     setup(api) {
       api.on("event", (event) => {
         if (event.type === "run_start") runStartedAt = now();
@@ -116,10 +123,7 @@ export function limitsPlugin(options: LimitsOptions = {}): LimitsPlugin {
       api.on("turn.end", ({ totals }) => {
         lastTotals = totals;
         const exceeded =
-          (budget.maxTurns !== undefined && totals.turns >= budget.maxTurns) ||
-          (budget.maxTokens !== undefined && totalTokens(totals) >= budget.maxTokens) ||
-          (budget.maxCostUsd !== undefined && options.prices !== undefined && costOf(totals, options.prices) >= budget.maxCostUsd) ||
-          (budget.maxRunSeconds !== undefined && now() - runStartedAt >= budget.maxRunSeconds * 1000);
+          (budget.maxTurns !== undefined && totals.turns >= budget.maxTurns) || spent(totals) || (budget.maxRunSeconds !== undefined && now() - runStartedAt >= budget.maxRunSeconds * 1000);
         return exceeded ? { pause: "budget" as PauseReason } : undefined;
       });
       api.on("error", (error) => (pauseOn.has(error.kind) ? { pause: "quota" as PauseReason } : undefined));

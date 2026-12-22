@@ -33,6 +33,7 @@ export function createLog(tree: ReturnType<typeof createTree>, storage: Storage,
   const newId = options.newId ?? (() => randomUUID().replaceAll("-", "").slice(0, 16));
   // Appends run one after another, each starting from where the one before ended. A failed one is reported to its caller and not to the next.
   let queue: Promise<unknown> = Promise.resolve();
+  let moves = 0; // how often the end of the conversation was moved back
 
   return {
     /** Resolves when everything started so far has been saved or has failed. */
@@ -42,10 +43,13 @@ export function createLog(tree: ReturnType<typeof createTree>, storage: Storage,
         () => undefined,
       ),
     append(body: EntryBody): Promise<LogEntry> {
+      const asked = moves;
       const run = queue.then(async () => {
         const entry = { ...body, id: newId(), parentId: tree.leaf(), ts: now() } as LogEntry;
         await storage.saveEntry(entry);
+        const end = tree.leaf();
         tree.add(entry);
+        if (moves !== asked) tree.moveLeaf(end); // it was asked for in the conversation that was left since: it is kept, and is not the end of this one
         return entry;
       });
       queue = run.catch(() => undefined);
@@ -69,13 +73,14 @@ export function createLog(tree: ReturnType<typeof createTree>, storage: Storage,
       );
     },
     /**
-     * Takes effect at once. Entries that were already waiting to be saved follow the new end, so do not rewind while appends are in flight
-     * (the kernel does not: one run at a time, and it waits for each append).
+     * Takes effect at once, also while entries are being saved (a sub-agent's cost comes at any time): what was asked for before is not on the new branch,
+     * here and in the file, where the record of the move comes after those entries.
      */
     rewindTo(entryId: string | null): void {
       const before = tree.leaf();
       tree.moveLeaf(entryId);
       if (entryId === before) return;
+      moves++;
       queue = queue.then(() => storage.saveRewind(entryId)).catch(() => undefined);
     },
     leaf: () => tree.leaf(),

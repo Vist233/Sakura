@@ -111,6 +111,22 @@ function parseFile(text: string): Parsed {
   return { header, entries, validBytes, ...(rewoundTo !== undefined ? { rewoundTo } : {}) };
 }
 
+/** The entries as a tree whose end is where the file says it is (a rewind that nothing followed is a line of its own). */
+function treeOf({ entries, rewoundTo }: Parsed): ReturnType<typeof createTree> {
+  const tree = createTree(entries);
+  if (rewoundTo !== undefined && (rewoundTo === null || entries.some((entry) => entry.id === rewoundTo))) tree.moveLeaf(rewoundTo);
+  return tree;
+}
+
+/**
+ * Reads a session without opening it: its header, every entry in the order written, and the current branch (what was undone is not on it). It takes no lock and changes nothing, so it also
+ * works while another process has the session open; it then gives what was written so far.
+ */
+export async function readSession(path: string): Promise<{ header: SessionHeader; entries: LogEntry[]; branch: LogEntry[] }> {
+  const parsed = parseFile(await readFile(path, "utf8"));
+  return { header: parsed.header, entries: parsed.entries, branch: treeOf(parsed).branch() };
+}
+
 /**
  * One JSONL file per session: a header line, then one complete entry per line.
  * Only one process may hold a session open; a torn last line from a crash is discarded on open.
@@ -124,8 +140,7 @@ export async function openFileLog(path: string, options: LogOptions & { cwd?: st
   await acquireLock(lockPath, mine);
 
   let header: SessionHeader;
-  let entries: LogEntry[];
-  let rewoundTo: string | null | undefined;
+  let tree: ReturnType<typeof createTree>;
   let size: number; // bytes of the file that are known to be good
   try {
     const existing = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
@@ -136,13 +151,12 @@ export async function openFileLog(path: string, options: LogOptions & { cwd?: st
       header = { type: "header", version: FORMAT_VERSION, id: newId(), cwd: options.cwd ?? process.cwd(), ts: now() };
       const line = `${JSON.stringify(header)}\n`;
       await writeFile(path, line);
-      entries = [];
+      tree = createTree([]);
       size = Buffer.byteLength(line);
     } else {
       const parsed = parseFile(existing);
       header = parsed.header;
-      entries = parsed.entries;
-      rewoundTo = parsed.rewoundTo;
+      tree = treeOf(parsed);
       size = parsed.validBytes;
       if (size < Buffer.byteLength(existing)) await truncate(path, size);
     }
@@ -151,12 +165,10 @@ export async function openFileLog(path: string, options: LogOptions & { cwd?: st
     throw error;
   }
 
-  const tree = createTree(entries);
-  if (rewoundTo !== undefined && (rewoundTo === null || entries.some((entry) => entry.id === rewoundTo))) tree.moveLeaf(rewoundTo);
-
   // A write that fails can leave half a line behind. The next write first cuts the file back to what is known to be good, so that half line
   // never ends up in the middle of the file where it would make the whole session unreadable.
   let damaged = false;
+  let closed = false;
   async function write(line: string): Promise<void> {
     try {
       if (damaged) {
@@ -180,12 +192,17 @@ export async function openFileLog(path: string, options: LogOptions & { cwd?: st
   );
   return {
     header,
-    append: log.append,
+    // after the lock is given back the file may be another process's
+    append: (body) => (closed ? Promise.reject(new Error("the session is closed")) : log.append(body)),
     branch: log.branch,
     project: log.project,
-    rewindTo: log.rewindTo,
+    rewindTo(entryId) {
+      if (closed) throw new Error("the session is closed");
+      log.rewindTo(entryId);
+    },
     leaf: log.leaf,
     async close() {
+      closed = true;
       await log.settled();
       await releaseLock(lockPath, mine);
     },

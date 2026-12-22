@@ -128,7 +128,7 @@ describe("delegate: input and limits", () => {
 
     const busy = tools({ child: () => [{ hang: true }] });
     await busy.run("delegate", { message: "one", background: true });
-    expect(text(await busy.run("delegate", { message: "two", to: "general-1" }))).toContain("still working; your message was queued");
+    expect(text(await busy.run("delegate", { message: "two", to: "general-1" }))).toContain("still working; it reads your message before its next step");
     await busy.run("agent_stop", { id: "general-1" });
   });
 });
@@ -172,6 +172,18 @@ describe("agent_view and agent_stop", () => {
     expect(result.isError).toBe(true);
     expect(text(result)).toBe("There is no sub-agent with id 'nope'.");
   });
+  it("wait_seconds without an id waits for the first one to finish, and is not ignored", async () => {
+    const t = tools({ child: () => [{ hang: true }] });
+    await t.run("delegate", { message: "x", background: true });
+    await t.run("delegate", { message: "y", background: true });
+    const looking = t.run("agent_view", { wait_seconds: 5 });
+    setTimeout(() => void t.run("agent_stop", { id: "general-2" }), 50);
+    const listed = text(await looking);
+    expect(listed).toContain("general-1 (general): running");
+    expect(listed).toContain("general-2 (general): stopped");
+    await t.run("agent_stop", { id: "general-1" });
+  });
+
   it("wait_seconds waits for a running sub-agent to finish, but not longer than asked, and a zero or missing wait does not wait", async () => {
     const quick = tools({ child: () => [{ text: "soon" }] });
     await quick.run("delegate", { message: "x", background: true });

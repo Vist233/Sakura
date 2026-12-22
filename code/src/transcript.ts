@@ -20,7 +20,7 @@ export interface ToolBlock {
   status: ToolStatus;
   /** Exit code of a shell command that failed (read from the tool's message). */
   exitCode?: number;
-  /** The first lines of the result. */
+  /** The first lines of the result; of a shell command the last ones, where the error is. */
   output: string[];
   /** Lines of output that were left out. */
   hidden: number;
@@ -162,7 +162,8 @@ export function createTranscript(): Transcript {
     }
     const exit = /Command exited with code (\d+)\./.exec(text);
     if (exit) block.exitCode = Number.parseInt(exit[1]!, 10);
-    const { lines, hidden } = excerpt(text, OUTPUT_LINES);
+    // the lines of an edit are on the card already; "replaced 1 block" says nothing more
+    const { lines, hidden } = excerpt(block.diff && !result.isError ? "" : text, OUTPUT_LINES, call.name === "bash");
     block.output = lines;
     block.hidden = hidden;
     commit(block);
@@ -310,11 +311,12 @@ export function splitCommittable(text: string): { done: string[]; rest: string }
   return { done, rest: text.slice(start) };
 }
 
-export function excerpt(text: string, limit: number): { lines: string[]; hidden: number } {
+/** At most `limit` lines of a text: its first ones, or with `end` its last ones. */
+export function excerpt(text: string, limit: number, end = false): { lines: string[]; hidden: number } {
   const lines = text.replace(/\s+$/, "").split("\n");
   if (lines.length === 1 && lines[0] === "") return { lines: [], hidden: 0 };
   if (lines.length <= limit) return { lines, hidden: 0 };
-  return { lines: lines.slice(0, limit), hidden: lines.length - limit };
+  return { lines: end ? lines.slice(-limit) : lines.slice(0, limit), hidden: lines.length - limit };
 }
 
 function newToolBlock(call: ToolCall): ToolBlock {

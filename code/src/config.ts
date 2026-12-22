@@ -315,9 +315,18 @@ export interface ResolveInput {
   flags?: SettingsLayer;
 }
 
-/** The environment variables that can set a layer (SAKURA_PROVIDER, SAKURA_MODEL). */
+/** The name of the provider that SAKURA_BASE_URL describes. */
+const ENV_PROVIDER = "env";
+
+/** Any Chat Completions endpoint without a config file: SAKURA_BASE_URL, SAKURA_MODEL and SAKURA_API_KEY. */
+function environmentProvider(env: Record<string, string | undefined>, model: string | undefined): Record<string, ProviderDefinition> {
+  return env.SAKURA_BASE_URL && model ? { [ENV_PROVIDER]: { baseUrl: env.SAKURA_BASE_URL, model, keyEnv: "SAKURA_API_KEY", contextWindow: 128_000 } } : {};
+}
+
+/** The environment variables that can set a layer (SAKURA_PROVIDER, SAKURA_MODEL; SAKURA_BASE_URL chooses the endpoint it names). */
 export function environmentLayer(env: Record<string, string | undefined>): SettingsLayer {
-  return { ...(env.SAKURA_PROVIDER ? { provider: env.SAKURA_PROVIDER } : {}), ...(env.SAKURA_MODEL ? { model: env.SAKURA_MODEL } : {}) };
+  const provider = env.SAKURA_PROVIDER || (env.SAKURA_BASE_URL ? ENV_PROVIDER : undefined);
+  return { ...(provider ? { provider } : {}), ...(env.SAKURA_MODEL ? { model: env.SAKURA_MODEL } : {}) };
 }
 
 export function resolveSettings(input: ResolveInput): Settings {
@@ -327,6 +336,10 @@ export function resolveSettings(input: ResolveInput): Settings {
   const { profiles: _profiles, providers: _providers, mcpServers: _mcp, schedule: _schedule, ...fileLayer } = input.file;
   const layers: SettingsLayer[] = [fileLayer, profile, environmentLayer(input.env), input.flags ?? {}];
   const merged: SettingsLayer = Object.assign({}, ...layers.map(definedOnly));
+  const endpointModel = input.env.SAKURA_MODEL || input.flags?.model;
+  if (input.env.SAKURA_BASE_URL && merged.provider === ENV_PROVIDER && !endpointModel) throw new ConfigError("SAKURA_BASE_URL is set; set SAKURA_MODEL too (the name of the model at that endpoint)");
+  // with an endpoint of its own, SAKURA_MODEL names the model there and means nothing to another provider
+  if (input.env.SAKURA_BASE_URL && merged.provider !== ENV_PROVIDER) merged.model = input.flags?.model ?? profile.model ?? fileLayer.model;
   return {
     ...DEFAULT_SETTINGS,
     provider: merged.provider,
@@ -346,7 +359,7 @@ export function resolveSettings(input: ResolveInput): Settings {
     sandbox: merged.sandbox ?? DEFAULT_SETTINGS.sandbox,
     sandboxNetwork: merged.sandboxNetwork ?? DEFAULT_SETTINGS.sandboxNetwork,
     schedule: { ...DEFAULT_SCHEDULE, ...input.file.schedule },
-    providers: input.file.providers,
+    providers: { ...input.file.providers, ...environmentProvider(input.env, endpointModel) },
     mcpServers: input.file.mcpServers,
   };
 }

@@ -89,11 +89,8 @@ describe("createMemoryConsolidator (Method-2 in-place overwrite)", () => {
     expect(await readFile(indexPath, "utf8")).toBe("- Rule: never force push\n- Currency: RMB\n");
 
     const { client: emptyClient } = stubClient([{ type: "done", stop: "stop" }]);
-    await createMemoryConsolidator({ client: emptyClient, readSources: () => ["user: hi"] })({
-      dir,
-      indexPath,
-      reason: "manual",
-    });
+    // an error, not a quiet end: what it was given to read must not count as read
+    await expect(createMemoryConsolidator({ client: emptyClient, readSources: () => ["user: hi"] })({ dir, indexPath, reason: "manual" })).rejects.toThrow(/empty/);
     expect(await readFile(indexPath, "utf8")).toBe("- Rule: never force push\n- Currency: RMB\n");
   });
 

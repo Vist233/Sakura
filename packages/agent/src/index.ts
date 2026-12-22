@@ -1,21 +1,25 @@
+import { existsSync } from "node:fs";
 import { createChatClient } from "@sakura/llm";
 import type { ChatCompat, RetryPolicy } from "@sakura/llm";
 import { createLocalEnvironment } from "@sakura/env";
 import { createKernel } from "@sakura/kernel";
 import type { CompactionConfig, ContextStatus, Environment, GoalRecord, LlmClient, Plugin, Prompts, RunHandle, RunOptions, ThinkingLevel, Tool, UsageTotals, UserInput } from "@sakura/kernel";
 import { agentsPlugin } from "@sakura/plugin-agents";
-import type { AgentDefinition } from "@sakura/plugin-agents";
+import type { AgentDefinition, AgentsPlugin } from "@sakura/plugin-agents";
 import { contextPlugin } from "@sakura/plugin-context";
 import { CODEMODE_TOOL, codemodePlugin, connectMcp, searchPlugin } from "@sakura/plugin-toolset";
 import type { Authorize, McpServerConfig, McpServerStatus } from "@sakura/plugin-toolset";
 import { limitsPlugin } from "@sakura/plugin-limits";
+import type { LimitsPlugin } from "@sakura/plugin-limits";
 import { resiliencePlugin } from "@sakura/plugin-resilience";
 import { builtinTools, toolsPlugin } from "@sakura/plugin-tools";
 import { createMemoryLog, forkLog, openFileLog } from "@sakura/session";
 import type { FileLog, RewindableLog } from "@sakura/session";
+import { chargeTo } from "./charge.ts";
 import { compose } from "./compose.ts";
 import { restrictTools } from "./restrict-tools.ts";
 import { buildSystemPrompt } from "./system-prompt.ts";
+import { withOwnShell } from "./own-shell.ts";
 import { createWaker } from "./wake.ts";
 import type { WakeSetting } from "./wake.ts";
 
@@ -127,7 +131,7 @@ export interface Agent {
   usage(): Promise<UsageTotals>;
   /** How each MCP server did when the agent was created (for the person running it; the model is not told). Empty without `mcp`. */
   mcp: Record<string, McpServerStatus>;
-  /** Releases the session file lock. */
+  /** Cancels the run that is going, stops the sub-agents, and releases the session file lock. Nothing is asked of a model or written after it. */
   close(): Promise<void>;
 }
 
@@ -160,7 +164,8 @@ async function assemble(config: AgentConfig, env: Environment, connection: Await
   const mcpTools = connection?.tools ?? [];
   const expose = config.mcp?.expose ?? (mcpTools.length > 10 ? "search" : "direct");
   // the time that is left for the run comes from the limits plugin, looked up when a command starts (the plugins are composed below)
-  const remainingMs = (): number | undefined => (plugins.find((plugin) => plugin.name === "limits") as { remainingMs?: () => number | undefined } | undefined)?.remainingMs?.();
+  const limits = () => plugins.find((plugin) => plugin.name === "limits") as Partial<LimitsPlugin> | undefined;
+  const remainingMs = (): number | undefined => limits()?.remainingMs?.();
   const bashOptions = {
     onOutput: config.onToolOutput,
     remainingMs,
@@ -209,35 +214,61 @@ async function assemble(config: AgentConfig, env: Environment, connection: Await
     // every call a script makes is reviewed one by one, so the script as a whole is not reviewed again
     reviewer?.exempt?.(CODEMODE_TOOL);
   }
-  const childLogs: FileLog[] = [];
+  const childLogs: Promise<FileLog>[] = [];
+  let subAgents: AgentsPlugin | undefined;
   const childModels = new Map(Object.entries(config.subAgents?.models ?? {}).map(([name, model]) => [name, clientFor(model)]));
   if (config.subAgents) {
     const childLogDirectory = config.sessionFile?.replace(/\.jsonl$/, "") ?? undefined;
-    plugins.push(
-      agentsPlugin({
-        ...(({ models: _models, notInherited: _notInherited, ...rest }) => rest)(config.subAgents),
-        createChild: ({ definition, maxTurns, model }) =>
-          createKernel({
-            llm: (model !== undefined && childModels.get(model)) || llm,
-            env,
-            system: `${definition.systemPrompt ?? system}\n\n${SUB_AGENT_NOTE}`,
-            tools: definition.tools ? tools.filter((tool) => definition.tools?.includes(tool.name)) : tools,
-            plugins: [...(definition.tools ? restrictTools(inherited, definition.tools) : inherited), ...(maxTurns !== undefined ? [limitsPlugin({ maxTurns })] : [])],
-            ...(config.maxTokens !== undefined ? { maxTokens: config.maxTokens } : {}),
-            ...(thinking !== undefined ? { thinking } : {}),
-            ...(config.compaction !== undefined ? { compaction: config.compaction } : {}),
-          }),
-        ...(childLogDirectory
-          ? {
-              openLog: async (id: string) => {
-                const log = await openFileLog(`${childLogDirectory}/agents/${id}.jsonl`, { cwd: env.cwd });
-                childLogs.push(log);
-                return log;
-              },
-            }
-          : {}),
-      }),
-    );
+    const childFile = (id: string) => (childLogDirectory ? `${childLogDirectory}/agents/${id}.jsonl` : undefined);
+    subAgents = agentsPlugin({
+      ...(({ models: _models, notInherited: _notInherited, ...rest }) => rest)(config.subAgents),
+      remainingMs,
+      logPath: childFile,
+      createChild: ({ definition, parent, maxTurns, model }) => {
+        const account = chargeTo(
+          parent,
+          (log) => kernel.usage(log),
+          (totals) => limits()?.spent?.(totals) ?? false,
+        );
+        // the limit is for each task it is given, so a second one starts with all of its turns
+        const turns = maxTurns !== undefined ? limitsPlugin({ maxTurns }) : undefined;
+        const perTask: Plugin | undefined = turns && {
+          name: "turns-per-task",
+          prepare: async ({ log }) => turns.update({ maxTurns: (await kernel.usage(log)).turns + maxTurns! }),
+          setup: () => undefined,
+        };
+        const child = createKernel({
+          llm: (model !== undefined && childModels.get(model)) || llm,
+          env: withOwnShell(env),
+          system: `${definition.systemPrompt ?? system}\n\n${SUB_AGENT_NOTE}`,
+          tools: definition.tools ? tools.filter((tool) => definition.tools?.includes(tool.name)) : tools,
+          plugins: [...(definition.tools ? restrictTools(inherited, definition.tools) : inherited), ...(turns && perTask ? [perTask, turns] : []), account.plugin],
+          ...(config.maxTokens !== undefined ? { maxTokens: config.maxTokens } : {}),
+          ...(thinking !== undefined ? { thinking } : {}),
+          ...(config.compaction !== undefined ? { compaction: config.compaction } : {}),
+        });
+        return account.follow(child);
+      },
+      ...(childLogDirectory
+        ? {
+            openLog: async (id: string) => {
+              const file = childFile(id)!;
+              if (existsSync(file)) return undefined; // of an earlier time this session was open
+              const log = openFileLog(file, { cwd: env.cwd });
+              childLogs.push(log);
+              return log;
+            },
+            reopenLog: async (id: string) => {
+              const file = childFile(id)!;
+              if (!existsSync(file)) return undefined;
+              const log = openFileLog(file, { cwd: env.cwd });
+              childLogs.push(log);
+              return log;
+            },
+          }
+        : {}),
+    });
+    plugins.push(subAgents);
   }
 
   const kernel = createKernel({
@@ -299,9 +330,14 @@ async function assemble(config: AgentConfig, env: Environment, connection: Await
     cancel: () => active?.cancel(),
     close: async () => {
       waker.close();
+      // first what is working, then what it works with
+      const last = active;
+      last?.cancel();
+      await last?.result;
+      await subAgents?.close();
       await connection?.close();
       await env.dispose(); // stops the commands the session is waiting for; commands in the background are left running (the environment decides)
-      await Promise.all(childLogs.map((log) => log.close()));
+      for (const opened of await Promise.allSettled(childLogs)) if (opened.status === "fulfilled") await opened.value.close();
       await fileLog?.close();
     },
   };
