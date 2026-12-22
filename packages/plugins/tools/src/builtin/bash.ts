@@ -11,6 +11,8 @@ export interface BashOptions {
   remainingMs?: () => number | undefined;
   /** How long a command started with `background: true` is watched before it is left to run (so that a command that fails at once is reported). Default 1 s. */
   backgroundGraceMs?: number;
+  /** false: the application never wakes the agent, so the model is not offered `wake`. */
+  wake?: false;
 }
 
 /** A command that starts with `sleep N` is waiting on purpose, so it gets N more seconds before it is interrupted. */
@@ -39,14 +41,17 @@ export function createBashTool(options: BashOptions = {}): Tool {
       "To wait for something, run `sleep N`; a command that starts with `sleep N` gets N extra seconds. " +
       `Optional \`timeout\` (seconds) replaces the ${softBase / 1000} seconds: the command is interrupted when it is reached. ` +
       "The exit code belongs to the shell command. For a job owned by another service, record its ID and check its own exit status. " +
-      "A command that runs in the background tells you when it ends, in your next turn. Set `wake: true` to be woken up for it even if you have nothing else to do by then (to act on the result when it ends), or `wake: false` if you do not need to be. If you leave it out, the application's own setting applies.",
+      "A command that runs in the background tells you when it ends, in your next turn." +
+      (options.wake === false
+        ? ""
+        : " Set `wake: true` to be woken up for it even if you have nothing else to do by then (to act on the result when it ends), or `wake: false` if you do not need to be. If you leave it out, the application's own setting applies."),
     parameters: {
       type: "object",
       properties: {
         command: { type: "string", description: "The shell command to run" },
         timeout: { type: "number", description: "Kill the command after this many seconds" },
         background: { type: "boolean", description: "Start the command and return at once, without waiting for it to end" },
-        wake: { type: "boolean", description: "For a command that runs in the background: wake you up when it ends (true), or not (false)" },
+        ...(options.wake === false ? {} : { wake: { type: "boolean", description: "For a command that runs in the background: wake you up when it ends (true), or not (false)" } }),
       },
       required: ["command"],
     },

@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ConfigError, parseConfig, resolveSettings, emptyFileConfig, configDirectory, withModelFile } from "../src/config.ts";
+import { ConfigError, parseConfig, resolveSettings, emptyFileConfig, configDirectory, readModelFile } from "../src/config.ts";
 import { buildModelConfig, chooseProvider } from "../src/providers.ts";
 
 const sample = `
@@ -139,34 +139,41 @@ describe("the bench profile (packages/evals/tbench/config.toml)", () => {
 });
 
 describe("model.json", () => {
-  const load = (content: string | undefined, toml = "") => {
+  const load = (content: string | undefined) => {
     const dir = mkdtempSync(join(tmpdir(), "model-json-"));
     try {
       if (content !== undefined) writeFileSync(join(dir, "model.json"), content);
-      return withModelFile(parseConfig(toml), join(dir, "model.json"));
+      return readModelFile(join(dir, "model.json"));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   };
-  const minimal = '{ "base_url": "http://x/v1", "model": "m" }';
+  const file = parseConfig('provider = "deepseek"\nmodel = "deepseek-other"\nmemory = false\n[profiles.fast]\nmodel = "deepseek-fast"\n[profiles.quiet]\nmemory = true\n');
+  const modelFile = load('{ "base_url": "http://x/v1", "model": "m" }');
+  const chosen = (input: Partial<Parameters<typeof resolveSettings>[0]>) => {
+    const { provider, model } = resolveSettings({ file, modelFile, env: {}, ...input });
+    return [provider, model];
+  };
 
-  it("needs an address and a model, and is then what is used, over the config file", () => {
-    const settings = resolveSettings({ file: load(minimal, 'provider = "deepseek"\nmodel = "deepseek-other"\nmemory = false\n'), env: {} });
-    assert.equal(settings.provider, "custom");
+  it("needs an address and a model, and is then what is used; the other settings of the config file stay", () => {
+    const settings = resolveSettings({ file, modelFile, env: {} });
+    assert.equal(settings.provider, "model.json");
     assert.equal(settings.model, undefined, "the model named for another provider is not sent to this one");
-    assert.equal(settings.memory, false, "the other settings of the config file stay");
-    assert.deepEqual(settings.providers.custom, { baseUrl: "http://x/v1", model: "m", keyEnv: "SAKURA_API_KEY", contextWindow: 128_000 });
+    assert.equal(settings.memory, false);
+    assert.deepEqual(settings.providers["model.json"], { baseUrl: "http://x/v1", model: "m", keyEnv: "SAKURA_API_KEY", contextWindow: 128_000 });
   });
 
-  it("can name a variable that already has the key, and the environment and flags win over it", () => {
-    const file = load('{ "base_url": "http://x/v1", "model": "m", "key_env": "MINE", "context_window": 1000 }');
-    assert.equal(file.providers.custom!.keyEnv, "MINE");
-    assert.equal(resolveSettings({ file, env: { SAKURA_BASE_URL: "http://y", SAKURA_MODEL: "n" } }).provider, "env");
-    assert.equal(resolveSettings({ file, env: {}, flags: { provider: "openai" } }).provider, "openai");
+  it("each model goes to the provider it was named for", () => {
+    assert.deepEqual(chosen({ profile: "quiet" }), ["model.json", undefined]);
+    assert.deepEqual(chosen({ profile: "fast" }), ["deepseek", "deepseek-fast"]);
+    assert.deepEqual(chosen({ flags: { provider: "deepseek" } }), ["deepseek", "deepseek-other"]);
+    assert.deepEqual(chosen({ flags: { model: "other" } }), ["model.json", "other"]);
+    assert.deepEqual(chosen({ env: { SAKURA_BASE_URL: "http://y", SAKURA_MODEL: "n" } }), ["env", "n"]);
   });
 
-  it("without the file nothing changes, and a wrong one says what is wrong", () => {
-    assert.deepEqual(load(undefined), emptyFileConfig());
+  it("can name a variable that already has the key; without the file nothing changes, and a wrong one says what is wrong", () => {
+    assert.equal(load('{ "base_url": "http://x/v1", "model": "m", "key_env": "MINE" }')!.keyEnv, "MINE");
+    assert.equal(load(undefined), undefined);
     for (const [content, message] of [
       ["{", /model\.json/],
       ["null", /must be a table/],

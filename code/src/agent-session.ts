@@ -14,7 +14,7 @@ import { ConfigError, configDirectory } from "./config.ts";
 import type { Settings } from "./config.ts";
 import { allProviders, buildModelConfig, providerThinkingLevels } from "./providers.ts";
 import { createSessionStore } from "./session-store.ts";
-import { finishWithSubAgents, UNLIMITED } from "./sub-agents.ts";
+import { UNLIMITED, waitForSubAgents } from "./sub-agents.ts";
 import { resolveThinkingLevel } from "./thinking.ts";
 import { TOOL_OUTPUT } from "./output-preview.ts";
 import { createToolOutputObserver } from "./tool-output.ts";
@@ -27,6 +27,7 @@ import {
   createUnreadSessions,
   limitsPlugin,
   memoryPlugin,
+  NOT_INHERITED,
   projectMemoryKey,
   skillsPlugin,
 } from "./framework.ts";
@@ -81,9 +82,6 @@ export interface AgentSession {
 
 /** A command the model runs in the foreground is interrupted after this long (the SDK default is 10 minutes). */
 const BASH_FOREGROUND_LIMIT_MS = 15 * 60_000;
-
-/** The framework's own list of what a sub-agent does not get (see `AgentConfig.subAgents.notInherited`). */
-const SUB_AGENTS_START_WITHOUT = ["agents", "limits", "context", "tools"];
 
 const CONSOLIDATION = "memory-auto-consolidate";
 
@@ -148,7 +146,8 @@ export async function openAgentSession(request: AgentSessionRequest): Promise<Ag
     : undefined;
   const limits = request.timeLimitSeconds === undefined ? undefined : limitsPlugin({ maxRunSeconds: request.timeLimitSeconds });
   // these follow the conversation the person sees: given to a sub-agent too, they would report its events there, or lose the agent's own
-  const ofThisConversation = [TOOL_OUTPUT, CONSOLIDATION, ...(request.extraPlugins ?? []).map((plugin) => plugin.name)];
+  const wait = waitForSubAgents();
+  const ofThisConversation = [wait.plugin.name, TOOL_OUTPUT, CONSOLIDATION, ...(request.extraPlugins ?? []).map((plugin) => plugin.name)];
   const config: AgentConfig = {
     model: modelConfig ?? agentClient,
     ...(environment ? { environment } : {}),
@@ -162,6 +161,7 @@ export async function openAgentSession(request: AgentSessionRequest): Promise<Ag
       ...(browser ? [browser.plugin] : []),
       ...guards.plugins,
       output.plugin,
+      wait.plugin,
       ...(request.extraPlugins ?? []),
     ],
     onToolOutput: output.observe,
@@ -170,14 +170,14 @@ export async function openAgentSession(request: AgentSessionRequest): Promise<Ag
     // nothing starts by itself where nobody would see it: what ended is told in the run that is going, or in the next one
     wake: false,
     // a preset that names its tools has only those
-    ...(guards.tools ? { tools: guards.tools } : { subAgents: { ...UNLIMITED, notInherited: [...SUB_AGENTS_START_WITHOUT, ...ofThisConversation] } }),
+    ...(guards.tools ? { tools: guards.tools } : { subAgents: { ...UNLIMITED, notInherited: [...NOT_INHERITED, ...ofThisConversation] } }),
     ...(thinking ? { thinking } : {}),
     ...(request.maxTokens ? { maxTokens: request.maxTokens } : {}),
     ...(Object.keys(request.settings.mcpServers).length > 0 ? { mcp: { servers: request.settings.mcpServers } } : {}),
   };
   let agent: Agent;
   try {
-    agent = finishWithSubAgents(await createAgent(config), limits && { seconds: request.timeLimitSeconds!, limits });
+    agent = wait.wrap(await createAgent(config), limits);
     agentRef = agent;
   } catch (error) {
     await environment?.dispose();

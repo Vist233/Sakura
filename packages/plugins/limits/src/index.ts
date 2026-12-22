@@ -37,6 +37,8 @@ export interface LimitsPlugin extends Plugin {
   update(budget: Budget): void;
   /** Milliseconds left of this run's `maxRunSeconds` (never below 0), or undefined when no time limit is set. For whoever has to size a wait to what remains. */
   remainingMs(): number | undefined;
+  /** The next run is a part of the last one: its time goes on and does not start again. */
+  continueRun(): void;
   /** Whether this much spending reaches `maxTokens` or `maxCostUsd`. For whoever spends on the agent's account outside its own turns (a sub-agent). */
   spent(totals: UsageTotals): boolean;
 }
@@ -75,6 +77,7 @@ export function limitsPlugin(options: LimitsOptions = {}): LimitsPlugin {
   const pauseOn = new Set<ProviderErrorKind>(options.pauseOn ?? ["quota", "rate_limit"]);
   const warnAt = options.warnAt ?? 0.8;
   let runStartedAt = now();
+  let continues = false;
   let lastTotals: UsageTotals | undefined;
 
   const spent = (totals: UsageTotals): boolean =>
@@ -107,10 +110,15 @@ export function limitsPlugin(options: LimitsOptions = {}): LimitsPlugin {
       return Object.assign(budget, next);
     },
     remainingMs: () => (budget.maxRunSeconds === undefined ? undefined : Math.max(0, budget.maxRunSeconds * 1000 - (now() - runStartedAt))),
+    continueRun: () => {
+      continues = true;
+    },
     spent,
     setup(api) {
       api.on("event", (event) => {
-        if (event.type === "run_start") runStartedAt = now();
+        if (event.type !== "run_start") return;
+        if (!continues) runStartedAt = now();
+        continues = false;
       });
       if (options.notes !== false) {
         api.on("context", ({ messages }) => {

@@ -7,6 +7,7 @@ import { openAgentSession } from "../src/agent-session.ts";
 import type { AgentSession, AgentSessionRequest } from "../src/agent-session.ts";
 import { DEFAULT_SETTINGS } from "../src/config.ts";
 import { runExec } from "../src/exec-mode.ts";
+import { ProviderError } from "../src/framework.ts";
 import type { Event, LlmClient, LlmRequest, Plugin } from "../src/framework.ts";
 import type { FauxTurn } from "../src/framework-testing.ts";
 import { createRunDriver } from "../src/run-driver.ts";
@@ -84,6 +85,7 @@ describe("sub-agents in sakuracode", () => {
     driver.onEvent((event) => events.push(event));
     return { driver, events, outcome: driver.run(opened.agent, input) };
   };
+  const ends = (events: Event[]) => events.filter((event) => event.type === "run_end" || event.type === "paused");
 
   it("has the tools without being asked, and the read-only preset keeps to its one tool", async () => {
     for (const [permissions, expected] of [
@@ -193,6 +195,97 @@ describe("sub-agents in sakuracode", () => {
     const { outcome } = await drive(await open(client, { timeLimitSeconds: 1 }), "go");
     assert.deepEqual((await outcome).result, { reason: "paused", pause: "budget" });
     assert.equal(count.aborted, 1);
+  });
+
+  it("a goal is checked when the sub-agents have reported, not over and over while they work", async () => {
+    let checks = 0;
+    const { client, count } = model(
+      (n, request) => {
+        if (said(request).endsWith("Output only the list.")) {
+          checks++;
+          return { text: said(request).includes("I found 42") ? "- [done] find it :: 42" : "- [todo] find it :: no report yet" };
+        }
+        return n === 1 ? delegate("look") : { text: "waiting" };
+      },
+      () => ({ text: "I found 42" }),
+      400,
+    );
+    const opened = await open(client);
+    await opened.agent.setGoal({ objective: "find it" });
+    const { outcome } = await drive(opened, "go");
+    assert.equal((await outcome).result.reason, "done");
+    assert.equal(checks, 1);
+    assert.equal(count.parent, 4, "delegate, waiting, the answer with the report, the check");
+    assert.equal((await opened.agent.goal())?.status, "complete");
+  });
+
+  it("a run that fails stops the sub-agents: nobody waits for them, and nothing could stop them later", async () => {
+    const { client, count } = model(
+      (n) => (n === 1 ? delegate("look") : { error: new ProviderError("auth", "no") }),
+      () => ({ text: "too late" }),
+      20_000,
+    );
+    const opened = await open(client);
+    assert.equal((await (await drive(opened, "go")).outcome).result.reason, "error");
+    assert.equal(count.child, 0, "it was stopped before its model answered");
+    assert.deepEqual(opened.agent.pending().watching, []);
+  });
+
+  it("who follows the events sees one run with one end, whatever it waited for", async () => {
+    const waiting = model(
+      (n) => (n === 1 ? delegate("look") : { text: "words" }),
+      () => ({ text: "I found 42" }),
+      150,
+    );
+    const first = await drive(await open(waiting.client), "go");
+    await first.outcome;
+    assert.deepEqual(ends(first.events), [{ type: "run_end", reason: "done" }]);
+    assert.equal(first.events.filter((event) => event.type === "run_start").length, 1);
+    await session!.close();
+    const slow = model(
+      (n) => (n === 1 ? delegate("look") : { text: "words" }),
+      () => ({ text: "too late" }),
+      20_000,
+    );
+    const second = await drive(await open(slow.client, { timeLimitSeconds: 1, sessionFile: join(sandbox.directory, "second.jsonl") }), "go");
+    await second.outcome;
+    assert.deepEqual(ends(second.events), [
+      { type: "paused", reason: "budget" },
+      { type: "run_end", reason: "paused" },
+    ]);
+  });
+
+  it("after a long wait the agent is told how much of its time is gone", async () => {
+    const { client, requests } = model(
+      (n) => (n === 1 ? delegate("look") : { text: "words" }),
+      () => ({ text: "I found 42" }),
+      2700,
+    );
+    await (await drive(await open(client, { timeLimitSeconds: 3 }), "go")).outcome;
+    assert.match(said(requests.at(-1)!), /I found 42/);
+    assert.match(said(requests.at(-1)!), /You are close to a limit: finish now/);
+  });
+
+  it("the output of a sub-agent's command does not show under a command of the agent with the same id", async () => {
+    const bash = (command: string): FauxTurn => ({ toolCalls: [{ id: "call_1", name: "bash", args: { command } }] });
+    const { client } = model(
+      (n) => (n === 1 ? delegate("look") : n === 2 ? bash("echo MINE; sleep 1") : { text: "end" }),
+      (n) => (n === 1 ? bash("sleep 0.4; echo CHILD; sleep 0.2") : { text: "ran" }),
+    );
+    const { events, outcome } = await drive(await open(client), "go");
+    await outcome;
+    const previews = JSON.stringify(events.filter((event) => event.type === "plugin" && event.name === "tool-output"));
+    assert.match(previews, /MINE/);
+    assert.doesNotMatch(previews, /CHILD/);
+  });
+
+  it("the model is not offered a wake-up that does not come", async () => {
+    const { client, requests } = model(
+      () => ({ text: "ok" }),
+      () => ({ text: "no" }),
+    );
+    await (await drive(await open(client), "hi")).outcome;
+    assert.doesNotMatch(JSON.stringify(requests[0]!.tools.find((tool) => tool.name === "bash")), /wake/);
   });
 
   it("plugins that belong to the conversation on the screen are not given to sub-agents", async () => {

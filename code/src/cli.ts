@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { isThinkingLevel, THINKING_LEVELS } from "./framework.ts";
-import { configDirectory, ConfigError, readConfigFile, resolveSettings, withModelFile } from "./config.ts";
+import { configDirectory, ConfigError, readConfigFile, readModelFile, resolveSettings } from "./config.ts";
 import type { Settings, SettingsLayer } from "./config.ts";
 import { serveProcess } from "./acp/serve.ts";
 import { runExec } from "./exec-mode.ts";
@@ -208,9 +208,10 @@ async function run(argv: string[], io: CliIO): Promise<number> {
 
   const home = homedir();
   const directory = configDirectory(io.env, home);
-  const file = withModelFile(readConfigFile(join(directory, "config.toml")), join(directory, "model.json"));
+  const file = readConfigFile(join(directory, "config.toml"));
+  const modelFile = readModelFile(join(directory, "model.json"));
   const flags = flagLayer(values);
-  const settings = resolveSettings({ file, profile: values.profile, env: io.env, flags });
+  const settings = resolveSettings({ file, modelFile, profile: values.profile, env: io.env, flags });
   const store = createSessionStore(join(directory, "sessions"));
   const makeEnvironment = targetFromFlags({ ssh: values.ssh, docker: values.docker, cwd: values.cwd }, io.env);
   // with the tools somewhere else, --cwd is a path over there; here the session starts where the command was run

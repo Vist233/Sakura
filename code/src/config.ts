@@ -152,15 +152,15 @@ export function readConfigFile(path: string): FileConfig {
 }
 
 /** The provider that `model.json` describes. */
-export const MODEL_FILE_PROVIDER = "custom";
+export const MODEL_FILE_PROVIDER = "model.json";
 
-/** `model.json` next to the config file: one endpoint and one model, for whoever wants nothing else. It is the default provider when it is there. */
-export function withModelFile(config: FileConfig, path: string): FileConfig {
+/** `model.json` next to the config file: one endpoint and one model, for whoever wants nothing else. */
+export function readModelFile(path: string): ProviderDefinition | undefined {
   let source: string;
   try {
     source = readFileSync(path, "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return config;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw new ConfigError(`cannot read ${path}: ${(error as Error).message}`);
   }
   let value: TomlValue;
@@ -171,9 +171,7 @@ export function withModelFile(config: FileConfig, path: string): FileConfig {
   }
   const table = asTable(value, "the content", path);
   if (table.api_key !== undefined) throw new ConfigError(`${path}: the key is not kept in this file; export it as SAKURA_API_KEY, or name the variable that has it with "key_env"`);
-  const definition = readProvider({ key_env: "SAKURA_API_KEY", ...table }, MODEL_FILE_PROVIDER, path);
-  const { model: _model, ...rest } = config; // a model named in the config file is one of the provider named there
-  return { ...rest, provider: MODEL_FILE_PROVIDER, providers: { ...config.providers, [MODEL_FILE_PROVIDER]: definition } };
+  return readProvider({ key_env: "SAKURA_API_KEY", ...table }, MODEL_FILE_PROVIDER, path);
 }
 
 export function parseConfig(text: string, label = "config"): FileConfig {
@@ -334,6 +332,8 @@ function readMcpServer(table: TomlTable, name: string, label: string): McpServer
 
 export interface ResolveInput {
   file: FileConfig;
+  /** What `model.json` says. It is used unless the environment, a flag or a profile names a provider (or the profile a model, which is one of the config file's provider). */
+  modelFile?: ProviderDefinition | undefined;
   profile?: string | undefined;
   env: Record<string, string | undefined>;
   /** Values from command-line flags; they win over everything. */
@@ -359,8 +359,11 @@ export function resolveSettings(input: ResolveInput): Settings {
   const profile = profileName === undefined ? {} : input.file.profiles[profileName];
   if (profile === undefined) throw new ConfigError(`unknown profile "${profileName}" (profiles: ${Object.keys(input.file.profiles).join(", ") || "none"})`);
   const { profiles: _profiles, providers: _providers, mcpServers: _mcp, schedule: _schedule, ...fileLayer } = input.file;
-  const layers: SettingsLayer[] = [fileLayer, profile, environmentLayer(input.env), input.flags ?? {}];
+  const useModelFile = input.modelFile !== undefined && profile.provider === undefined && profile.model === undefined;
+  const base = useModelFile ? { ...fileLayer, provider: MODEL_FILE_PROVIDER } : fileLayer;
+  const layers: SettingsLayer[] = [base, profile, environmentLayer(input.env), input.flags ?? {}];
   const merged: SettingsLayer = Object.assign({}, ...layers.map(definedOnly));
+  if (merged.provider === MODEL_FILE_PROVIDER) merged.model = input.flags?.model ?? environmentLayer(input.env).model; // one named in the config file is another provider's
   const endpointModel = input.env.SAKURA_MODEL || input.flags?.model;
   if (input.env.SAKURA_BASE_URL && merged.provider === ENV_PROVIDER && !endpointModel) throw new ConfigError("SAKURA_BASE_URL is set; set SAKURA_MODEL too (the name of the model at that endpoint)");
   // with an endpoint of its own, SAKURA_MODEL names the model there and means nothing to another provider
@@ -384,7 +387,7 @@ export function resolveSettings(input: ResolveInput): Settings {
     sandbox: merged.sandbox ?? DEFAULT_SETTINGS.sandbox,
     sandboxNetwork: merged.sandboxNetwork ?? DEFAULT_SETTINGS.sandboxNetwork,
     schedule: { ...DEFAULT_SCHEDULE, ...input.file.schedule },
-    providers: { ...input.file.providers, ...environmentProvider(input.env, endpointModel) },
+    providers: { ...input.file.providers, ...(input.modelFile ? { [MODEL_FILE_PROVIDER]: input.modelFile } : {}), ...environmentProvider(input.env, endpointModel) },
     mcpServers: input.file.mcpServers,
   };
 }

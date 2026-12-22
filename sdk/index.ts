@@ -1,4 +1,4 @@
-export { buildSystemPrompt, bundle, compose, CompositionError, corePlugins, createAgent } from "@sakura/agent";
+export { buildSystemPrompt, bundle, compose, CompositionError, corePlugins, createAgent, NOT_INHERITED } from "@sakura/agent";
 export type { Agent, AgentConfig, Composable, ModelConfig } from "@sakura/agent";
 export {
   createDockerEnvironment,

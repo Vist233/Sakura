@@ -9,8 +9,8 @@ export interface WakeSetting {
 }
 
 export interface WakerOptions {
-  /** The application's setting; with none, the agent is woken only for work that asked for it. */
-  setting: WakeSetting | undefined;
+  /** The application's setting; with none, the agent is woken only for work that asked for it; with false, never. */
+  setting: WakeSetting | false | undefined;
   /** What the kernel says is waiting: notices the agent has not been told yet, and work that is still under way. */
   pending(): { signals: string[]; watching: string[] };
   /** Starts a run on the agent's conversation. With no input it tells the agent what is waiting. */
@@ -48,9 +48,9 @@ async function drain(handle: RunHandle): Promise<void> {
 }
 
 export function createWaker(options: WakerOptions): Waker {
-  const { setting } = options;
+  const setting = options.setting || undefined;
   let timer: NodeJS.Timeout | undefined;
-  let closed = false;
+  let closed = options.setting === false; // no runs by itself
   let checkUsed = false; // the one check per quiet period has been made
   let owed = false; // something that asked to wake the agent ended, and no run has told it yet
 

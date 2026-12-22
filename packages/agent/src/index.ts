@@ -143,6 +143,9 @@ export function corePlugins(): Plugin[] {
   return [contextPlugin(), toolsPlugin(), resiliencePlugin(), limitsPlugin()];
 }
 
+/** The plugins (by name) that sub-agents do not get by default: a list of your own usually adds to it. */
+export const NOT_INHERITED: readonly string[] = ["agents", "limits", "context", "tools"];
+
 const SUB_AGENT_NOTE =
   "You are a sub-agent working for another agent. Do the task you are given completely, then finish with a clear written report of what you did and found. That report is the only thing that goes back to the agent that asked.";
 
@@ -170,12 +173,16 @@ async function assemble(config: AgentConfig, env: Environment, connection: Await
   const limits = () => plugins.find((plugin) => plugin.name === "limits") as Partial<LimitsPlugin> | undefined;
   const remainingMs = (): number | undefined => limits()?.remainingMs?.();
   const bashOptions = {
-    onOutput: config.onToolOutput,
     remainingMs,
+    ...(config.wake === false ? { wake: false as const } : {}),
     ...(config.bashSoftTimeoutMs !== undefined ? { softTimeoutMs: config.bashSoftTimeoutMs } : {}),
     ...(config.bashBackgroundGraceMs !== undefined ? { backgroundGraceMs: config.bashBackgroundGraceMs } : {}),
   };
-  const tools = (config.tools ?? ["read", "write", "edit", "bash"]).map((entry) => (typeof entry === "string" ? builtinTools([entry], { bash: bashOptions })[0]! : entry));
+  const toolsWith = (onOutput: AgentConfig["onToolOutput"]) =>
+    (config.tools ?? ["read", "write", "edit", "bash"]).map((entry) => (typeof entry === "string" ? builtinTools([entry], { bash: { ...bashOptions, onOutput } })[0]! : entry));
+  const tools = toolsWith(config.onToolOutput);
+  // call ids are unique in one conversation only: the output of a sub-agent's command would show under a command of the agent
+  const childTools = toolsWith(undefined);
   const declared = expose === "direct" ? [...tools, ...mcpTools] : tools;
   const clientFor = (model: ModelConfig | LlmClient): LlmClient =>
     isClient(model)
@@ -206,7 +213,7 @@ async function assemble(config: AgentConfig, env: Environment, connection: Await
     });
   // bundles are opened and a plugin that appears twice is installed once; a missing requirement, a cycle or two plugins with one name fail here, before anything runs
   const plugins = compose(config.plugins ?? corePlugins());
-  const notInherited = new Set(config.subAgents?.notInherited ?? ["agents", "limits", "context", "tools"]);
+  const notInherited = new Set(config.subAgents?.notInherited ?? NOT_INHERITED);
   const inherited = plugins.filter((plugin) => !notInherited.has(plugin.name));
   if (mcpTools.length > 0 && expose === "search") plugins.push(searchPlugin({ catalog: mcpTools }));
   // a plugin that offers `authorize` (the review plugin does) is asked before each call a script makes, because those calls do not pass the loop's hooks
@@ -244,7 +251,7 @@ async function assemble(config: AgentConfig, env: Environment, connection: Await
           llm: (model !== undefined && childModels.get(model)) || llm,
           env: withOwnShell(env),
           system: `${definition.systemPrompt ?? system}\n\n${SUB_AGENT_NOTE}`,
-          tools: definition.tools ? tools.filter((tool) => definition.tools?.includes(tool.name)) : tools,
+          tools: definition.tools ? childTools.filter((tool) => definition.tools?.includes(tool.name)) : childTools,
           plugins: [...(definition.tools ? restrictTools(inherited, definition.tools) : inherited), ...(turns && perTask ? [perTask, turns] : []), account.plugin],
           ...(config.maxTokens !== undefined ? { maxTokens: config.maxTokens } : {}),
           ...(thinking !== undefined ? { thinking } : {}),
@@ -283,7 +290,7 @@ async function assemble(config: AgentConfig, env: Environment, connection: Await
     ...(config.maxTokens !== undefined ? { maxTokens: config.maxTokens } : {}),
     ...(thinking !== undefined ? { thinking } : {}),
     ...(config.now ? { now: config.now } : {}),
-    onSignal: (_log, _text, options) => (config.wake === false ? undefined : waker.signalled(options)),
+    onSignal: (_log, _text, options) => waker.signalled(options),
     ...(config.compaction !== undefined ? { compaction: config.compaction } : {}),
     ...(config.goal ? { goal: config.goal } : {}),
     ...(config.prompts ? { prompts: config.prompts } : {}),
@@ -293,7 +300,7 @@ async function assemble(config: AgentConfig, env: Environment, connection: Await
   const log: RewindableLog = fileLog ?? createMemoryLog();
   let active: RunHandle | undefined;
   const waker = createWaker({
-    setting: config.wake || undefined,
+    setting: config.wake,
     pending: () => kernel.pending(log),
     start: (input) => start(input),
     busy: () => active !== undefined,

@@ -1,22 +1,12 @@
 // A run of the agent and of the sub-agents it started in the background are one piece of work for the person: the run is over when the agent has said its last
 // word and none of them works any more. What a sub-agent reports then reaches the agent in the same run, and the screen, exec and an editor need no part in it.
-import type { Agent, Event, LimitsPlugin, RunHandle, RunOptions, RunResult, UserInput } from "./framework.ts";
+import type { Agent, Event, LimitsPlugin, Plugin, RunHandle, RunOptions, RunResult, UserInput } from "./framework.ts";
 
 /** How often the wait looks whether a sub-agent has ended. */
 const LOOK_MS = 50;
 
-/** The most a list can hold: as many sub-agents as the model asks for. */
+/** As many sub-agents as the model asks for. */
 export const UNLIMITED = { maxRegistered: Number.POSITIVE_INFINITY, maxRunning: Number.POSITIVE_INFINITY };
-
-export interface TimeLimit {
-  seconds: number;
-  limits: LimitsPlugin;
-}
-
-interface Message {
-  kind: "steer" | "queue";
-  text: string;
-}
 
 /** Whether a sub-agent works, or has ended and the agent has not been told. */
 function subAgents(agent: Agent): { working: boolean; ended: boolean } {
@@ -24,98 +14,89 @@ function subAgents(agent: Agent): { working: boolean; ended: boolean } {
   return { working: watching.some((label) => label.startsWith("sub-agent ")), ended: signals.some((text) => text.startsWith("Sub-agent ")) };
 }
 
-/** The same agent, with runs that end when its sub-agents have. The time limit is one for all of it. */
-export function finishWithSubAgents(agent: Agent, time?: TimeLimit): Agent {
-  let active: { handle: RunHandle; result: Promise<unknown> } | undefined;
+export interface SubAgentWait {
+  /** For the agent (not for its sub-agents). It pauses a run in which the agent has nothing more to say but waits for sub-agents, before its goal is checked. */
+  plugin: Plugin;
+  /** The same agent, with runs that go on until its sub-agents have ended. `limits` has one clock for all of it. */
+  wrap(agent: Agent, limits?: LimitsPlugin): Agent;
+}
+
+export function waitForSubAgents(): SubAgentWait {
+  let waits = (): boolean => false;
+  return {
+    plugin: {
+      name: "wait-for-sub-agents",
+      setup: (api) => api.on("turn.end", ({ toolCallCount }) => (toolCallCount === 0 && waits() ? { pause: "input" } : undefined)),
+    },
+    wrap(agent, limits) {
+      waits = () => {
+        const { working, ended } = subAgents(agent);
+        return working || ended;
+      };
+      return finishing(agent, limits);
+    },
+  };
+}
+
+function finishing(agent: Agent, limits: LimitsPlugin | undefined): Agent {
+  let active: RunHandle | undefined;
 
   function run(input?: UserInput, options?: RunOptions): RunHandle {
-    const startedAt = Date.now();
-    const msLeft = (): number => (time ? time.seconds * 1000 - (Date.now() - startedAt) : Number.POSITIVE_INFINITY);
-    time?.limits.update({ maxRunSeconds: time.seconds });
     let current = agent.run(input, options);
     let cancelled = false;
     /** What was said to the agent and has not been taken. */
-    const untaken: Message[] = [];
+    const untaken: string[] = [];
+    const events = eventList();
 
-    /** Waits for the news the agent should go on with: a message, or a sub-agent that ended. False when the time is up. */
-    async function news(): Promise<boolean> {
-      while (!cancelled && untaken.length === 0 && !subAgents(agent).ended) {
-        if (msLeft() <= 0) return false;
-        await new Promise((resolve) => setTimeout(resolve, LOOK_MS));
+    /** One run of the agent. Its pause to wait is not shown: for whoever follows the events it is all one run. */
+    async function one(first: boolean): Promise<RunResult> {
+      let end: Event | undefined;
+      for await (const event of current.events) {
+        if (event.type === "message_end" && event.message.role === "user") {
+          const index = untaken.indexOf(event.message.content.map((part) => (part.type === "text" ? part.text : "")).join(""));
+          if (index !== -1) untaken.splice(index, 1);
+        }
+        if (event.type === "run_end") end = event;
+        else if (!(event.type === "paused" && event.reason === "input") && (first || event.type !== "run_start")) events.push(event);
       }
-      return true;
+      const result = await current.result;
+      if (result.pause !== "input" && end) events.push(end);
+      return result;
     }
 
-    async function* follow(): AsyncGenerator<Event, RunResult> {
-      while (true) {
-        for await (const event of current.events) {
-          if (event.type === "message_end" && event.message.role === "user") {
-            const text = event.message.content.map((part) => (part.type === "text" ? part.text : "")).join("");
-            const index = untaken.findIndex((message) => message.text === text);
-            if (index !== -1) untaken.splice(index, 1);
-          }
-          yield event;
+    async function all(): Promise<RunResult> {
+      let result = await one(true);
+      while (result.pause === "input") {
+        // the agent goes on when it is told something: a message, or that a sub-agent ended
+        while (!cancelled && untaken.length === 0 && !subAgents(agent).ended && limits?.remainingMs() !== 0) await new Promise((resolve) => setTimeout(resolve, LOOK_MS));
+        if (cancelled || limits?.remainingMs() === 0) {
+          result = cancelled ? { reason: "cancelled" } : { reason: "paused", pause: "budget" };
+          if (!cancelled) events.push({ type: "paused", reason: "budget" });
+          events.push({ type: "run_end", reason: result.reason });
+          break;
         }
-        const result = await current.result;
-        const { working, ended } = subAgents(agent);
-        if (result.reason === "cancelled" || result.pause === "budget") await agent.stopSubAgents();
-        if (result.reason !== "done" || (!working && !ended)) return result;
-        const inTime = await news();
-        if (cancelled) {
-          await agent.stopSubAgents();
-          yield { type: "run_end", reason: "cancelled" };
-          return { reason: "cancelled" };
-        }
-        if (!inTime) {
-          await agent.stopSubAgents();
-          yield { type: "paused", reason: "budget" };
-          return { reason: "paused", pause: "budget" };
-        }
-        time?.limits.update({ maxRunSeconds: Math.max(msLeft(), 1) / 1000 });
-        // the first message starts the run and the others are given to it as they were said, so that each is taken (and announced) once
-        const first = untaken.shift();
-        current = agent.run(first?.text);
-        for (const { kind, text } of untaken) current[kind](text);
+        limits?.continueRun();
+        current = agent.run();
+        for (const text of untaken) current.steer(text);
+        result = await one(false);
       }
+      // nobody waits for them after a run that failed or was stopped, and nothing could stop them then
+      if (result.reason !== "done") await agent.stopSubAgents();
+      return result;
     }
 
-    // the run goes on whether or not somebody reads its events, as every run does
-    const events: Event[] = [];
-    let over = false;
-    let wake = () => {};
-    const result = (async (): Promise<RunResult> => {
-      try {
-        const steps = follow();
-        for (let step = await steps.next(); ; step = await steps.next()) {
-          if (step.done) return step.value;
-          events.push(step.value);
-          wake();
-        }
-      } catch (error) {
-        return { reason: "error", error: error instanceof Error ? error.message : String(error) };
-      } finally {
-        over = true;
-        wake();
-      }
-    })();
-    const tell = (kind: Message["kind"]) => (text: string) => {
-      untaken.push({ kind, text });
+    const result = all()
+      .catch((error: unknown): RunResult => ({ reason: "error", error: error instanceof Error ? error.message : String(error) }))
+      .finally(() => {
+        events.end();
+        if (active === handle) active = undefined;
+      });
+    const tell = (kind: "steer" | "queue") => (text: string) => {
+      untaken.push(text);
       current[kind](text);
     };
     const handle: RunHandle = {
-      events: {
-        async *[Symbol.asyncIterator]() {
-          for (let position = 0; ; position++) {
-            while (position >= events.length) {
-              if (over) return;
-              await new Promise<void>((resolve) => {
-                wake = resolve;
-              });
-            }
-            yield events[position] as Event;
-          }
-        },
-      },
+      events: events.iterable,
       result,
       steer: tell("steer"),
       queue: tell("queue"),
@@ -124,25 +105,50 @@ export function finishWithSubAgents(agent: Agent, time?: TimeLimit): Agent {
         current.cancel();
       },
     };
-    const mine = { handle, result };
-    active = mine;
-    void result.then(() => {
-      if (active === mine) active = undefined;
-    });
+    active = handle;
     return handle;
   }
 
   return {
     ...agent,
     run,
-    steer: (text) => active?.handle.steer(text),
-    queue: (text) => active?.handle.queue(text),
-    cancel: () => active?.handle.cancel(),
+    steer: (text) => active?.steer(text),
+    queue: (text) => active?.queue(text),
+    cancel: () => active?.cancel(),
     close: async () => {
       const last = active;
-      last?.handle.cancel();
+      last?.cancel();
       await last?.result;
       await agent.close();
     },
+  };
+}
+
+/** The events of a run, kept for whoever reads them, now or later: the run does not wait for its reader. */
+function eventList(): { push(event: Event): void; end(): void; iterable: AsyncIterable<Event> } {
+  const events: Event[] = [];
+  let ended = false;
+  let wake = () => {};
+  async function* iterate(): AsyncGenerator<Event> {
+    for (let position = 0; ; position++) {
+      while (position >= events.length) {
+        if (ended) return;
+        await new Promise<void>((resolve) => {
+          wake = resolve;
+        });
+      }
+      yield events[position] as Event;
+    }
+  }
+  return {
+    push(event) {
+      events.push(event);
+      wake();
+    },
+    end() {
+      ended = true;
+      wake();
+    },
+    iterable: { [Symbol.asyncIterator]: iterate },
   };
 }
