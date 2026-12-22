@@ -51,8 +51,8 @@ describe("usability of the commands", () => {
   });
   afterEach(() => sandbox.cleanup());
 
-  function launch() {
-    const terminal = new VirtualTerminal(100);
+  function launch(columns = 100) {
+    const terminal = new VirtualTerminal(columns);
     const stdin = new PassThrough();
     const running = runTui({
       controller: {
@@ -72,7 +72,7 @@ describe("usability of the commands", () => {
       },
       start: {},
       stdin,
-      stdout: { columns: 100, write: (data: string) => terminal.write(data) },
+      stdout: { columns, write: (data: string) => terminal.write(data) },
       color: false,
       version: "9.9.9",
     });
@@ -91,6 +91,28 @@ describe("usability of the commands", () => {
     };
     return { terminal, running, send, screen, waitFor };
   }
+
+  it("/help shows every command with its whole usage and what it does", async () => {
+    const app = launch(160);
+    let left = false;
+    void app.running.then(() => (left = true));
+    try {
+      await app.waitFor("never started", () => app.screen().includes("sakuracode"));
+      app.send("/help\r");
+      await app.waitFor("no help", () => app.terminal.text().includes("While the agent works"));
+      const words = app.terminal.text().replace(/[│\s]+/g, " ");
+      for (const { usage, summary } of COMMANDS) {
+        // a long usage is wrapped inside its cell, so its words are looked for, and the summary behind the first ones
+        for (const word of usage.split(" ")) assert.ok(words.includes(word), `${usage}: "${word}" is not shown`);
+        for (const word of summary.split(" ")) assert.ok(words.includes(word), `${usage}: "${summary}" is not shown whole`);
+      }
+    } finally {
+      while (!left) {
+        app.send("\u0003");
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      }
+    }
+  });
 
   it("has a line here for every command", () => {
     assert.deepEqual(Object.keys(EXPECTED).sort(), COMMANDS.map((command) => command.name).sort());

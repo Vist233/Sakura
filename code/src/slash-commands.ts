@@ -156,7 +156,7 @@ export function complete(input: string): SlashCommand[] {
 }
 
 export function helpMarkdown(): string {
-  const rows = COMMANDS.map((command) => `| \`${command.usage}\` | ${command.summary} |`);
+  const rows = COMMANDS.map((command) => `| \`${command.usage.replaceAll("|", "\\|")}\` | ${command.summary} |`);
   return [
     "| Command | What it does |",
     "|---|---|",
