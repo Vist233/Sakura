@@ -131,7 +131,7 @@ const steps = values.tier
   : [
       [
         "unpack and install",
-        'rm -rf /content/repo && mkdir /content/repo && cd /content/repo && tar xzf ../repo.tgz 2>/dev/null; npm install --no-audit --no-fund 2>&1 | tail -1; (cd code && rm -f package-lock.json && sed -i \'s#"sakura-agent-tools": "[^"]*"#"sakura-agent-tools": "file:/content/tools.tgz"#\' package.json && npm install --no-audit --no-fund 2>&1 | tail -1)',
+        'rm -rf /content/repo /tmp/.sakura-remote && mkdir /content/repo && cd /content/repo && tar xzf ../repo.tgz 2>/dev/null; npm install --no-audit --no-fund 2>&1 | tail -1; (cd code && rm -f package-lock.json && sed -i \'s#"sakura-agent-tools": "[^"]*"#"sakura-agent-tools": "file:/content/tools.tgz"#\' package.json && npm install --no-audit --no-fund 2>&1 | tail -1)',
       ],
       [
         "env, tools and kernel tests",

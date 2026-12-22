@@ -1,5 +1,6 @@
 // The error paths of the local environment: a command that cannot start, a signal that is already set, a path that is not a directory.
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -59,4 +60,26 @@ describe("local environment: failures", () => {
     expect(result.timedOut).toBe(true);
     expect(result.exitCode).not.toBe(0);
   });
+});
+
+describe("local environment: the directories a file needs", () => {
+  it("are made, also when many files want the same new ones at once", async () => {
+    await Promise.all(Array.from({ length: 30 }, (_, i) => env.writeFile(`a/b/c/d/${i}.txt`, String(i))));
+    expect(await env.list("a/b/c/d")).toHaveLength(30);
+    expect(await readFile(join(dir, "a/b/c/d/7.txt"), "utf8")).toBe("7");
+  });
+
+  it("are not made below or in place of a file: that is an error", async () => {
+    await writeFile(join(dir, "plain.txt"), "x");
+    await expect(env.writeFile("plain.txt/new.txt", "y")).rejects.toThrow(/EEXIST|ENOTDIR/);
+    await expect(env.writeFile("plain.txt/sub/new.txt", "y")).rejects.toThrow(/ENOTDIR/);
+  });
+
+  // a model once wrote to /proc/001/work/...: the recursive mkdir of Node never came back from there. In a process of its own, because nothing can stop it.
+  it("a place where none can be made is an error, not a wait without end", () => {
+    const code = `import { createLocalEnvironment } from ${JSON.stringify(new URL("../src/index.ts", import.meta.url).href)};
+      createLocalEnvironment("/").writeFile("/proc/001/work/x.txt", "x").then(() => console.log("written"), (error) => console.log("refused " + error.code));`;
+    const { stdout, signal } = spawnSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8", timeout: 10_000, killSignal: "SIGKILL" });
+    expect([signal, stdout]).toEqual([null, expect.stringMatching(/^refused E/)]);
+  }, 20_000);
 });

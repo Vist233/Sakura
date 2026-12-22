@@ -5,7 +5,7 @@
 //   MUTATION_FILTER=BUG-A node scripts/mutate.mjs   only ids containing the filter
 // The source file is always restored, also when the run is interrupted.
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { stripVTControlCharacters } from "node:util";
 
 const MUTATIONS = [
@@ -807,6 +807,21 @@ const MUTATIONS = [
     tests: ["code/test/config.test.ts"],
     runner: "node",
   },
+  {
+    id: "SSH-1 the second user of a server cannot run commands: the directory of the first is taken",
+    file: "packages/env/src/connect-ssh.ts",
+    from: "workDir = `/tmp/.sakura-remote-${uid",
+    to: 'workDir = `/tmp/.sakura-remote${uid ? "" : ""}`;\n    void `${uid',
+    tests: ["packages/env/test/ssh-environment.test.ts"],
+  },
+  {
+    id: "ENV-MKDIR a path the system refuses in a way of its own (/proc/001/work) hangs the agent for ever",
+    file: "packages/env/src/local.ts",
+    from: "await makeDirectories(dirname(target));",
+    to: "await mkdir(dirname(target), { recursive: true });",
+    tests: ["packages/env/test/local-gaps.test.ts"],
+    needs: "proc",
+  },
 ];
 
 const filter = process.env.MUTATION_FILTER ?? "";
@@ -823,8 +838,8 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
   });
 }
 
-// the tests of some rules run only where the OS sandbox works (not in most containers): there the rule is said to be skipped, and in CI that is a failure
-const here = { sandbox: (await import("../packages/env/src/index.ts")).isLocalSandboxAvailable() };
+// the tests of some rules run only where the OS sandbox works (not in most containers) or where there is a /proc (Linux): elsewhere the rule is said to be skipped, and in CI that is a failure
+const here = { sandbox: (await import("../packages/env/src/index.ts")).isLocalSandboxAvailable(), proc: existsSync("/proc/self") };
 
 const rows = [];
 for (const mutation of selected) {
@@ -860,5 +875,5 @@ for (const mutation of selected) {
 for (const [id, outcome] of rows) console.log(`${outcome.padEnd(10)} ${id}`);
 const skipped = rows.filter(([, outcome]) => outcome === "SKIP").length;
 const bad = rows.filter(([, outcome]) => outcome !== "caught").length - (process.env.CI ? 0 : skipped);
-console.log(`${rows.filter(([, outcome]) => outcome === "caught").length} of ${rows.length} caught${skipped ? `, ${skipped} skipped (no OS sandbox here)` : ""}`);
+console.log(`${rows.filter(([, outcome]) => outcome === "caught").length} of ${rows.length} caught${skipped ? `, ${skipped} skipped (no OS sandbox or no /proc here)` : ""}`);
 process.exit(bad === 0 ? 0 : 1);

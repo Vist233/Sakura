@@ -133,6 +133,7 @@ describe("remote environment: commands", () => {
     for (let waited = 0; waited < 100 && !(handle.pid > 0); waited++) await new Promise((resolve) => setTimeout(resolve, 100)); // the pid is known when the start has been done
     await new Promise((resolve) => setTimeout(resolve, 300));
     await env.dispose();
+    expect(handle.pid).toBeGreaterThan(0); // -0 is the group of this test
     expect(alive(handle.pid)).toBe(true);
     process.kill(-handle.pid, "SIGKILL");
   });

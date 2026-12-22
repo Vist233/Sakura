@@ -68,6 +68,13 @@ describe("the ssh environment: what the model is told", () => {
   });
 });
 
+it("without a directory given, the files of the commands are in one of this user's own there: on a server that others use too, theirs is refused", async () => {
+  const env = await make({ workDir: undefined });
+  const handle = env.spawn("echo ran", {});
+  expect(handle.outputFile).toContain(`/tmp/.sakura-remote-${process.getuid!()}/`);
+  expect((await handle.wait()).output).toContain("ran");
+});
+
 describe("the ssh environment: one connection for everything it does", () => {
   it("files, listings and commands together are one login", async () => {
     const env = await make();

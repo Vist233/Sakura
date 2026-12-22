@@ -76,6 +76,25 @@ export interface LocalOptions {
   sandbox?: boolean | SandboxOptions;
 }
 
+/**
+ * Makes a directory and the ones above it. Not `recursive: true` of Node: for a path like /proc/001/work it tries again and again for ever (the system says "not
+ * there" for a directory whose parent is there), and a model that makes up such a path would hang its agent for good.
+ */
+async function makeDirectories(path: string): Promise<void> {
+  try {
+    await mkdir(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT" && dirname(path) !== path) {
+      await makeDirectories(dirname(path));
+      await mkdir(path).catch(orThere(path)); // somebody else may have made it meanwhile
+    } else await orThere(path)(error);
+  }
+}
+/** An error is none when the directory is there (which one it is differs: it exists, the disk is read-only, no permission above it). */
+const orThere = (path: string) => async (error: unknown) => {
+  if (!(await stat(path).catch(() => undefined))?.isDirectory()) throw error;
+};
+
 /** The environment tools run in by default: this machine, with the permissions of this process. It confines nothing unless `confine` is set. */
 export function createLocalEnvironment(cwd: string, options: LocalOptions = {}): ShellEnvironment {
   const root = resolve(cwd);
@@ -143,7 +162,7 @@ export function createLocalEnvironment(cwd: string, options: LocalOptions = {}):
     readFile: async (path) => new Uint8Array(await readFile(await checked(path))),
     async writeFile(path, data) {
       const target = await checked(path, true);
-      await mkdir(dirname(target), { recursive: true });
+      await makeDirectories(dirname(target));
       await writeFile(target, data);
     },
     async stat(path): Promise<FileInfo | undefined> {

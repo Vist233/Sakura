@@ -179,14 +179,26 @@ export function describeSsh(host: string, cwd: string): string {
   );
 }
 
-/** An environment whose tools run on another machine over ssh. Close it (or dispose of the agent) to hang up. */
+/**
+ * An environment whose tools run on another machine over ssh. Close it (or dispose of the agent) to hang up. `workDir` is where the files of the commands are
+ * kept there (default: a directory of this user in /tmp).
+ */
 export async function createSshEnvironment(options: SshOptions & { cwd: string; workDir?: string }) {
   const connection = await connectSsh(options);
+  let workDir = options.workDir;
+  if (workDir === undefined) {
+    // a server has more than one user, and the directory must be the user's own: with one name for all, only the first of them could run commands
+    const uid = await connection.run("id -u", {}).catch(async (error: unknown) => {
+      await connection.close();
+      throw error;
+    });
+    workDir = `/tmp/.sakura-remote-${uid.output.trim().replace(/[^A-Za-z0-9]/g, "") || "user"}`;
+  }
   return createRemoteEnvironment({
     cwd: options.cwd,
     run: connection.run,
     close: connection.close,
     description: describeSsh(options.host, options.cwd),
-    ...(options.workDir !== undefined ? { workDir: options.workDir } : {}),
+    workDir,
   });
 }

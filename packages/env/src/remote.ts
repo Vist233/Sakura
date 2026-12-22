@@ -25,7 +25,7 @@ export function createRemoteEnvironment(options: {
   close?: () => Promise<void>;
   /** What the model is told about where its tools run (see Environment.description). */
   description?: string;
-  /** Where the scripts, output and records of commands are kept on the other machine, and where a background command's output file is. Default /tmp/.sakura-remote, so the working directory is left as the task has it. */
+  /** Where the scripts, output and records of commands are kept on the other machine, and where a background command's output file is. Default /tmp/.sakura-remote, so the working directory is left as the task has it. It must be the user's own: give another one where several users share the machine. */
   workDir?: string;
 }): ShellEnvironment {
   const root = posix.resolve("/", options.cwd);
