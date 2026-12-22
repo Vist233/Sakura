@@ -313,7 +313,7 @@ const MUTATIONS = [
     file: "code/src/tui/app.ts",
     from: "const selected = popupCommands()[popupIndex];",
     to: "const selected = popupCommands()[0];",
-    tests: ["code/test/tui/app.test.ts"],
+    tests: ["code/test/tui/usability.test.ts"],
     runner: "node",
   },
   {
