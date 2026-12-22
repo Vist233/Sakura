@@ -8,11 +8,19 @@ export interface CompactionConfig {
    * `reserveTokens` applies. Left out or not a number between 0 and 1, it counts as 0.
    */
   reserveFraction?: number;
-  /** Roughly how many recent tokens stay word for word after a compaction. */
+  /** Roughly how many recent tokens stay word for word after a compaction. Left out: 20,000, or a quarter of the window when that is less. */
   keepRecentTokens: number;
 }
 
 export const defaultCompaction: CompactionConfig = { reserveTokens: 16_384, reserveFraction: 0.17, keepRecentTokens: 20_000 };
+
+/**
+ * The defaults for a model's window. A small window compacts before the conversation has 20,000 tokens: keeping that many would find no place to cut, and all
+ * recent work would go into the summary. So the kept part is at most a quarter of the window.
+ */
+export function defaultCompactionFor(contextWindow: number): CompactionConfig {
+  return { ...defaultCompaction, keepRecentTokens: Math.min(defaultCompaction.keepRecentTokens, Math.floor(contextWindow / 4)) };
+}
 
 /** A rough token count: four characters per token, a flat cost for images. */
 export function estimateTokens(message: Message): number {

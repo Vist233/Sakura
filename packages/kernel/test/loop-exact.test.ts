@@ -189,6 +189,24 @@ describe("compaction records its cost and its place", () => {
     expect(branch.find((entry) => entry.type === "usage" && entry.kind === "compaction")).toMatchObject({ usage: usage(50, 5) });
   });
 
+  it.each([
+    ["the default keeps a quarter of a small window", undefined, 8_192],
+    ["a tail that was asked for is used as it is", { keepRecentTokens: 12_000 }, 12_000],
+  ])("one long turn at a window of 32K: %s", async (_name, compaction, kept) => {
+    const log = createMemoryLog();
+    await log.append({ type: "message", message: { role: "user", content: text("the task"), ts: 1 } });
+    // 100 tokens each, one turn of work: 17,000 tokens, over the 16,384 at which a window of 32K compacts, and under 20,000
+    for (let index = 0; index < 170; index++) await log.append({ type: "message", message: { role: "assistant", content: text("a".repeat(400)), ts: 1 } });
+    const built = setup({ script: [{ text: "the summary" }, { text: "answer" }], log, contextWindow: 32_768, ...(compaction ? { compaction } : {}) });
+    await finish(built.kernel.run(log, text("go on")));
+    const branch = await log.branch();
+    const cut = branch.find((entry) => entry.type === "compaction");
+    const from = branch.findIndex((entry) => cut?.type === "compaction" && entry.id === cut.firstKeptEntryId);
+    const keptWork = branch.slice(from, 171).length * 100;
+    expect(keptWork).toBeGreaterThanOrEqual(kept - 100);
+    expect(keptWork).toBeLessThanOrEqual(kept + 100);
+  });
+
   it("a summary that is only whitespace is not used: nothing is compacted", async () => {
     const log = createMemoryLog();
     for (let index = 0; index < 4; index++) {

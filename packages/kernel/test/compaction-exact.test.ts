@@ -1,6 +1,6 @@
 // Exact-value tests for compaction.ts: they pin down the arithmetic and the boundaries that the loop-based tests leave open.
 import { describe, expect, it } from "vitest";
-import { contextTokens, defaultCompaction, estimateTokens, planCompaction, reservedTokens, shouldCompact } from "../src/compaction.ts";
+import { contextTokens, defaultCompaction, defaultCompactionFor, estimateTokens, planCompaction, reservedTokens, shouldCompact } from "../src/compaction.ts";
 import type { LogEntry, Message } from "../src/index.ts";
 
 const text = (chars: number): Message["content"] => [{ type: "text", text: "x".repeat(chars) }];
@@ -127,6 +127,14 @@ describe("the free part of the window", () => {
 
   it("a fixed amount larger than the share wins", () => {
     expect(reservedTokens(128_000, { reserveTokens: 50_000, reserveFraction: 0.17, keepRecentTokens: 1 })).toBe(50_000);
+  });
+});
+
+describe("defaultCompactionFor", () => {
+  it("keeps 20,000 recent tokens, or a quarter of the window when that is less; the rest is the same for every window", () => {
+    const kept = (window: number) => defaultCompactionFor(window).keepRecentTokens;
+    expect([32_768, 64_000, 79_996, 80_000, 80_004, 200_000, 1_000_000].map(kept)).toEqual([8_192, 16_000, 19_999, 20_000, 20_000, 20_000, 20_000]);
+    expect(defaultCompactionFor(32_768)).toEqual({ ...defaultCompaction, keepRecentTokens: 8_192 });
   });
 });
 

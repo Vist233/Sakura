@@ -1,5 +1,5 @@
 import { createChannel } from "./channel.ts";
-import { contextStatus, contextTokens, defaultCompaction, planCompaction, shouldCompact } from "./compaction.ts";
+import { contextStatus, contextTokens, defaultCompactionFor, planCompaction, shouldCompact } from "./compaction.ts";
 import type { CompactionConfig, ContextStatus } from "./compaction.ts";
 import { usageTotals } from "./usage.ts";
 import { BLOCKED_AFTER, currentGoal, describeRemaining, endGoal, judgeChecklist, parseChecklist, startGoal } from "./goal.ts";
@@ -211,10 +211,11 @@ interface InvalidCall {
 export function createKernel(config: KernelConfig): Kernel {
   const now = config.now ?? Date.now;
   const prompts: Prompts = { ...defaultPrompts, ...config.prompts };
+  const defaults = defaultCompactionFor(config.llm.model.contextWindow);
   // a caller who gives `reserveTokens` (and no share) gets exactly that, as before; the share is for the default
   const given = config.compaction === false ? undefined : config.compaction;
   const compactionConfig: CompactionConfig | undefined =
-    config.compaction === false ? undefined : { ...defaultCompaction, ...(given?.reserveTokens !== undefined && given.reserveFraction === undefined ? { reserveFraction: 0 } : {}), ...given };
+    config.compaction === false ? undefined : { ...defaults, ...(given?.reserveTokens !== undefined && given.reserveFraction === undefined ? { reserveFraction: 0 } : {}), ...given };
   const activeLogs = new WeakSet<Log>();
   // Plugins are set up once. Failures of their handlers are reported to the runs that are active.
   const failureReporters = new Set<(plugin: string, hook: string, error: unknown) => void>();
@@ -525,7 +526,7 @@ export function createKernel(config: KernelConfig): Kernel {
 
     /** Replaces old history with a summary. Returns false when nothing was compacted. */
     async function compact(forced = false): Promise<boolean> {
-      const settings = compactionConfig ?? (forced ? defaultCompaction : undefined);
+      const settings = compactionConfig ?? (forced ? defaults : undefined);
       if (!settings) return false;
       const branch = await log.branch();
       const plan = planCompaction(branch, settings);

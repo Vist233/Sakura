@@ -279,6 +279,13 @@ const MUTATIONS = [
     runner: "node",
   },
   {
+    id: "COMPACT-W the kept part does not follow a small window",
+    file: "packages/kernel/src/loop.ts",
+    from: "const defaults = defaultCompactionFor(config.llm.model.contextWindow);",
+    to: "const defaults = defaultCompactionFor(1_000_000);",
+    tests: ["packages/kernel/test/loop-exact.test.ts"],
+  },
+  {
     id: "MCP-1 a server that closed its input ends the whole program",
     file: "packages/plugins/toolset/src/mcp.ts",
     from: 'child.stdin.on("error", () => child.kill());',
