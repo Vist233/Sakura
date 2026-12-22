@@ -84,7 +84,7 @@ const RUNS = String.raw`(?:^|[;&|(])\s*(?:(?:sudo|nohup|exec|time|command)\s+)*(
 /** `rm` as a program, not `git rm` (which only touches what git can give back), and the operands before the one that matters. */
 const RM = String.raw`(?:^|[\s;&|(])(?<!\bgit\b[^;&|\n]*)rm`;
 const OPERANDS = String.raw`\s+(?:[^\s;&|]+\s+)*["']?`;
-const ROOT_OR_HOME = String.raw`(?:\/|~|\$HOME|\$\{HOME\})["']?\/?\*?["']?`;
+const ROOT_OR_HOME = String.raw`(?:\/|~|\$HOME|\$\{HOME\}|\/(?:Users|home)(?:\/[^\s\/;&|)"']+)?|\/root)["']?\/?\*?["']?`;
 const WORD_ENDS = String.raw`(?=[\s;&|)]|$)`;
 const RECURSIVE = String.raw`(?=[^;&|\n]*\s-(?:[a-zA-Z]*[rR]|-recursive))`;
 
