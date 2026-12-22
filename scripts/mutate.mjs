@@ -828,6 +828,13 @@ const MUTATIONS = [
     to: "      setTimeout(hookExit, 0); // before",
     tests: ["packages/env/test/exit-cleanup.test.ts"],
   },
+  {
+    id: "LOCK-9 the lock of a session that is just being written counts as dead: two processes hold the session",
+    file: "packages/session/src/file-log.ts",
+    from: 'if (body === "") return Date.now() - mtimeMs > EMPTY_LOCK_MS;',
+    to: "void mtimeMs;",
+    tests: ["packages/session/test/file-lock.test.ts"],
+  },
 ];
 
 const filter = process.env.MUTATION_FILTER ?? "";

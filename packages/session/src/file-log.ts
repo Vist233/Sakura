@@ -54,16 +54,21 @@ function lockBody(): string {
   return started === undefined ? String(process.pid) : `${process.pid} ${started}`;
 }
 
+/** On a disk without hard links a lock is empty until its holder has written it. One that is still empty after this long was left by a process that died in between. */
+const EMPTY_LOCK_MS = 10_000;
+
 /** The session's lock: held while its process lives (and, where there is /proc, is the same process: a reused pid is not the holder). */
 async function acquireLock(lockPath: string, mine: string): Promise<void> {
-  const held = await takeLock(lockPath, mine, ({ body }) => {
+  const held = await takeLock(lockPath, mine, ({ body, mtimeMs }) => {
+    // taken for dead at once, it was removed under a living holder, and those who saw it empty and those who saw it whole did not compete for the same claim
+    if (body === "") return Date.now() - mtimeMs > EMPTY_LOCK_MS;
     const [pidText = "", recorded] = body.trim().split(/\s+/);
     const owner = Number.parseInt(pidText, 10);
     const alive = Number.isFinite(owner) && isProcessAlive(owner);
     // The recorded start time tells the original process from an unrelated one that got the same pid after a restart.
     return !(alive && (recorded === undefined || startTimeOf(owner) === recorded));
   });
-  if (!held.taken) throw new Error(`session is already open in process ${Number.parseInt(held.holder, 10)}`);
+  if (!held.taken) throw new Error(`session is already open in ${held.holder === "" ? "another process" : `process ${Number.parseInt(held.holder, 10)}`}`);
 }
 
 interface Parsed {

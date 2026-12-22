@@ -91,6 +91,15 @@ describe("the lock between processes", () => {
   });
 });
 
+it("a session's lock that is still empty is being written by its holder (a disk without hard links): it is refused while young, and broken when it stays empty", async () => {
+  const file = join(dir, "s.jsonl");
+  await writeFile(`${file}.lock`, "");
+  await expect(openFileLog(file)).rejects.toThrow("already open in another process");
+  const old = new Date(Date.now() - 60_000);
+  await utimes(`${file}.lock`, old, old);
+  await (await openFileLog(file)).close();
+});
+
 const LONG = process.env.SAKURA_SOAK === "1";
 const PROCESSES = LONG ? 100 : 10;
 const SECONDS = LONG ? 60 : 3;
