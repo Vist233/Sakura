@@ -114,7 +114,7 @@ function tierSteps(tier) {
     ],
     [
       "copy",
-      `rm -rf /home/tester/repo && git clone -q /content/repo.bundle -b main /home/tester/repo 2>/dev/null || git clone -q /content/repo.bundle /home/tester/repo; cd /home/tester/repo && git checkout -q ${base} && git ls-files -z packages sdk code scripts examples formal | xargs -0 rm -f && tar xzf /content/repo.tgz && cp /content/tools.tgz /home/tester/ && git config user.name t && git config user.email t@localhost && git add -A && git commit -q -m "the tree under test" ; git update-ref refs/remotes/origin/main ${base}; git diff --stat ${base} | tail -1; chown -R tester /home/tester`,
+      `rm -rf /home/tester/repo /tmp/.sakura-remote && git clone -q /content/repo.bundle -b main /home/tester/repo 2>/dev/null || git clone -q /content/repo.bundle /home/tester/repo; cd /home/tester/repo && git checkout -q ${base} && git ls-files -z packages sdk code scripts examples formal | xargs -0 rm -f && tar xzf /content/repo.tgz && cp /content/tools.tgz /home/tester/ && git config user.name t && git config user.email t@localhost && git add -A && git commit -q -m "the tree under test" ; git update-ref refs/remotes/origin/main ${base}; git diff --stat ${base} | tail -1; chown -R tester /home/tester`,
     ],
     ["install", asUser("npm ci --no-audit --no-fund 2>&1 | tail -1; npm ci --prefix code --no-audit --no-fund 2>&1 | tail -1")],
     [
