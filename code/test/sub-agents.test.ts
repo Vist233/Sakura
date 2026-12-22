@@ -282,8 +282,9 @@ describe("sub-agents in sakuracode", () => {
   it("the output of a sub-agent's command does not show under a command of the agent with the same id", async () => {
     const bash = (command: string): FauxTurn => ({ toolCalls: [{ id: "call_1", name: "bash", args: { command } }] });
     const { client } = model(
-      (n) => (n === 1 ? delegate("look") : n === 2 ? bash("echo MINE; sleep 1") : { text: "end" }),
-      (n) => (n === 1 ? bash("sleep 0.4; echo CHILD; sleep 0.2") : { text: "ran" }),
+      // both commands run at the same time for certain: each waits for the file of the other
+      (n) => (n === 1 ? delegate("look") : n === 2 ? bash("echo MINE; touch mine; until [ -f child ]; do sleep 0.05; done") : { text: "end" }),
+      (n) => (n === 1 ? bash("until [ -f mine ]; do sleep 0.05; done; echo CHILD; sleep 1; touch child") : { text: "ran" }),
     );
     const { events, outcome } = await drive(await open(client), "go");
     await outcome;
