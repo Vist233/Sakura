@@ -1,5 +1,5 @@
 // A tiny MCP server over stdio for the tests. Behaviour is chosen by the first argument.
-import { appendFileSync } from "node:fs";
+import { appendFileSync, closeSync } from "node:fs";
 import { createInterface } from "node:readline";
 const mode = process.argv[2] ?? "normal";
 // Modes: normal; paged; silent (never answers); exit-at-once; record (writes every received line to $FAKE_MCP_LOG);
@@ -27,6 +27,12 @@ const manyTools = Array.from({ length: 12 }, (_, index) => ({ name: `tool_${inde
 const tools = mode === "many" ? manyTools : mode === "ten" ? manyTools.slice(0, 10) : mode === "hints" ? hintTools : mode === "shapes" ? shapeTools : normalTools;
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 if (mode === "exit-at-once") process.exit(3);
+if (mode === "deaf") {
+  // it closed its input, answers what it was asked first all the same, and goes on running
+  closeSync(0);
+  process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} })}\n`);
+  await new Promise((resolve) => setTimeout(resolve, 60_000));
+}
 const lines = createInterface({ input: process.stdin });
 lines.on("line", (line) => {
   if (mode === "record") appendFileSync(process.env.FAKE_MCP_LOG, `${line}\n`);

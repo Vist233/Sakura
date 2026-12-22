@@ -61,6 +61,8 @@ function openRpc(config: McpServerConfig): Promise<Rpc> {
       reject(error);
     });
     child.on("exit", (code) => failAll(`the server exited (code ${code})`));
+    // it closed its input, mostly because it is exiting: nothing can be asked of it any more. Without a listener the write error (EPIPE) would end this process
+    child.stdin.on("error", () => child.kill());
     child.stderr.on("data", () => undefined); // servers log here; not our business
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {

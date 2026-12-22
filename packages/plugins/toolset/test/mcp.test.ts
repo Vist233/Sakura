@@ -285,6 +285,13 @@ describe("what comes back, exactly", () => {
 });
 
 describe("a noisy or dying server", () => {
+  it("a server that closed its input fails at once and does not take this process with it (EPIPE)", async () => {
+    const started = Date.now();
+    const connection = await connect({ fake: config("deaf") }, 20_000);
+    expect(connection.status.fake).toMatchObject({ ok: false, error: expect.stringMatching(/the server exited/) });
+    expect(Date.now() - started).toBeLessThan(15_000);
+  });
+
   it("blank lines, log output, notifications and requests from the server are ignored; answers still match their calls", async () => {
     const connection = await connect({ fake: config("noisy") });
     expect(connection.status.fake).toMatchObject({ ok: true, toolCount: 6 });

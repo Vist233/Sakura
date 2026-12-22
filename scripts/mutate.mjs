@@ -279,6 +279,13 @@ const MUTATIONS = [
     runner: "node",
   },
   {
+    id: "MCP-1 a server that closed its input ends the whole program",
+    file: "packages/plugins/toolset/src/mcp.ts",
+    from: 'child.stdin.on("error", () => child.kill());',
+    to: "",
+    tests: ["packages/plugins/toolset/test/mcp.test.ts"],
+  },
+  {
     id: "CMD-1 Enter on a command typed in full runs a longer one",
     file: "code/src/slash-commands.ts",
     from: "return [...found.filter((command) => command.name === prefix), ...found.filter((command) => command.name !== prefix)];",
