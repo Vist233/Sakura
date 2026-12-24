@@ -144,7 +144,7 @@ sakuracode acp                      # serve the Agent Client Protocol on stdin/s
 | Key | While idle | While the agent works |
 |---|---|---|
 | Enter | send | **steer**: delivered before the agent's next model request |
-| Tab | complete a slash command | **queue**: handled when the agent would stop |
+| Command-Enter (set up once, see below), Tab | Command-Enter sends; Tab completes a slash command | **queue**: handled when the agent would stop |
 | Shift-Tab | cycle auto, strict, read-only and full-access. Select manual with `/permissions`. | applied when the run ends |
 | Esc | close the popup | **cancel** the run |
 | Ctrl-C | clear the prompt; twice on an empty prompt leaves | cancel the run |
@@ -154,6 +154,18 @@ sakuracode acp                      # serve the Agent Client Protocol on stdin/s
 | Ctrl-A/E/K/U/W/Y, Alt-arrows | readline-style editing | |
 
 Messages typed during a run show above the prompt as "steering" or "queued" until the agent takes them.
+
+Terminals keep Command-Enter for themselves (Ghostty and iTerm2 use it for full screen), so tell yours once to send `ESC [13;9u`. In iTerm2: Settings > Keys > Key Bindings, Command-Enter, "Send Escape Sequence", `[13;9u`. Where that is not possible, as in macOS Terminal, use Tab.
+
+```
+# Ghostty (~/.config/ghostty/config)
+keybind = super+enter=csi:13;9u
+```
+
+```json
+// VS Code (keybindings.json)
+{ "key": "cmd+enter", "command": "workbench.action.terminal.sendSequence", "args": { "text": "\u001b[13;9u" }, "when": "terminalFocus" }
+```
 
 Foreground shell commands show a bounded output preview while they run. The final tool result supplies the exit status and final output. ACP supports the same preview; custom execution environments can still return only final output.
 

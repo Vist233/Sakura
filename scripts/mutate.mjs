@@ -317,6 +317,14 @@ const MUTATIONS = [
     runner: "node",
   },
   {
+    id: "TUI-2 Command-Enter steers instead of queueing",
+    file: "code/src/tui/line-editor.ts",
+    from: 'if (key.super) return "queue";',
+    to: "",
+    tests: ["code/test/tui/app.test.ts"],
+    runner: "node",
+  },
+  {
     id: "CMD-3 the MCP servers are started again under a run",
     file: "code/src/command-host.ts",
     from: "if (!(await ctx.whenIdle())) return notice(",

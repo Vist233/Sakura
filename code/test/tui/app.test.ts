@@ -244,6 +244,23 @@ describe("tui", () => {
     await app.running;
   });
 
+  it("Command-Enter queues a message during a run, and sends it while idle", async () => {
+    const app = launch(sandbox, (_request, index) => (index === 0 ? { toolCalls: [{ name: "bash", args: { command: "sleep 0.5" } }] } : { text: `reply ${index}` }));
+    try {
+      await app.waitFor(() => app.terminal.text().includes("sakuracode"));
+      await app.send("begin\u001b[13;9u");
+      await app.waitFor(() => app.terminal.text().includes("Working ("));
+      await app.send("and then this\u001b[13;9u", 120);
+      assert.match(app.terminal.text(), /↳ queued: and then this/);
+      await app.waitFor(() => app.terminal.text().includes("• reply 2"));
+    } finally {
+      await app.send("\u001b", 200);
+      await app.send("\u0003\u0003");
+      await app.send("\u0003");
+      await app.running;
+    }
+  });
+
   it("Esc twice on an empty prompt takes the last message back into the prompt", async () => {
     const app = launch(sandbox, [{ text: "an answer" }]);
     await app.waitFor(() => app.terminal.text().includes("sakuracode"));

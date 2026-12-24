@@ -8,6 +8,8 @@ export interface KeyEvent {
   ctrl?: boolean;
   alt?: boolean;
   shift?: boolean;
+  /** Command on a Mac. Most terminals keep it for themselves: it arrives only where the terminal is set up to send it. */
+  super?: boolean;
 }
 
 export interface KeyDecoder {
@@ -106,9 +108,9 @@ interface Parsed {
   incomplete?: boolean;
 }
 
-function modifiers(code: number): Pick<KeyEvent, "ctrl" | "alt" | "shift"> {
+function modifiers(code: number): Pick<KeyEvent, "ctrl" | "alt" | "shift" | "super"> {
   const bits = code - 1;
-  return { ...(bits & 1 ? { shift: true } : {}), ...(bits & 2 ? { alt: true } : {}), ...(bits & 4 ? { ctrl: true } : {}) };
+  return { ...(bits & 1 ? { shift: true } : {}), ...(bits & 2 ? { alt: true } : {}), ...(bits & 4 ? { ctrl: true } : {}), ...(bits & 8 ? { super: true } : {}) };
 }
 
 function parseEscape(input: string, index: number): Parsed {

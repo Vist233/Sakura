@@ -140,7 +140,7 @@ sakuracode acp                      # 在标准输入输出上提供 Agent Clien
 | 按键 | 空闲时 | Agent 工作时 |
 |---|---|---|
 | Enter | 发送 | **引导**：在 Agent 的下一个模型请求之前送达 |
-| Tab | 补全斜杠命令 | **排队**：Agent 要停下时处理 |
+| Command-Enter（需设置一次，见下）、Tab | Command-Enter 发送；Tab 补全斜杠命令 | **排队**：Agent 要停下时处理 |
 | Shift-Tab | 循环切换 auto、strict、read-only、full-access。用 `/permissions` 选择 manual。 | 运行结束后生效 |
 | Esc | 关闭弹出列表 | **取消**这次运行 |
 | Ctrl-C | 清空提示；在空提示上按两次退出 | 取消这次运行 |
@@ -150,6 +150,18 @@ sakuracode acp                      # 在标准输入输出上提供 Agent Clien
 | Ctrl-A/E/K/U/W/Y、Alt-方向键 | readline 风格的编辑 | |
 
 运行中输入的消息显示在提示上方，标为"引导"或"排队"，直到 Agent 接收。
+
+终端默认自己占用 Command-Enter（Ghostty 和 iTerm2 用它切换全屏），所以要在终端里设置一次，让它发送 `ESC [13;9u`。iTerm2：Settings > Keys > Key Bindings，按键 Command-Enter，动作 "Send Escape Sequence"，内容 `[13;9u`。不能这样设置的终端（例如 macOS 自带的 Terminal）请用 Tab。
+
+```
+# Ghostty (~/.config/ghostty/config)
+keybind = super+enter=csi:13;9u
+```
+
+```json
+// VS Code (keybindings.json)
+{ "key": "cmd+enter", "command": "workbench.action.terminal.sendSequence", "args": { "text": "\u001b[13;9u" }, "when": "terminalFocus" }
+```
 
 前台 Shell 命令运行时会显示有上限的输出预览；最终工具结果提供退出状态和最终输出。ACP 也支持同样的预览。自定义执行环境仍可能只提供最终输出。
 

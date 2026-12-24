@@ -2,7 +2,7 @@
 import { displayWidth } from "../ansi.ts";
 import type { KeyEvent } from "./keys.ts";
 
-export type EditAction = "none" | "submit" | "tab" | "shift-tab" | "escape" | "interrupt" | "eof" | "page-up" | "page-down";
+export type EditAction = "none" | "submit" | "queue" | "tab" | "shift-tab" | "escape" | "interrupt" | "eof" | "page-up" | "page-down";
 
 export interface Layout {
   rows: string[];
@@ -184,6 +184,7 @@ export function createLineEditor(): LineEditor {
           insert(fold((key.text ?? "").replace(/\r\n?/g, "\n")));
           return "none";
         case "enter":
+          if (key.super) return "queue";
           if (key.shift || key.alt || key.ctrl) {
             insert("\n");
             return "none";

@@ -239,6 +239,7 @@ export async function runTui(options: TuiOptions): Promise<number> {
       return;
     }
     if (action === "submit") submitLine("steer");
+    else if (action === "queue") submitLine("queue");
     else if (action === "tab") {
       if (commands.length > 0) editor.set(`/${commands[popupIndex]!.name} `);
       else if (controller.driver.working && editor.value().trim() !== "") submitLine("queue");

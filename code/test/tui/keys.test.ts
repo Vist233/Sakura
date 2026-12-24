@@ -32,6 +32,11 @@ describe("keys", () => {
     assert.deepEqual(decode("\n"), [{ name: "enter", ctrl: true }]);
   });
 
+  it("tells Command-Enter from Enter in both encodings", () => {
+    assert.deepEqual(decode("\u001b[13;9u"), [{ name: "enter", super: true }]);
+    assert.deepEqual(decode("\u001b[27;9;13~"), [{ name: "enter", super: true }]);
+  });
+
   it("decodes Alt+letter and a lone Escape", () => {
     assert.deepEqual(decode("\u001bb"), [{ name: "char", text: "b", alt: true }]);
     assert.deepEqual(decode("\u001b"), [{ name: "escape" }]);

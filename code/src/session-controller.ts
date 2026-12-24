@@ -86,7 +86,7 @@ export interface StartOptions {
 
 export interface Controller {
   start(options?: StartOptions): Promise<void>;
-  /** `mode` is what Enter (steer) or Tab (queue) means while the agent is working. */
+  /** `mode` is what Enter (steer) or Command-Enter and Tab (queue) mean while the agent is working. */
   submit(text: string, mode?: "steer" | "queue"): Promise<void>;
   /** Sends a prompt and waits for the run (and any follow-up of undelivered messages) to end. */
   runPrompt(text: string): Promise<RunResult>;

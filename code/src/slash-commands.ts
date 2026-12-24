@@ -162,6 +162,6 @@ export function helpMarkdown(): string {
     "|---|---|",
     ...rows,
     "",
-    "While the agent works: **Enter** steers it, **Tab** queues a message, **Esc** cancels. **Shift+Tab** cycles the review mode (auto, strict, read-only, full-access; `/permissions manual` is explicit). `!cmd` runs a shell command yourself.",
+    "While the agent works: **Enter** steers it, **Command+Enter** (where the terminal sends it) or **Tab** queues a message, **Esc** cancels. **Shift+Tab** cycles the review mode (auto, strict, read-only, full-access; `/permissions manual` is explicit). `!cmd` runs a shell command yourself.",
   ].join("\n");
 }
