@@ -158,6 +158,12 @@ describe("hard rules: read-only commands that touch credentials are passed on to
     "cat id_ed25519",
     "cat ~/.gnupg/key",
     "cat credentials",
+    'grep -r KEY --include="*.env" .',
+    "cat *.env",
+    "cat .env*",
+    "cat .env?local",
+    "git show HEAD:.env",
+    "cat {.env,README.md}",
   ]) {
     it(`passes on ${JSON.stringify(command)}`, async () => expect(await kind(command)).toBe("pass"));
   }

@@ -59,7 +59,7 @@ const READ_ONLY = new Set([
 const READ_ONLY_GIT = new Set(["status", "diff", "log", "show", "rev-parse", "ls-files", "blame", "describe", "shortlog", "ls-tree", "cat-file", "grep", "rev-list"]);
 
 const SENSITIVE =
-  /(?:^|[\s/"'=])(?:\.ssh|\.aws|\.gnupg|\.kube|\.docker\/config\.json|\.netrc|\.npmrc|\.pypirc|id_rsa|id_ed25519|\.env(?:\.[\w-]+)?|credentials|shadow)(?=$|[\s/"'])|\/etc\/(?:shadow|sudoers)/;
+  /(?:^|[\s/"'=:,{*?\]])(?:\.ssh|\.aws|\.gnupg|\.kube|\.docker\/config\.json|\.netrc|\.npmrc|\.pypirc|id_rsa|id_ed25519|\.env(?:\.[\w-]+)?|credentials|shadow)(?=$|[\s/"':,}*?[])|\/etc\/(?:shadow|sudoers)/;
 
 function commandIsReadOnly(words: string[]): boolean {
   const name = (words[0] ?? "").replace(/^.*\//, "");

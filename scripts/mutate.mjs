@@ -333,6 +333,13 @@ const MUTATIONS = [
     runner: "node",
   },
   {
+    id: "REV-ENV a credential file behind a wildcard is read without a review",
+    file: "packages/plugins/review/src/hard-rules.ts",
+    from: "=:,{*?\\]])(?:",
+    to: "=])(?:",
+    tests: ["packages/plugins/review/test/exact.test.ts"],
+  },
+  {
     id: "CMD-3 the MCP servers are started again under a run",
     file: "code/src/command-host.ts",
     from: "if (!(await ctx.whenIdle())) return notice(",
