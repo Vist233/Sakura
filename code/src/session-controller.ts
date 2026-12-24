@@ -91,6 +91,11 @@ export interface Controller {
   /** Sends a prompt and waits for the run (and any follow-up of undelivered messages) to end. */
   runPrompt(text: string): Promise<RunResult>;
   cancel(): void;
+  /**
+   * How long the current work has taken (ms). Messages sent meanwhile belong to it, also when one of them needs a run of its own;
+   * a change of the machine's clock does not count.
+   */
+  workedMs(): number;
   /** Compacts when the context holds at least `minTokens`; says whether it did. One dim line tells the user. */
   compactIdle(minTokens: number, idleMinutes: number): Promise<boolean>;
   /** Shift+Tab: the next permission mode (see `nextPermission`). During a run it is only remembered and applied when the run ends. */
@@ -272,12 +277,14 @@ export function createController(deps: ControllerDeps): Controller {
   // After the driver stops working, runInput still has awaits (context, store, a pending reopen). Until they end the
   // session may be replaced, so a new run, an idle compaction or a permission change waits as during the run.
   let settling: Promise<void> | undefined;
+  let workBegan = 0; // on the clock that nobody can set
 
   async function runInput(input: UserInput | undefined, options?: { compact?: boolean }): Promise<RunResult> {
     const active = requireSession();
     let next: UserInput | undefined = input;
     let outcome: RunOutcome;
     let settled!: () => void;
+    workBegan = performance.now();
     for (;;) {
       outcome = await driver.run(active.agent, next, options?.compact ? { compact: true } : undefined);
       settling ??= new Promise<void>((resolve) => (settled = resolve));
@@ -443,6 +450,7 @@ export function createController(deps: ControllerDeps): Controller {
     },
     runPrompt: (text) => startPrompt(text),
     cancel: () => driver.cancel(),
+    workedMs: () => performance.now() - workBegan,
     async compactIdle(minTokens, idleMinutes) {
       if (!session || driver.working || launching || settling) return false;
       const active = session;

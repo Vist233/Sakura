@@ -244,6 +244,101 @@ describe("tui", () => {
     await app.running;
   });
 
+  it("the working time goes on when a message is steered and delivered, and a new prompt starts at 0", async () => {
+    const app = launch(sandbox, (_request, index) =>
+      index === 0
+        ? { toolCalls: [{ name: "bash", args: { command: "sleep 2.2" } }] }
+        : index === 1
+          ? { toolCalls: [{ name: "bash", args: { command: "sleep 0.6" } }] }
+          : index === 2
+            ? { text: "all done" }
+            : { hang: true },
+    );
+    const seconds = () => Number(/Working \((\d+)s\)/.exec(app.terminal.text())?.[1] ?? -1);
+    try {
+      await app.waitFor(() => app.terminal.text().includes("sakuracode"));
+      await app.send("begin\r");
+      await app.waitFor(() => seconds() >= 1);
+      await app.send("change course\r", 120);
+      assert.match(app.terminal.text(), /↳ steering: change course/);
+      assert.ok(seconds() >= 1, app.terminal.text());
+      await app.waitFor(() => app.terminal.text().includes("› change course"));
+      await sleep(100);
+      assert.ok(seconds() >= 2, app.terminal.text());
+      await app.waitFor(() => app.terminal.text().includes("• all done"));
+      await app.waitFor(() => seconds() === -1);
+      await app.send("another\r", 150);
+      assert.equal(seconds(), 0, app.terminal.text());
+    } finally {
+      await app.send("\u001b", 200);
+      await app.send("\u0003\u0003");
+      await app.send("\u0003");
+      await app.running;
+    }
+  });
+
+  it("the working time is right after every action during a run, also when the clock of the machine is changed", async () => {
+    const app = launch(sandbox, (_request, index) =>
+      index === 0
+        ? { toolCalls: [{ name: "bash", args: { command: "sleep 7" } }] }
+        : index === 1
+          ? { toolCalls: [{ name: "bash", args: { command: "sleep 1" } }] }
+          : index < 5
+            ? { text: `reply ${index}` }
+            : { hang: true },
+    );
+    const shown = () => Number(/Working \((-?\d+)s\)/.exec(app.terminal.text())?.[1] ?? Number.NaN);
+    const realNow = Date.now;
+    let began = 0;
+    const check = (action: string) => {
+      const passed = (performance.now() - began) / 1000;
+      assert.ok(Math.abs(shown() - passed) <= 1.3, `after ${action}: ${shown()}s shown, ${passed.toFixed(1)}s passed\n${app.terminal.text()}`);
+    };
+    const actions: Array<[string, () => unknown]> = [
+      ["typing", () => app.send("some text")],
+      ["clearing the line", () => app.send("\u0015")],
+      ["steering", () => app.send("change course\r")],
+      ["queueing with Command-Enter", () => app.send("later one\u001b[13;9u")],
+      ["queueing with Tab", () => app.send("later two\t")],
+      ["another review mode", () => app.send("\u001b[Z")],
+      ["/status", () => app.send("/status\r")],
+      ["a command that is refused during a run", () => app.send("/new\r")],
+      ["a shell command", () => app.send("!echo hi\r")],
+      ["the clock set back by an hour", () => (Date.now = () => realNow() - 3_600_000)],
+      ["the clock set forward by a day", () => (Date.now = () => realNow() + 86_400_000)],
+      ["the clock set right again", () => (Date.now = realNow)],
+    ];
+    try {
+      await app.waitFor(() => app.terminal.text().includes("sakuracode"));
+      began = performance.now();
+      await app.send("begin\r");
+      await app.waitFor(() => shown() >= 2);
+      for (const [name, act] of actions) {
+        await act();
+        await sleep(200);
+        check(name);
+      }
+      await app.waitFor(() => app.terminal.text().includes("› change course"), 9000);
+      await sleep(200);
+      check("the delivery of the steered message");
+      await app.waitFor(() => app.terminal.text().includes("• reply 4"));
+      await app.waitFor(() => Number.isNaN(shown()));
+      for (const name of ["a new prompt", "a new prompt after a cancelled one"]) {
+        began = performance.now();
+        await app.send("another\r", 1300);
+        check(name);
+        await app.send("\u001b");
+        await app.waitFor(() => Number.isNaN(shown()));
+      }
+    } finally {
+      Date.now = realNow;
+      await app.send("\u001b", 200);
+      await app.send("\u0003\u0003");
+      await app.send("\u0003");
+      await app.running;
+    }
+  });
+
   it("Command-Enter queues a message during a run, and sends it while idle", async () => {
     const app = launch(sandbox, (_request, index) => (index === 0 ? { toolCalls: [{ name: "bash", args: { command: "sleep 0.5" } }] } : { text: `reply ${index}` }));
     try {

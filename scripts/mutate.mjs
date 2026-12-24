@@ -317,6 +317,14 @@ const MUTATIONS = [
     runner: "node",
   },
   {
+    id: "TUI-1 a message sent as the run ends starts the working time again",
+    file: "code/src/session-controller.ts",
+    from: "outcome = await driver.run(active.agent,",
+    to: "workBegan = performance.now();\n      outcome = await driver.run(active.agent,",
+    tests: ["code/test/session-controller.test.ts"],
+    runner: "node",
+  },
+  {
     id: "TUI-2 Command-Enter steers instead of queueing",
     file: "code/src/tui/line-editor.ts",
     from: 'if (key.super) return "queue";',

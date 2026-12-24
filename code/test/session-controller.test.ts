@@ -166,6 +166,21 @@ describe("session controller", () => {
     await r.controller.close();
   });
 
+  it("a message that arrives as the run ends goes on as the same work: the working time goes on", async () => {
+    const r = await rig(sandbox, (_request, index) => (index === 0 ? { toolCalls: [{ name: "bash", args: { command: "sleep 0.3" } }] } : { text: `reply ${index}` }));
+    const atStart: number[] = [];
+    r.controller.driver.onEvent((event) => {
+      if (event.type === "run_start") atStart.push(r.controller.workedMs());
+      if (event.type === "run_end" && atStart.length === 1) r.controller.driver.steer("one more thing");
+    });
+    await r.controller.submit("start");
+    assert.equal(atStart.length, 2, r.texts().join("|"));
+    assert.ok(atStart[1]! >= 290, `the second run began at ${atStart[1]} ms`);
+    await r.controller.submit("a new prompt");
+    assert.ok(atStart[2]! < 290, `a new prompt is new work, and began at ${atStart[2]} ms`);
+    await r.controller.close();
+  });
+
   it("cancels a run", async () => {
     const r = await rig(sandbox, [{ hang: true }]);
     const running = r.controller.submit("wait");

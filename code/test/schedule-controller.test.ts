@@ -94,6 +94,21 @@ describe("scheduled prompts in the terminal", () => {
     await r.controller.close();
   });
 
+  it("the working time of a scheduled turn begins with that turn, whatever the clock of the schedule says", async () => {
+    const r = rig(sandbox, (_request, index) => ({ text: `pong ${index}` }));
+    const atStart: number[] = [];
+    r.controller.driver.onEvent((event) => void (event.type === "run_start" && atStart.push(r.controller.workedMs())));
+    await r.controller.start();
+    await r.controller.submit("hello");
+    await r.controller.submit("/loop 1h ping");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.ok(r.controller.workedMs() >= 290);
+    await r.clock.advance(60 * MIN);
+    await until(() => r.texts().includes("A:pong 1"), "the scheduled turn");
+    assert.ok(atStart[1]! >= 0 && atStart[1]! < 290, `it began at ${atStart[1]} ms`);
+    await r.controller.close();
+  });
+
   it("saves the jobs in the session file, after the run and not in the middle of it", async () => {
     const r = rig(sandbox, [{ toolCalls: [{ name: "schedule_wakeup", args: { minutes: 5, reason: "look at the build" } }] }, { text: "waiting" }]);
     await r.controller.start();

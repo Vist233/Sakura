@@ -59,7 +59,6 @@ export async function runTui(options: TuiOptions): Promise<number> {
   let hint: string | undefined;
   let hintTimer: NodeJS.Timeout | undefined;
   let frame = 0;
-  let workStartedAt = Date.now();
   let lastCtrlC = 0;
   let lastEscape = 0;
   let paintTimer: NodeJS.Timeout | undefined;
@@ -132,7 +131,7 @@ export async function runTui(options: TuiOptions): Promise<number> {
       composer: editor.layout(width() - 3),
       statusLine: formatStatusLine(controller.statusInfo(), width() - 2, color),
       working: controller.driver.working,
-      elapsedSeconds: Math.floor((Date.now() - workStartedAt) / 1000),
+      elapsedSeconds: Math.floor(controller.workedMs() / 1000),
       frame,
       runningTools: state.running,
       streamingTail: state.pending,
@@ -169,7 +168,6 @@ export async function runTui(options: TuiOptions): Promise<number> {
   idle.touch();
 
   controller.driver.onChange(() => {
-    if (controller.driver.working) workStartedAt = Date.now();
     idle.touch();
     schedulePaint();
   });
