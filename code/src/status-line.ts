@@ -54,7 +54,7 @@ export function formatStatusLine(info: StatusInfo, width: number, color: boolean
     permissionsPiece(info, pal),
     info.redaction ? pal.magenta("redaction") : "",
     info.queued > 0 ? pal.cyan(`${info.queued} queued`) : "",
-    info.scheduled ? pal.cyan(`⏰ ${info.scheduled}`) : "",
+    info.scheduled ? pal.cyan(`${info.scheduled} scheduled`) : "",
     info.background ? pal.cyan(`${info.background} background`) : "",
     shortenPath(info.cwd, info.home, Math.max(12, Math.floor(width / 3))),
   ].filter((piece) => piece !== "");

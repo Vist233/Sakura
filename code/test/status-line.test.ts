@@ -35,7 +35,7 @@ describe("status line", () => {
 
   it("shows the scheduled jobs only while at least one is active", () => {
     assert.equal(stripAnsi(formatStatusLine({ ...base, scheduled: 0 }, 120, false)), "deepseek-flash medium · 87% context left · auto · ~/project");
-    assert.equal(stripAnsi(formatStatusLine({ ...base, scheduled: 2, queued: 1 }, 120, false)), "deepseek-flash medium · 87% context left · auto · 1 queued · ⏰ 2 · ~/project");
+    assert.equal(stripAnsi(formatStatusLine({ ...base, scheduled: 2, queued: 1 }, 120, false)), "deepseek-flash medium · 87% context left · auto · 1 queued · 2 scheduled · ~/project");
   });
 
   it("marks an estimated percentage with a tilde, also in red under 15%", () => {
