@@ -57,7 +57,15 @@ function runStep(command) {
 
 console.log(`session ${session}`);
 const known = clean(sh("colab", ["sessions"]).stdout);
-if (!known.includes(`[${session}]`)) console.log(clean(`${sh("colab", ["new", "-s", session, "--high-mem"]).stdout}`) || "new session");
+if (!known.includes(`[${session}]`)) {
+  const made = sh("colab", ["new", "-s", session, "--high-mem"]);
+  if (made.status !== 0) {
+    console.error(`${made.stdout}${made.stderr}`.trim());
+    console.error("COLAB: FAILED, no machine was given, nothing was run");
+    process.exit(1);
+  }
+  console.log("new session");
+}
 
 // what goes up: the files of the repository that matter (tracked and new, not ignored), as one archive
 const files = sh("git", [
