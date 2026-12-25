@@ -1282,7 +1282,8 @@ for (const mutation of selected) {
   try {
     const [command, args] = mutation.runner === "node" ? [process.execPath, ["--disable-warning=ExperimentalWarning", "--test", ...mutation.tests]] : ["npx", ["vitest", "run", ...mutation.tests]];
     const env = { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0" }; // CI turns colours on; they split the counts
-    execFileSync(command, args, { stdio: "pipe", encoding: "utf8", timeout: 300_000, env });
+    // more output than the buffer holds ends the run with a signal, which looked like a timeout (the default is 1 MB)
+    execFileSync(command, args, { stdio: "pipe", encoding: "utf8", timeout: 300_000, maxBuffer: 64 * 1024 * 1024, env });
     outcome = "SURVIVED";
   } catch (error) {
     // Caught only when a test failed. A crash, a build error or a timeout proves nothing about the rule.
