@@ -19,22 +19,37 @@ function restoreDeep(value: unknown, restore: (text: string) => string): unknown
 /**
  * Puts the real values back into the model's reply while it streams. A placeholder can arrive split across
  * pieces, so text that might be the start of one is held back until it is complete or clearly is not one.
+ * `onRestored` hears of each whole text that changed, as it is now and as the model wrote it: the next request holds the real one, and a
+ * simple password in it could not be found again.
  */
-export function createRestorer(restore: (text: string) => string): EventTransform {
+export function createRestorer(restore: (text: string) => string, onRestored: (real: string, written: string) => void = () => {}): EventTransform {
   let pending = "";
+  let written = "";
+  const restoreWhole = (text: string): string => {
+    const real = restore(text);
+    if (real !== text) onRestored(real, text);
+    return real;
+  };
+  const endText = () => {
+    restoreWhole(written);
+    written = "";
+  };
   return {
     push(event: LlmEvent): LlmEvent[] {
       if (event.type === "text_delta") {
         pending += event.delta;
+        written += event.delta;
         const cut = holdBackFrom(pending);
         const ready = pending.slice(0, cut);
         pending = pending.slice(cut);
         return ready ? [{ type: "text_delta", delta: restore(ready) }] : [];
       }
-      if (event.type === "tool_call") return [{ type: "tool_call", call: { ...event.call, args: restoreDeep(event.call.args, restore) } }];
+      endText();
+      if (event.type === "tool_call") return [{ type: "tool_call", call: { ...event.call, args: restoreDeep(event.call.args, restoreWhole) } }];
       return [event];
     },
     flush(): LlmEvent[] {
+      endText();
       const rest = pending;
       pending = "";
       return rest ? [{ type: "text_delta", delta: restore(rest) }] : [];

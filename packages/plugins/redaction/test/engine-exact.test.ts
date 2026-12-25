@@ -9,7 +9,8 @@ const chars = (length: number, seed = 1) => fixtureChars(length, seed);
 
 describe("how long a token has to be", () => {
   const cases: Array<[string, (n: number) => string, number]> = [
-    ["a bearer token", (n) => `Authorization: Bearer ${chars(n, 2)}`, 20],
+    ["a bearer token in a text", (n) => `sent Bearer ${chars(n, 2)}`, 20],
+    ["a bearer token in its header", (n) => `Authorization: Bearer ${chars(n, 2)}`, 8],
     ["an openai-style key", (n) => `key sk-${chars(n, 3)}`, 32],
     ["a variable named like a secret", (n) => `export API_TOKEN=${chars(n, 4)}`, 8],
     ["the password of a URL", (n) => `postgres://user:${chars(n, 5)}@host.example.invalid/db`, 6],
@@ -47,7 +48,7 @@ describe("what is too plain to be a secret", () => {
     expect(hidden(`Authorization: Bearer ${chars(24, 12)}`)).toBe(true);
   });
 
-  it("text shorter than 8 characters is returned as it is", () => {
+  it("text too short to hold a secret is returned as it is", () => {
     const engine = createEngine({ key: "test-key" });
     expect(engine.mask("sk-abc")).toBe("sk-abc");
     expect(engine.mask("")).toBe("");

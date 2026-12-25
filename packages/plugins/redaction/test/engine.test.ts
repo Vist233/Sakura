@@ -171,3 +171,16 @@ describe("own rules", () => {
     expect(masked.endsWith("}}@db.example.invalid:5432/app")).toBe(true);
   });
 });
+
+describe("short passwords, without a digit", () => {
+  for (const line of ["PASSWORD=monkey", "export DB_PASSWORD='monkey'", "./.env:3:DB_PASSWORD=monkey", ".env:DB_PASSWD=monkey", ".env-3-DB_PASSWORD=monkey"])
+    it(`hides the value in ${JSON.stringify(line)} and gives it back`, () => {
+      const engine = createEngine();
+      const masked = engine.mask(line);
+      expect(masked).not.toContain("monkey");
+      expect(masked).toContain("PASSW");
+      expect(engine.restore(masked)).toBe(line);
+    });
+  for (const line of ["PASSWORD=<your password>", "const PASSWORD_LENGTH = 123456", "MAX_TOKENS=409600", "PWD=/home/me/app"])
+    it(`leaves ${JSON.stringify(line)} alone`, () => expect(createEngine().mask(line)).toBe(line));
+});

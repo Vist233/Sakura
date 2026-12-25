@@ -1,7 +1,7 @@
 import { FatalHookError } from "@sakura/kernel";
 import type { Content, LlmClient, LlmRequest, Message, Plugin } from "@sakura/kernel";
 import { createEngine } from "./engine.ts";
-import type { SecretRule } from "./engine.ts";
+import type { SecretRule } from "./secret-rule.ts";
 import { createRestorer } from "./restore.ts";
 
 export interface RedactionOptions {
@@ -41,13 +41,30 @@ export function redactionPlugin(options: RedactionOptions = {}): RedactionPlugin
   // Text that was sent before keeps the form it was sent in, so earlier parts of the request never change.
   const frozen = new Map<string, string>();
 
-  const maskText = (text: string): string => {
-    const known = frozen.get(text);
-    if (known !== undefined) return known;
-    const masked = engine.mask(text);
+  // Texts the model wrote with a placeholder, as JSON has them with the real value: the reviewer's request holds a command so, inside a longer text.
+  const restored = new Map<string, string>();
+  const inJson = (text: string) => JSON.stringify(text).slice(1, -1);
+
+  const remember = (text: string, masked: string): string => {
+    frozen.delete(text); // what is still in use stays, the oldest goes
     if (frozen.size >= MAX_REMEMBERED) frozen.delete(frozen.keys().next().value as string);
     frozen.set(text, masked);
     return masked;
+  };
+
+  const maskText = (text: string): string => {
+    const known = frozen.get(text);
+    if (known !== undefined) return remember(text, known);
+    let written = text;
+    for (const [real, masked] of restored) written = written.replaceAll(real, () => masked);
+    return remember(text, engine.mask(written));
+  };
+
+  const onRestored = (real: string, written: string): void => {
+    const masked = remember(real, engine.mask(written));
+    if (/^\{\{\w+\}\}$/.test(written)) return; // the bare value alone may be an ordinary word
+    if (restored.size >= MAX_REMEMBERED) restored.delete(restored.keys().next().value as string);
+    restored.set(inJson(real), inJson(masked));
   };
 
   const maskDeep = (value: unknown): unknown => {
@@ -78,7 +95,7 @@ export function redactionPlugin(options: RedactionOptions = {}): RedactionPlugin
     setup(api) {
       api.on("request", (request: LlmRequest) => {
         try {
-          return { request: maskRequest(request), transform: createRestorer(engine.restore) };
+          return { request: maskRequest(request), transform: createRestorer(engine.restore, onRestored) };
         } catch (error) {
           throw new FatalHookError(`redaction failed, so the request was not sent (${error instanceof Error ? error.message : String(error)})`);
         }
@@ -87,4 +104,4 @@ export function redactionPlugin(options: RedactionOptions = {}): RedactionPlugin
   };
 }
 
-export type { SecretRule } from "./engine.ts";
+export type { SecretRule } from "./secret-rule.ts";

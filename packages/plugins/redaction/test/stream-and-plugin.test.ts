@@ -137,6 +137,28 @@ describe("redaction plugin with the kernel", () => {
     });
   }
 
+  it("a simple password the model used in a command and named in its reply does not come back bare", async () => {
+    const line = "DB_PASSWORD=monkey";
+    const placeholder = createEngine({ key: "k" }).mask(line).split("=")[1];
+    const h = harness([{ text: `I use ${placeholder} now`, toolCalls: [{ name: "bash", args: { command: `mysql -uroot -p${placeholder}` } }] }, { text: "done" }]);
+    await h.run(line);
+    expect(h.executed).toEqual(["mysql -uroot -pmonkey"]);
+    expect(allText(h.requests[1]!)).not.toContain("monkey");
+    expect(allText(h.requests[1]!)).toContain(`mysql -uroot -p${placeholder}`);
+    // the reviewer is shown the command as JSON inside its own text
+    expect(h.plugin.scrub('arguments: {"command":"mysql -uroot -pmonkey"}')).toBe(`arguments: {"command":"mysql -uroot -p${placeholder}"}`);
+  });
+  it("a text that is still in use keeps its form, however many came after it", () => {
+    const plugin = redactionPlugin({ key: "k" });
+    const early = "saw Zq7hT4mK9xPw2v in the output";
+    expect(plugin.scrub(early)).toBe(early);
+    plugin.scrub("API_TOKEN=Zq7hT4mK9xPw2v");
+    for (let n = 0; n < 6000; n++) {
+      plugin.scrub(`line ${n}`);
+      if (n % 1000 === 0) plugin.scrub(early);
+    }
+    expect(plugin.scrub(early)).toBe(early);
+  });
   it("the log keeps the real text", async () => {
     const h = harness([{ text: "noted" }]);
     await h.run(`token ${SECRET}`);
