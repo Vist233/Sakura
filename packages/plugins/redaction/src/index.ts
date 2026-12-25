@@ -12,6 +12,8 @@ export interface RedactionOptions {
 }
 
 export interface RedactionPlugin extends Plugin {
+  /** Switched off, new secrets go out as they are; those that were hidden before stay hidden, in the same form. */
+  on: boolean;
   /** Swap secrets in a piece of text for placeholders, for logs and the like. */
   scrub(text: string): string;
   restore(text: string): string;
@@ -52,16 +54,20 @@ export function redactionPlugin(options: RedactionOptions = {}): RedactionPlugin
     return masked;
   };
 
-  const maskText = (text: string): string => {
-    const known = frozen.get(text);
-    if (known !== undefined) return remember(text, known);
+  let on = true;
+  /** Nothing was hidden or explained to the model yet, so switched off there is nothing to keep. */
+  let used = false;
+
+  const look = (text: string): string => {
     let written = text;
     for (const [real, masked] of restored) written = written.replaceAll(real, () => masked);
-    return remember(text, engine.mask(written));
+    return engine.mask(written, !on);
   };
 
+  const maskText = (text: string): string => remember(text, frozen.get(text) ?? look(text));
+
   const onRestored = (real: string, written: string): void => {
-    const masked = remember(real, engine.mask(written));
+    const masked = remember(real, engine.mask(written, !on));
     if (/^\{\{\w+\}\}$/.test(written)) return; // the bare value alone may be an ordinary word
     if (restored.size >= MAX_REMEMBERED) restored.delete(restored.keys().next().value as string);
     restored.set(inJson(real), inJson(masked));
@@ -82,11 +88,21 @@ export function redactionPlugin(options: RedactionOptions = {}): RedactionPlugin
   };
 
   function maskRequest(request: LlmRequest): LlmRequest {
+    if (on) used = true;
+    if (!used) return request;
     const messages: Message[] = request.messages.map((message) => ({ ...message, content: message.content.map(maskPart) }));
     return { ...request, system: `${maskText(request.system)}\n\n${EXPLANATION}`, messages };
   }
 
-  return {
+  const plugin: RedactionPlugin = {
+    get on() {
+      return on;
+    },
+    set on(value) {
+      const again = value && !on;
+      on = value;
+      if (again) for (const [text, sent] of frozen) frozen.set(text, look(sent)); // what went out bare meanwhile
+    },
     name: "redaction",
     compensates: "secrets that reach a model provider cannot be taken back",
     scrub: maskText,
@@ -102,6 +118,7 @@ export function redactionPlugin(options: RedactionOptions = {}): RedactionPlugin
       });
     },
   };
+  return plugin;
 }
 
 export type { SecretRule } from "./secret-rule.ts";

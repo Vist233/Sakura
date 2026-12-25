@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { createBrowserKeeper } from "../browser.ts";
 import { undoLastUserMessage } from "../session-history.ts";
 import type { McpServerDefinition, Settings } from "../config.ts";
-import type { AgentSession, AgentSessionFactory } from "../agent-session.ts";
+import type { AgentSession, AgentSessionFactory, RedactionKeeper } from "../agent-session.ts";
 import { isThinkingLevel, STANDARD_THINKING_LEVELS } from "../framework.ts";
 import type { Content, Event, LlmClient, LogEntry, Plugin, RunResult, UserInput } from "../framework.ts";
 import { PERMISSION_NAMES, PERMISSION_PRESETS, persistedPermission, restoredPermission } from "../permissions.ts";
@@ -131,6 +131,8 @@ export interface Sessions {
 interface Entry {
   session: AgentSession;
   snapshots: Snapshots;
+  /** Kept when the agent is rebuilt. */
+  redactionKeeper: RedactionKeeper;
   cwd: string;
   /** MCP servers of the client, kept so a rebuilt agent has them too. */
   mcp: Record<string, McpServerDefinition>;
@@ -221,6 +223,7 @@ export function createSessions(deps: SessionsDeps): Sessions {
     mcp: Record<string, McpServerDefinition>,
     schedule: Scheduler,
     snapshots: Snapshots,
+    redactionKeeper: RedactionKeeper,
   ): Promise<AgentSession> {
     let notifyRetry: ((message: string) => void) | undefined;
     const retryNotices: Plugin = {
@@ -231,6 +234,7 @@ export function createSessions(deps: SessionsDeps): Sessions {
     };
     return deps.open({
       browserKeeper,
+      redactionKeeper,
       settings: Object.keys(mcp).length === 0 ? deps.settings : { ...deps.settings, mcpServers: { ...deps.settings.mcpServers, ...mcp } },
       provider: choice.provider,
       model: choice.model,
@@ -263,10 +267,10 @@ export function createSessions(deps: SessionsDeps): Sessions {
     const switchAgent = async () => {
       await entry.session.close();
       try {
-        entry.session = await openFor(sessionId, entry.cwd, wanted, entry.mcp, entry.schedule, entry.snapshots);
+        entry.session = await openFor(sessionId, entry.cwd, wanted, entry.mcp, entry.schedule, entry.snapshots, entry.redactionKeeper);
       } catch (error) {
         deps.log.warn(`could not switch: ${safeErrorText(error instanceof Error ? error.message : String(error))}`, { session: sessionId });
-        if (!closed) entry.session = await openFor(sessionId, entry.cwd, entry.choice, entry.mcp, entry.schedule, entry.snapshots);
+        if (!closed) entry.session = await openFor(sessionId, entry.cwd, entry.choice, entry.mcp, entry.schedule, entry.snapshots, entry.redactionKeeper);
         throw new AcpError(ErrorCode.internalError, `Could not switch: ${safeErrorText(error instanceof Error ? error.message : String(error))}`);
       }
       entry.choice = wanted;
@@ -327,7 +331,8 @@ export function createSessions(deps: SessionsDeps): Sessions {
       append: async (state) => void (await entries.get(sessionId)?.session.agent.log.append({ type: "custom", customType: SCHEDULE_ENTRY, data: state })),
     });
     const snapshots: Snapshots = new Map();
-    const session = await openFor(sessionId, cwd, { provider, model, thinking: wanted, permissions }, mcp, schedule, snapshots);
+    const redactionKeeper: RedactionKeeper = {};
+    const session = await openFor(sessionId, cwd, { provider, model, thinking: wanted, permissions }, mcp, schedule, snapshots, redactionKeeper);
     try {
       // the jobs belong to the conversation
       if (restore) schedule.load(readScheduleState(await session.agent.log.branch()));
@@ -342,6 +347,7 @@ export function createSessions(deps: SessionsDeps): Sessions {
       entries.set(sessionId, {
         session,
         snapshots,
+        redactionKeeper,
         cwd,
         mcp,
         titled,

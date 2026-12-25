@@ -46,7 +46,8 @@ export interface HostContext {
   whenIdle(): Promise<boolean>;
   reopen(patch: Partial<Choice>): Promise<boolean>;
   closeCurrent(options: { discardIfEmpty: boolean }): Promise<void>;
-  open(target: SessionMeta, choice: Choice): Promise<void>;
+  /** `copyOf`: the conversation this one was copied from; what was hidden there stays hidden here. */
+  open(target: SessionMeta, choice: Choice, copyOf?: string): Promise<void>;
   startFresh(): Promise<void>;
   switchTo(target: SessionMeta): Promise<void>;
   refreshContext(): Promise<void>;
@@ -156,7 +157,7 @@ export function createCommandHost(ctx: HostContext): CommandHost {
         if (!surface.choose) return host.print(`Redaction is **${now}**. Use \`/redaction on\` or \`/redaction off\`.`);
         const rows = [
           { name: "on", note: "secrets are hidden from the model provider" },
-          { name: "off", note: "the model sees everything as it is" },
+          { name: "off", note: "new secrets go out as they are; those hidden before stay hidden" },
         ];
         value = (await chooseOther("Redaction", rows, now)) as "on" | "off" | undefined;
         if (value === undefined) return;
@@ -205,7 +206,7 @@ export function createCommandHost(ctx: HostContext): CommandHost {
       await store.update(child.id, { title: `fork: ${meta.title}` });
       const forked = (await store.get(child.id))!;
       await closeCurrent({ discardIfEmpty: false });
-      await open(forked, ctx.choice());
+      await open(forked, ctx.choice(), meta.id);
       notice("info", `Forked into session ${forked.id.slice(0, 8)}. The original session is unchanged.`);
     },
     async undo() {

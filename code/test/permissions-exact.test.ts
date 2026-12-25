@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { buildGuards, nextPermission, PERMISSION_PRESETS } from "../src/permissions.ts";
+import { redactionPlugin } from "../src/framework.ts";
 import type { PermissionName } from "../src/permissions.ts";
 
 describe("the presets", () => {
@@ -27,7 +28,8 @@ describe("the presets", () => {
 
 describe("what is built for each preset", () => {
   const llm = { model: { id: "m", contextWindow: 1000, supportsImages: false }, async *stream() {} } as never;
-  const guards = (permissions: PermissionName, redaction = false) => buildGuards({ permissions, redaction, reviewLlm: llm, requestApproval: async () => "allow" as never });
+  const guards = (permissions: PermissionName, redaction = false) =>
+    buildGuards({ permissions, redaction: redaction ? redactionPlugin() : undefined, reviewLlm: llm, requestApproval: async () => "allow" as never });
   const names = (permissions: PermissionName, redaction = false) => guards(permissions, redaction).plugins.map((plugin) => plugin.name);
 
   it("every preset refuses an irreversible command at once, without the reviewer model or the person", async () => {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { buildGuards, nextPermission, PERMISSION_NAMES, PERMISSION_PRESETS, persistedPermission, restoredPermission } from "../src/permissions.ts";
+import { redactionPlugin } from "../src/framework.ts";
 import { scriptedClient } from "./support/scripted-client.ts";
 
 const reviewLlm = scriptedClient([]);
@@ -8,21 +9,21 @@ const names = (plugins: Array<{ name: string }>) => plugins.map((plugin) => plug
 
 describe("permissions", () => {
   it("defaults the product way: review on, redaction off", () => {
-    const guards = buildGuards({ permissions: "auto", redaction: false, reviewLlm });
+    const guards = buildGuards({ permissions: "auto", redaction: undefined, reviewLlm });
     assert.deepEqual(names(guards.plugins), ["review"]);
     assert.equal(guards.tools, undefined);
   });
 
   it("redaction is opt-in and comes before review", () => {
-    assert.deepEqual(names(buildGuards({ permissions: "auto", redaction: true, reviewLlm }).plugins), ["redaction", "review"]);
+    assert.deepEqual(names(buildGuards({ permissions: "auto", redaction: redactionPlugin(), reviewLlm }).plugins), ["redaction", "review"]);
   });
 
   it("full-access installs only the rules against irreversible commands (permissions-exact.test.ts says what they do)", () => {
-    assert.deepEqual(names(buildGuards({ permissions: "full-access", redaction: false, reviewLlm }).plugins), ["review"]);
+    assert.deepEqual(names(buildGuards({ permissions: "full-access", redaction: undefined, reviewLlm }).plugins), ["review"]);
   });
 
   it("read-only keeps review and removes every tool but read", () => {
-    const guards = buildGuards({ permissions: "read-only", redaction: false, reviewLlm });
+    const guards = buildGuards({ permissions: "read-only", redaction: undefined, reviewLlm });
     assert.deepEqual(names(guards.plugins), ["review"]);
     assert.deepEqual(guards.tools, ["read"]);
   });

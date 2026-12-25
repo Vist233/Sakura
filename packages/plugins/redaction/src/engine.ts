@@ -13,10 +13,10 @@ const ownRules: SecretRule[] = [
   { id: "mailgun-style-key", regex: /\bkey-[0-9a-f]{32}\b/dg, secretGroup: 0, entropy: 0, keywords: ["key-"] },
   { id: "jwt", regex: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/dg, secretGroup: 0, entropy: 0, keywords: ["eyj"] },
   {
-    // people choose short ones; also as grep prints it, behind the file and the line
+    // people choose short ones; also as grep prints it, behind the file and the line, and as the reviewer gets a message
     id: "password-assignment",
     regex:
-      /^(?:[^\s:=]+[:-](?:\d+[:-])?)?[ \t]*(?:export[ \t]+)?[A-Z0-9_]*(?:PASSWORD|PASSWD|PASSPHRASE)[ \t]*=[ \t]*['"]?((?<=")[^\s"$({<][^\s"]{5,}|(?<=')[^\s'$({<][^\s']{5,}|[^\s'"$({<][^\s'"]{5,})/dgm,
+      /^(?:\[user\] |[^\s:=]+[:-](?:\d+[:-])?)?[ \t]*(?:export[ \t]+)?[A-Z0-9_]*(?:PASSWORD|PASSWD|PASSPHRASE)[ \t]*=[ \t]*['"]?((?<=")[^\s"$({<][^\s"]{5,}|(?<=')[^\s'$({<][^\s']{5,}|[^\s'"$({<][^\s'"]{5,})/dgm,
     secretGroup: 1,
     entropy: 0,
     keywords: ["password", "passwd", "passphrase"],
@@ -71,7 +71,8 @@ interface Span {
 }
 
 export interface Engine {
-  mask(text: string): string;
+  /** With `knownOnly` nothing new is looked for: only secrets that were hidden before. */
+  mask(text: string, knownOnly?: boolean): string;
   restore(text: string): string;
   /** Number of secrets seen so far. */
   size(): number;
@@ -103,7 +104,7 @@ export function createEngine(options: { key?: string; rules?: SecretRule[] } = {
     return placeholder;
   };
 
-  function mask(text: string): string {
+  function mask(text: string, knownOnly = false): string {
     if (text.length < 6) return text;
     const lower = text.toLowerCase();
     const protectedRanges = [...text.matchAll(PLACEHOLDER)].map((match) => [match.index ?? 0, (match.index ?? 0) + match[0].length] as const);
@@ -124,6 +125,7 @@ export function createEngine(options: { key?: string; rules?: SecretRule[] } = {
           continue;
         }
         if (protectedRanges.some(([start, end]) => range[0] < end && range[1] > start)) continue;
+        if (knownOnly && !placeholders.has(secret)) continue;
         spans.push({ start: range[0], end: range[1], kind: kindOf(rule.id), secret });
       }
     }

@@ -29,9 +29,15 @@ import {
   memoryPlugin,
   NOT_INHERITED,
   projectMemoryKey,
+  redactionPlugin,
   skillsPlugin,
 } from "./framework.ts";
-import type { Agent, AgentConfig, Environment, LlmClient, MemoryPlugin, ModelConfig, Plugin, ThinkingLevel, UnreadSessions } from "./framework.ts";
+import type { Agent, AgentConfig, Environment, LlmClient, MemoryPlugin, ModelConfig, Plugin, RedactionPlugin, ThinkingLevel, UnreadSessions } from "./framework.ts";
+
+/** Holds the redaction of a conversation while its session is reopened: what was sent hidden is sent the same again. In memory only. */
+export interface RedactionKeeper {
+  current?: RedactionPlugin;
+}
 
 export interface AgentSessionRequest {
   settings: Settings;
@@ -46,6 +52,8 @@ export interface AgentSessionRequest {
   permissions: PermissionName;
   requestApproval?: RequestApproval | undefined;
   redaction: boolean;
+  /** One for each conversation, given again each time its session is reopened. */
+  redactionKeeper?: RedactionKeeper;
   thinking?: ThinkingLevel | undefined;
   maxTokens?: number | undefined;
   /** Seconds one run may take (the limits plugin: notes to the model, a request to finish, the cap on commands, then a pause). */
@@ -94,7 +102,10 @@ export async function openAgentSession(request: AgentSessionRequest): Promise<Ag
   const thinking = modelConfig ? resolveThinkingLevel(levels, request.thinking) : request.thinking;
   const agentClient = request.clients?.agent ?? createChatClient(modelConfig!);
   const reviewClient = request.clients?.reviewer ?? agentClient;
-  const guards = buildGuards({ permissions: request.permissions, redaction: request.redaction, reviewLlm: reviewClient, requestApproval: request.requestApproval });
+  const keeper = request.redactionKeeper ?? {};
+  if (request.redaction) keeper.current ??= redactionPlugin();
+  if (keeper.current) keeper.current.on = request.redaction;
+  const guards = buildGuards({ permissions: request.permissions, redaction: keeper.current, reviewLlm: reviewClient, requestApproval: request.requestApproval });
 
   if (request.settings.sandbox && request.makeEnvironment) throw new ConfigError("--sandbox applies to this machine only and cannot be combined with --ssh or --docker");
   if (request.settings.sandbox && Object.keys(request.settings.mcpServers).length > 0)

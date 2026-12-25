@@ -4,7 +4,7 @@
 import { forgetTasks, runningTasks, tasksDirectory } from "./background-tasks.ts";
 import { openAgentSession } from "./agent-session.ts";
 import { createBrowserKeeper } from "./browser.ts";
-import type { AgentSession, AgentSessionFactory, AgentSessionRequest } from "./agent-session.ts";
+import type { AgentSession, AgentSessionFactory, AgentSessionRequest, RedactionKeeper } from "./agent-session.ts";
 import type { Settings } from "./config.ts";
 import { expandMentions } from "./mentions.ts";
 import { nextPermission, persistedPermission, restoredPermission } from "./permissions.ts";
@@ -119,6 +119,7 @@ export function createController(deps: ControllerDeps): Controller {
   const driver = createRunDriver(transcript);
   // the browser belongs to this run of Sakura Code: a change of model, permissions or session keeps it open; leaving closes it
   const browserKeeper = createBrowserKeeper();
+  const redactionKeepers = new Map<string, RedactionKeeper>(); // by conversation
   let session: AgentSession | undefined;
   let meta: SessionMeta | undefined;
   let contextPercent: number | undefined;
@@ -159,7 +160,9 @@ export function createController(deps: ControllerDeps): Controller {
 
   // ---------- opening and closing ----------
 
-  async function open(target: SessionMeta, next: Choice): Promise<void> {
+  async function open(target: SessionMeta, next: Choice, copyOf = target.id): Promise<void> {
+    const redactionKeeper = redactionKeepers.get(copyOf) ?? {};
+    redactionKeepers.set(target.id, redactionKeeper);
     const opened = await openSession({
       settings: deps.settings,
       provider: next.provider,
@@ -178,6 +181,7 @@ export function createController(deps: ControllerDeps): Controller {
       onNotice: (message) => notice("warn", message),
       extraPlugins: [schedulePlugin(scheduler)],
       browserKeeper,
+      redactionKeeper,
       ...(deps.startWithoutKey ? { keyOptional: true } : {}),
       ...(deps.makeEnvironment ? { makeEnvironment: deps.makeEnvironment } : {}),
       ...(deps.clients ? { clients: deps.clients } : {}),

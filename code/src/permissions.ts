@@ -1,6 +1,6 @@
 // Permission presets: which plugins guard the agent. None of them restricts the working directory.
-import { redactionPlugin, reviewPlugin } from "./framework.ts";
-import type { LlmClient, Plugin } from "./framework.ts";
+import { reviewPlugin } from "./framework.ts";
+import type { LlmClient, Plugin, RedactionPlugin } from "./framework.ts";
 import { manualAuthorizer } from "./manual-approval.ts";
 import type { RequestApproval } from "./manual-approval.ts";
 
@@ -57,7 +57,7 @@ export function restoredPermission(saved: { permissions?: unknown; manualApprova
 
 export interface GuardOptions {
   permissions: PermissionName;
-  redaction: boolean;
+  redaction: RedactionPlugin | undefined;
   /** The model that judges calls when review is on. */
   reviewLlm: LlmClient;
   requestApproval?: RequestApproval | undefined;
@@ -78,7 +78,7 @@ export interface Guards {
 export function buildGuards(options: GuardOptions): Guards {
   const preset = PERMISSION_PRESETS[options.permissions];
   const plugins: Plugin[] = [];
-  const redaction = options.redaction ? redactionPlugin() : undefined;
+  const { redaction } = options;
   if (redaction) plugins.push(redaction);
   const reviewClient = redaction ? redaction.wrap(options.reviewLlm) : options.reviewLlm;
   if (options.permissions === "manual") {

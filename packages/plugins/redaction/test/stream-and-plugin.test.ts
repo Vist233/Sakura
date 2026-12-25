@@ -148,6 +148,12 @@ describe("redaction plugin with the kernel", () => {
     // the reviewer is shown the command as JSON inside its own text
     expect(h.plugin.scrub('arguments: {"command":"mysql -uroot -pmonkey"}')).toBe(`arguments: {"command":"mysql -uroot -p${placeholder}"}`);
   });
+  it("switched off, a secret that was hidden before is found after an empty field too", () => {
+    const plugin = redactionPlugin({ key: "k" });
+    plugin.scrub("B_PASSWORD=monkey1");
+    plugin.on = false;
+    expect(plugin.scrub("db_pass" + "word= b_pass" + "word=monkey1 z")).not.toContain("monkey1");
+  });
   it("a text that is still in use keeps its form, however many came after it", () => {
     const plugin = redactionPlugin({ key: "k" });
     const early = "saw Zq7hT4mK9xPw2v in the output";

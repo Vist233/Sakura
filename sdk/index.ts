@@ -84,6 +84,7 @@ export type {
 export { resiliencePlugin } from "@sakura/plugin-resilience";
 export type { FixOptions, ResilienceOptions } from "@sakura/plugin-resilience";
 export { redactionPlugin } from "@sakura/plugin-redaction";
+export type { RedactionPlugin } from "@sakura/plugin-redaction";
 export { reviewPlugin } from "@sakura/plugin-review";
 export { skillsPlugin } from "@sakura/plugin-skills";
 export type { SkillEntry, SkillsOptions, SkillsPlugin } from "@sakura/plugin-skills";
