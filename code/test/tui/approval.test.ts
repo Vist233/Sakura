@@ -23,6 +23,7 @@ describe("terminal approval selection", () => {
     approval.onKey({ name: "char", text: "y" });
     approval.onKey({ name: "char", text: "n" });
     approval.onKey({ name: "paste", text: "\r\n" });
+    approval.onKey({ name: "enter", super: true }); // meant to queue a message
     assert.equal(approval.state()?.index, 0);
     approval.onKey({ name: "down" });
     approval.onKey({ name: "enter" });

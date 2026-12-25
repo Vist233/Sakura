@@ -200,7 +200,6 @@ export async function runTui(options: TuiOptions): Promise<number> {
     if (text.trim() === "") return;
     const typed = text === editor.value();
     const toSend = typed ? editor.expanded() : text;
-    if (mode === "queue" && !controller.driver.working) mode = "steer";
     editor.remember(text);
     editor.clear();
     popupIndex = 0;
@@ -211,7 +210,7 @@ export async function runTui(options: TuiOptions): Promise<number> {
     const current = picker!;
     if (key.name === "up") current.index = Math.max(0, current.index - 1);
     else if (key.name === "down") current.index = Math.min(current.items.length - 1, current.index + 1);
-    else if (key.name === "enter") {
+    else if (key.name === "enter" && !key.super) {
       picker = undefined;
       current.resolve(current.index);
     } else if (key.name === "escape" || (key.name === "c" && key.ctrl)) {

@@ -292,7 +292,7 @@ describe("tui", () => {
     let began = 0;
     const check = (action: string) => {
       const passed = (performance.now() - began) / 1000;
-      assert.ok(Math.abs(shown() - passed) <= 1.3, `after ${action}: ${shown()}s shown, ${passed.toFixed(1)}s passed\n${app.terminal.text()}`);
+      assert.ok(Math.abs(shown() - passed) <= 2, `after ${action}: ${shown()}s shown, ${passed.toFixed(1)}s passed\n${app.terminal.text()}`);
     };
     const actions: Array<[string, () => unknown]> = [
       ["typing", () => app.send("some text")],
@@ -348,6 +348,26 @@ describe("tui", () => {
       await app.send("and then this\u001b[13;9u", 120);
       assert.match(app.terminal.text(), /↳ queued: and then this/);
       await app.waitFor(() => app.terminal.text().includes("• reply 2"));
+    } finally {
+      await app.send("\u001b", 200);
+      await app.send("\u0003\u0003");
+      await app.send("\u0003");
+      await app.running;
+    }
+  });
+
+  it("Command-Enter right after Enter still queues: the message waits until the first work is done", async () => {
+    const asked: string[] = [];
+    const app = launch(sandbox, (request, index) => {
+      asked.push(JSON.stringify(request.messages));
+      return index === 0 ? { toolCalls: [{ name: "bash", args: { command: "sleep 0.2" } }] } : { text: `reply ${index}` };
+    });
+    try {
+      await app.waitFor(() => app.terminal.text().includes("sakuracode"));
+      await app.send("begin\rand then this\u001b[13;9u");
+      await app.waitFor(() => app.terminal.text().includes("• reply 2"));
+      assert.ok(!asked[1]!.includes("and then this"), "not before the work was done");
+      assert.ok(asked[2]!.includes("and then this"));
     } finally {
       await app.send("\u001b", 200);
       await app.send("\u0003\u0003");

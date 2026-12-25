@@ -48,7 +48,7 @@ export function terminalApproval(options: { print(lines: string[]): void; change
         const step = key.name === "up" || (key.name === "tab" && key.shift) ? -1 : 1;
         prompt = { ...prompt, index: (prompt.index + step + APPROVAL_CHOICES.length) % APPROVAL_CHOICES.length };
         options.changed();
-      } else if (key.name === "enter" && !key.ctrl && !key.alt) {
+      } else if (key.name === "enter" && !key.ctrl && !key.alt && !key.super) {
         const decision = APPROVAL_CHOICES[prompt.index]!.decision;
         if (decision === "cancel") options.cancelRun();
         settle?.(decision);

@@ -340,6 +340,14 @@ const MUTATIONS = [
     tests: ["packages/plugins/review/test/exact.test.ts"],
   },
   {
+    id: "TUI-3 Command-Enter approves a command",
+    file: "code/src/tui/approval.ts",
+    from: "!key.alt && !key.super)",
+    to: "!key.alt)",
+    tests: ["code/test/tui/approval.test.ts"],
+    runner: "node",
+  },
+  {
     id: "CMD-3 the MCP servers are started again under a run",
     file: "code/src/command-host.ts",
     from: "if (!(await ctx.whenIdle())) return notice(",
