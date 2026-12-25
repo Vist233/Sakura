@@ -176,7 +176,7 @@ keybind = super+enter=csi:13;9u
 | `/model [provider[/model]]` | 切换服务商和模型；不带参数时从列表里选（Agent 会关闭并在同一个会话文件上重新创建） |
 | `/thinking [level]` | 显示当前档位并打开方向键选择列表；指定档位时，在同一对话中切换 |
 | `/permissions [auto\|read-only\|strict\|manual\|full-access]` | 修改被审核的范围；不带参数时从列表里选 |
-| `/redaction [on\|off]` | 向模型隐藏密钥；不带参数时从列表里选 |
+| `/redaction [on\|off]` | 向模型隐藏密钥；不带参数时从列表里选。关闭后：已隐藏的继续隐藏，新密钥原样发送。开启后：全部隐藏，包括之前原样发出的。隐藏记录只保留到退出程序：关闭脱敏后续接旧对话，其中的旧密钥会原样发送 |
 | `/rename <name>` | 给会话起名 |
 | `/compact` | 总结对话以腾出上下文 |
 | `/new`、`/clear` | 开始新会话（`/clear` 同时清屏） |

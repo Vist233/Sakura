@@ -154,17 +154,172 @@ describe("redaction plugin with the kernel", () => {
     plugin.on = false;
     expect(plugin.scrub("db_pass" + "word= b_pass" + "word=monkey1 z")).not.toContain("monkey1");
   });
-  it("a text that is still in use keeps its form, however many came after it", () => {
-    const plugin = redactionPlugin({ key: "k" });
-    const early = "saw Zq7hT4mK9xPw2v in the output";
-    expect(plugin.scrub(early)).toBe(early);
-    plugin.scrub("API_TOKEN=Zq7hT4mK9xPw2v");
-    for (let n = 0; n < 6000; n++) {
-      plugin.scrub(`line ${n}`);
-      if (n % 1000 === 0) plugin.scrub(early);
-    }
-    expect(plugin.scrub(early)).toBe(early);
+  describe("what a request looks like when it is sent", () => {
+    const SECRET = ["Zq7vB2", "mK9xTr"].join("");
+    const NAMED = `DB_${["PASS", "WORD"].join("")}=${SECRET}`;
+    const sender =
+      (plugin: ReturnType<typeof redactionPlugin>) =>
+      (...texts: string[]) => {
+        let sent = "";
+        const llm = {
+          model: "m",
+          stream: (request: unknown) => {
+            sent = JSON.stringify(request);
+          },
+        };
+        const messages = texts.map((text) => ({ role: "user", content: [{ type: "text", text }] }));
+        plugin.wrap(llm as never).stream({ system: "s", messages, tools: [] } as never, undefined as never);
+        return sent;
+      };
+
+    it("hides a secret in a text before the one that names it, in every request", () => {
+      const send = sender(redactionPlugin({ key: "k" }));
+      send("a small request first, as the summary of a compaction");
+      expect(send(`connecting with ${SECRET}`, NAMED)).not.toContain(SECRET);
+    });
+
+    it("a text keeps the form it was sent in, however many come after it", () => {
+      const send = sender(redactionPlugin({ key: "k" }));
+      const early = `saw ${SECRET} in the output`;
+      send(early);
+      expect(send(early, NAMED, ...Array.from({ length: 6000 }, (_, n) => `line ${n}`))).toContain(early);
+      expect(send(early, NAMED)).toContain(early);
+    });
+
+    it("a text that was only scrubbed, for a log, is not taken for one that was sent", () => {
+      const plugin = redactionPlugin({ key: "k" });
+      const send = sender(plugin);
+      expect(plugin.scrub(`saw ${SECRET}`)).toContain(SECRET);
+      send("hello");
+      expect(send(`saw ${SECRET}`, NAMED)).not.toContain(SECRET);
+    });
+
+    it("a reply that arrives while it is switched off is hidden once it is on again", () => {
+      const plugin = redactionPlugin({ key: "k" });
+      let hook: (request: unknown) => { request: unknown; transform: { push(event: unknown): unknown } } = () => {
+        throw new Error("no hook");
+      };
+      plugin.setup({
+        on: (_name: string, handler: typeof hook) => {
+          hook = handler;
+        },
+      } as never);
+      const request = (...texts: string[]) => ({ system: "s", tools: [], messages: texts.map((text) => ({ role: "user", content: [{ type: "text", text }] })) });
+      const other = NAMED.replace(SECRET, ["Hw4nC8", "pL3yUe"].join(""));
+      const first = hook(request(NAMED));
+      const placeholder = /\{\{[A-Z0-9_]+_[0-9a-f]{8}\}\}/.exec(JSON.stringify((first.request as { messages: unknown }).messages))![0];
+      plugin.on = false;
+      first.transform.push({ type: "tool_call", call: { id: "c", name: "t", args: { text: `A=${placeholder}\n${other}` } } });
+      plugin.on = true;
+      expect(JSON.stringify(hook(request(NAMED, `A=${SECRET}\n${other}`)).request)).not.toContain(["Hw4nC8", "pL3yUe"].join(""));
+    });
+
+    it("switches, requests of two clients and late replies in any order: what was sent changes only by switching on, nothing hidden goes out bare", () => {
+      type Hooked = { request: { messages: unknown[] }; transform: { push(event: unknown): Array<{ call: { args: { text: string } } }> } };
+      let seed = 7;
+      const below = (n: number) => {
+        seed = (seed * 48271) % 2147483647;
+        return seed % n;
+      };
+      for (let round = 0; round < 200; round++) {
+        const plugin = redactionPlugin({ key: "k" });
+        const review = sender(plugin);
+        let hook: (request: unknown) => Hooked = () => {
+          throw new Error("no hook");
+        };
+        plugin.setup({
+          on: (_name: string, handler: typeof hook) => {
+            hook = handler;
+          },
+        } as never);
+        const secrets = Array.from({ length: 3 }, (_, i) => `Zq${i}vB2mK${below(9)}xTr`);
+        const named = (secret: string) => NAMED.replace(SECRET, secret);
+        const texts: string[] = [];
+        const hidden = new Set<string>();
+        let before: string[] = [];
+        let reply: Hooked["transform"] | undefined;
+        let mayBeBare = true; // something went out or came in while off: the next request sent switched on hides everything again
+        let hiddenAgain = false; // that request was one of the reviewer
+        for (let step = 0; step < 40; step++) {
+          const secret = secrets[below(3)]!;
+          const where = `round ${round}, step ${step}`;
+          const action = below(8);
+          if (action === 0) plugin.on = !plugin.on;
+          else if (action === 1) texts.push(named(secret));
+          else if (action === 2) texts.push(`saw ${secret} at ${step}`);
+          else if (action === 3) texts.push(`line ${step}`);
+          else if (action === 4) {
+            // the reviewer asks about something of the conversation, between two requests of the agent
+            const asked = review(`review ${step}: ${texts.at(-1) ?? ""}`);
+            for (const one of hidden) expect(asked, where).not.toContain(one);
+            if (plugin.on && mayBeBare) hiddenAgain = true;
+            mayBeBare = !plugin.on;
+          } else if (action === 5 && reply) {
+            // the reply to an earlier request arrives now, however the switch stands
+            const placeholder = /\{\{[A-Z0-9_]+_[0-9a-f]{8}\}\}/.exec(before.join())?.[0] ?? "nothing";
+            const [event] = reply.push({ type: "tool_call", call: { id: "c", name: "t", args: { text: `run ${placeholder} ${step}\n${named(secret)}` } } });
+            texts.push(event!.call.args.text);
+            if (!plugin.on && placeholder !== "nothing") mayBeBare = true; // without a placeholder it is a new text like any other
+          } else {
+            const sent = hook({ system: "s", tools: [], messages: texts.map((text) => ({ role: "user", content: [{ type: "text", text }] })) });
+            const messages = sent.request.messages.map((message) => JSON.stringify(message));
+            reply = sent.transform;
+            const now = plugin.on && mayBeBare;
+            if (!now && !hiddenAgain) expect(messages.slice(0, before.length), where).toEqual(before);
+            // a value that went out before anything named it stays as it was sent, until everything is hidden again
+            if (hiddenAgain) for (const one of hidden) expect(messages.join(), where).not.toContain(one);
+            if (plugin.on) for (const one of secrets) if (texts.some((text) => text.includes(named(one)))) hidden.add(one);
+            const fresh = messages.slice(now ? 0 : before.length).join();
+            for (const one of hidden) expect(fresh, where).not.toContain(one);
+            before = messages;
+            hiddenAgain = false;
+            mayBeBare = !plugin.on;
+          }
+        }
+      }
+    });
+
+    it("a simple value the model wrote as a placeholder stays hidden among more than 5000 texts", () => {
+      const plugin = redactionPlugin({ key: "k" });
+      let hook: (request: unknown) => { request: unknown; transform: { push(event: unknown): unknown } } = () => {
+        throw new Error("no hook");
+      };
+      plugin.setup({
+        on: (_name: string, handler: typeof hook) => {
+          hook = handler;
+        },
+      } as never);
+      const simple = ["mon", "key"].join("");
+      const named = { role: "user", content: [{ type: "text", text: NAMED.replace(SECRET, simple) }] };
+      const first = hook({ system: "s", messages: [named], tools: [] });
+      const placeholder = /\{\{[A-Z0-9_]+_[0-9a-f]{8}\}\}/.exec(JSON.stringify((first.request as { messages: unknown }).messages))![0];
+      first.transform.push({ type: "tool_call", call: { id: "c", name: "t", args: { value: placeholder } } });
+      const call = { role: "assistant", content: [{ type: "tool_call", id: "c", name: "t", args: { value: simple } }] };
+      const many = Array.from({ length: 6000 }, (_, n) => ({ role: "user", content: [{ type: "text", text: `line ${n}` }] }));
+      const request = { system: "s", messages: [named, call, ...many], tools: [] };
+      const sent = JSON.stringify(hook(request).request);
+      expect(sent).not.toContain(simple);
+      expect(JSON.stringify(hook(request).request)).toBe(sent);
+    });
+
+    it("switched on and failing, it leaves nothing behind", () => {
+      let broken = true;
+      const accept = () => {
+        if (broken) throw new Error("broken rule");
+        return true;
+      };
+      const plugin = redactionPlugin({ key: "k", rules: [{ id: "r", regex: /boom\w+/dg, secretGroup: 0, entropy: 0, keywords: [], accept }] });
+      const send = sender(plugin);
+      plugin.on = false;
+      const before = send("first", "boomboom");
+      plugin.on = true;
+      expect(() => send("first", "boomboom")).toThrow("broken rule");
+      plugin.on = false;
+      broken = false;
+      expect(send("first", "boomboom")).toBe(before);
+    });
   });
+
   it("the log keeps the real text", async () => {
     const h = harness([{ text: "noted" }]);
     await h.run(`token ${SECRET}`);

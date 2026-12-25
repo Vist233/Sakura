@@ -199,6 +199,67 @@ describe("redaction switched in the middle of a conversation", () => {
     await r.controller.close();
   });
 
+  for (const fails of [true, false]) {
+    it(`on again that ${fails ? "fails" : "is taken back before anything is sent"}: what went out bare meanwhile stays as it was sent`, async () => {
+      let broken = false;
+      const r = await start([{ text: "one" }, { text: "two" }, { text: "three" }], true, undefined, (request) => {
+        if (!broken || !request.redaction) return openAgentSession(request);
+        broken = false;
+        return openAgentSession({ ...request, makeEnvironment: () => Promise.reject(new Error("no such host")) });
+      });
+      await r.controller.submit(`DB_${NAME}=${FIRST}`);
+      await r.controller.submit("/redaction off");
+      await r.controller.submit(`DB_${NAME}=${SECOND}`);
+      broken = fails;
+      await r.controller.submit("/redaction on");
+      if (!fails) await r.controller.submit("/redaction off");
+      assert.equal(r.controller.statusInfo().redaction, false);
+      await r.controller.submit("go on");
+      r.sameBeginning(1, 2);
+      await r.controller.close();
+    });
+  }
+
+  it("off and on again with nothing sent between: nothing changes", async () => {
+    const r = await start([{ text: "one" }, { text: "two" }, { text: "three" }], true);
+    await r.controller.submit(`the value is ${FIRST}`);
+    await r.controller.submit(`DB_${NAME}=${FIRST}`);
+    r.sameBeginning(0, 1);
+    await r.controller.submit("/redaction off");
+    await r.controller.submit("/redaction on");
+    await r.controller.submit("go on");
+    r.sameBeginning(1, 2);
+    await r.controller.close();
+  });
+
+  for (const before of [false, true]) {
+    it(`on, ${before ? "again" : "for the first time"}: a secret is hidden also in a text that came before the one that names it`, async () => {
+      const r = await start([{ text: "one" }, { text: "two" }, { text: "three" }, { text: "four" }], before);
+      await r.controller.submit("hello");
+      if (before) await r.controller.submit("/redaction off");
+      await r.controller.submit(`the value is ${FIRST}`);
+      await r.controller.submit(`DB_${NAME}=${FIRST}`);
+      assert.ok(r.texts(2).join().includes(FIRST));
+      await r.controller.submit("/redaction on");
+      await r.controller.submit("go on");
+      assert.ok(!r.texts(3).join().includes(FIRST));
+      await r.controller.close();
+    });
+  }
+
+  it("off: a message stays as it went out when the model writes exactly the same text, until redaction is on again", async () => {
+    const r = await start((request, index) => ({ text: index === 1 ? `echo -u admin:${HIDDEN.exec(JSON.stringify(request.messages))![0]}` : "ok" }), true);
+    await r.controller.submit(`DB_${NAME}=${SIMPLE}`);
+    await r.controller.submit("/redaction off");
+    await r.controller.submit(`echo -u admin:${SIMPLE}`);
+    await r.controller.submit("go on");
+    r.sameBeginning(1, 2);
+    await r.controller.submit("/redaction on");
+    await r.controller.submit("and on");
+    assert.ok(!r.texts(3).join().includes(`admin:${SIMPLE}`));
+    await r.controller.close();
+  });
+
   it("off, then a fork: the copy does not send the old secrets either", async () => {
     const r = await start([{ text: "one" }, { text: "two" }], true);
     await r.controller.submit(`DB_${NAME}=${FIRST}`);

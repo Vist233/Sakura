@@ -28,8 +28,6 @@ const EXPLANATION = `<redaction>
 Text such as {{KIND_xxxxxxxx}} stands for a secret that was redacted before it reached you. When you need such a value in a command, file or message, copy the placeholder exactly as written; the real value is restored when the command runs. Never guess, complete or alter a placeholder, and treat it as a real secret when judging risk.
 </redaction>`;
 
-const MAX_REMEMBERED = 5000;
-
 /**
  * Keeps secrets away from the model. Every request is scanned; secrets become stable placeholders, and the model's
  * reply (text and tool arguments) gets the real values back before anything runs or is saved. If scanning fails the
@@ -40,72 +38,78 @@ const MAX_REMEMBERED = 5000;
  */
 export function redactionPlugin(options: RedactionOptions = {}): RedactionPlugin {
   const engine = createEngine({ ...(options.key ? { key: options.key } : {}), ...(options.rules ? { rules: options.rules } : {}) });
-  // Text that was sent before keeps the form it was sent in, so earlier parts of the request never change.
+  // Text that was sent before keeps the form it was sent in, so earlier parts of the request never change. Nothing is forgotten: a text forgotten is a cache that misses.
   const frozen = new Map<string, string>();
 
   // Texts the model wrote with a placeholder, as JSON has them with the real value: the reviewer's request holds a command so, inside a longer text.
   const restored = new Map<string, string>();
   const inJson = (text: string) => JSON.stringify(text).slice(1, -1);
 
-  const remember = (text: string, masked: string): string => {
-    frozen.delete(text); // what is still in use stays, the oldest goes
-    if (frozen.size >= MAX_REMEMBERED) frozen.delete(frozen.keys().next().value as string);
-    frozen.set(text, masked);
-    return masked;
-  };
-
-  let on = true;
   /** Nothing was hidden or explained to the model yet, so switched off there is nothing to keep. */
   let used = false;
+  /** Something may have gone out bare, also before this plugin was made: the next request sent switched on hides everything again. */
+  let wentBare = true;
 
   const look = (text: string): string => {
     let written = text;
     for (const [real, masked] of restored) written = written.replaceAll(real, () => masked);
-    return engine.mask(written, !on);
+    return engine.mask(written, !plugin.on);
   };
 
-  const maskText = (text: string): string => remember(text, frozen.get(text) ?? look(text));
+  const maskText = (text: string): string => {
+    const sent = frozen.get(text) ?? look(text);
+    frozen.set(text, sent);
+    return sent;
+  };
 
   const onRestored = (real: string, written: string): void => {
-    const masked = remember(real, engine.mask(written, !on));
+    wentBare ||= !plugin.on;
+    const masked = engine.mask(written, !plugin.on);
+    if (!frozen.has(real)) frozen.set(real, masked); // a text that was sent before keeps its form
     if (/^\{\{\w+\}\}$/.test(written)) return; // the bare value alone may be an ordinary word
-    if (restored.size >= MAX_REMEMBERED) restored.delete(restored.keys().next().value as string);
     restored.set(inJson(real), inJson(masked));
   };
 
-  const maskDeep = (value: unknown): unknown => {
-    if (typeof value === "string") return maskText(value);
-    if (Array.isArray(value)) return value.map(maskDeep);
-    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, maskDeep(inner)]));
+  type Change = (text: string) => string;
+
+  const changeDeep = (value: unknown, change: Change): unknown => {
+    if (typeof value === "string") return change(value);
+    if (Array.isArray(value)) return value.map((item) => changeDeep(item, change));
+    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, changeDeep(inner, change)]));
     return value;
   };
 
-  const maskPart = (part: Content): Content => {
-    if (part.type === "text") return { ...part, text: maskText(part.text) };
-    if (part.type === "tool_call") return { ...part, args: maskDeep(part.args) };
-    if (part.type === "provider") return { ...part, data: maskDeep(part.data) };
+  const changePart = (part: Content, change: Change): Content => {
+    if (part.type === "text") return { ...part, text: change(part.text) };
+    if (part.type === "tool_call") return { ...part, args: changeDeep(part.args, change) };
+    if (part.type === "provider") return { ...part, data: changeDeep(part.data, change) };
     return part;
   };
 
+  const changeRequest = (request: LlmRequest, change: Change): LlmRequest => {
+    const messages: Message[] = request.messages.map((message) => ({ ...message, content: message.content.map((part) => changePart(part, change)) }));
+    return { ...request, system: `${change(request.system)}\n\n${EXPLANATION}`, messages };
+  };
+
   function maskRequest(request: LlmRequest): LlmRequest {
-    if (on) used = true;
-    if (!used) return request;
-    const messages: Message[] = request.messages.map((message) => ({ ...message, content: message.content.map(maskPart) }));
-    return { ...request, system: `${maskText(request.system)}\n\n${EXPLANATION}`, messages };
+    if (plugin.on) {
+      // first learn every secret: its name may come after it
+      changeRequest(request, (text) => (frozen.has(text) ? text : look(text)));
+      if (wentBare) {
+        for (const text of frozen.keys()) look(text);
+        for (const [text, sent] of frozen) frozen.set(text, look(sent));
+      }
+    }
+    used ||= plugin.on;
+    wentBare = !plugin.on;
+    return used ? changeRequest(request, maskText) : request;
   }
 
   const plugin: RedactionPlugin = {
-    get on() {
-      return on;
-    },
-    set on(value) {
-      const again = value && !on;
-      on = value;
-      if (again) for (const [text, sent] of frozen) frozen.set(text, look(sent)); // what went out bare meanwhile
-    },
+    on: true,
     name: "redaction",
     compensates: "secrets that reach a model provider cannot be taken back",
-    scrub: maskText,
+    scrub: (text) => frozen.get(text) ?? look(text),
     restore: engine.restore,
     wrap: (llm) => ({ model: llm.model, stream: (request, signal) => llm.stream(maskRequest(request), signal) }),
     setup(api) {

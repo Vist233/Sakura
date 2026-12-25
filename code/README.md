@@ -180,7 +180,7 @@ Model IDs can contain slashes. Both `/model commandcode deepseek/deepseek-v4.1-f
 | `/model [provider[/model]]` | switch provider and model; alone: pick one from a list (the agent is closed and recreated on the same session file) |
 | `/thinking [level]` | show the current effort and open an arrow-key picker; a level changes it within the same conversation |
 | `/permissions [auto\|read-only\|strict\|manual\|full-access]` | change what is reviewed; alone: pick from a list |
-| `/redaction [on\|off]` | hide secrets from the model; alone: pick from a list |
+| `/redaction [on\|off]` | hide secrets from the model; alone: pick from a list. Off: what was hidden stays hidden, new secrets go out as they are. On: everything is hidden, also what went out before. What was hidden is remembered until you leave: a conversation resumed with redaction off sends its old secrets as they are |
 | `/rename <name>` | give the session a name |
 | `/compact` | summarise the conversation to free context |
 | `/new`, `/clear` | start a new session (`/clear` also clears the screen) |
