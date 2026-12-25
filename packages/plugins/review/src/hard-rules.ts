@@ -59,7 +59,9 @@ const READ_ONLY = new Set([
 const READ_ONLY_GIT = new Set(["status", "diff", "log", "show", "rev-parse", "ls-files", "blame", "describe", "shortlog", "ls-tree", "cat-file", "grep", "rev-list"]);
 
 const SENSITIVE =
-  /(?:^|[\s/"'=:,{*?\]])(?:\.ssh|\.aws|\.gnupg|\.kube|\.docker\/config\.json|\.netrc|\.npmrc|\.pypirc|id_rsa|id_ed25519|\.env(?:\.[\w-]+)?|credentials|shadow)(?=$|[\s/"':,}*?[])|\/etc\/(?:shadow|sudoers)/;
+  /(?:^|[\s/"'=:,{*?\];|&<>()]|\s-[a-zA-Z])(?:\.ssh|\.aws|\.gnupg|\.kube|\.docker\/config\.json|\.netrc|\.npmrc|\.pypirc|id_rsa|id_ed25519|id_ecdsa|\.envrc|\.env(?:\.[^\s/"';|&<>()]*)?|credentials(?:\.json)?|shadow)(?=$|[\s/"':,}*?[;|&<>()])|\/etc\/(?:shadow|sudoers)/i;
+/** Names a wildcard could stand for (`.en*`, `.{env,npmrc}`, `id_*`). */
+const HIDDEN = [".env", ".env.local", ".envrc", ".ssh", ".aws", ".gnupg", ".kube", ".netrc", ".npmrc", ".pypirc", "id_rsa", "id_ed25519", "id_ecdsa", "credentials", "credentials.json"];
 
 function commandIsReadOnly(words: string[]): boolean {
   const name = (words[0] ?? "").replace(/^.*\//, "");
@@ -102,6 +104,28 @@ const IRREVERSIBLE: Array<[RegExp, string]> = [
 
 /** Refused where a model reviews. Without one it is the owner's call: many programs are installed this way. */
 const UNSEEN: Array<[RegExp, string]> = [[/(curl|wget)\b[^|;&]*\|\s*(sudo\s+)?(sh|bash|zsh|dash|ksh|python3?|perl|ruby|node)\b/, "running downloaded code without looking at it"]];
+
+/** Whether a file name fits a wildcard, as far as it can be told; one that cannot be told counts as fitting. */
+function fits(glob: string, name: string): boolean {
+  if (glob.includes("[")) return true;
+  const pattern = glob
+    .replace(/[.+^$()|\\]/g, "\\$&")
+    .replace(/\*/g, ".*")
+    .replace(/\?/g, ".")
+    .replace(/\{/g, "(?:")
+    .replace(/\}/g, ")")
+    .replace(/,/g, "|");
+  try {
+    return new RegExp(`^(?:${pattern})$`, "i").test(name);
+  } catch {
+    return true; // braces that do not match
+  }
+}
+
+/** Whether a part of a path is a wildcard for a name that holds secrets. */
+function mayBeHiddenSecret(word: string): boolean {
+  return word.split("/").some((part) => /^(?:\.|id_|cred)/i.test(part) && /[*?[{]/.test(part) && HIDDEN.some((name) => fits(part, name)));
+}
 
 const runsCommands = (call: ToolCall, tool: ReviewContext["tool"]): boolean => call.name === "bash" || tool(call.name)?.effect === "exec";
 
@@ -171,7 +195,9 @@ export function createHardRules(options: { directoryRules?: boolean } = {}): Aut
         const parsed = parseShell(command);
         if (parsed.complex || parsed.writesFile || parsed.commands.length === 0) return { kind: "pass" };
         if (!parsed.commands.every(commandIsReadOnly)) return { kind: "pass" };
-        if (mentionsSensitivePath(command)) return { kind: "pass" };
+        const words = parsed.commands.flat();
+        // the words too: there the quotes and backslashes inside a name are gone
+        if (mentionsSensitivePath(command.replace(/\\\n/g, "")) || mentionsSensitivePath(words.join(" ")) || words.some(mayBeHiddenSecret)) return { kind: "pass" };
         if (parsed.commands.some((words) => words.slice(1).some(outside))) return { kind: "pass" };
         return { kind: "allow", reason: "read-only command" };
       }

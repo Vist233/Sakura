@@ -335,8 +335,8 @@ const MUTATIONS = [
   {
     id: "REV-ENV a credential file behind a wildcard is read without a review",
     file: "packages/plugins/review/src/hard-rules.ts",
-    from: "=:,{*?\\]])(?:",
-    to: "=])(?:",
+    from: "=:,{*?\\];|&<>()]|",
+    to: "=]|",
     tests: ["packages/plugins/review/test/exact.test.ts"],
   },
   {
